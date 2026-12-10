@@ -197,6 +197,18 @@ describe("TestSkills", function()
 		assert.are.equals(10, env.player.mainSkill.skillModList:Sum("BASE", env.player.mainSkill.skillCfg, "ColdPenetration"))
 	end)
 
+	it("applies Summon Reaper's Consume buff to the Reaper only once", function()
+		build.skillsTab:PasteSocketGroup("Summon Reaper 20/0  1\n")
+		build.configTab.input.summonReaperConsumeRecently = true
+		build.configTab:BuildModList()
+		runCallback("OnFrame")
+
+		local minion = build.calcsTab.mainEnv.minion
+		assert.are.equals(40, minion.modDB:Sum("INC", nil, "Speed"))
+		assert.are.equals(40, minion.modDB:Sum("INC", nil, "MovementSpeed"))
+		assert.are.equals(30, minion.modDB:Sum("INC", nil, "AreaOfEffect"))
+	end)
+
 	it("Test Mirage Archer using triggered skill", function()
 		build.itemsTab:CreateDisplayItemFromRaw([[+3 Bow
 		Thicket Bow
@@ -626,14 +638,13 @@ describe("TestSkills", function()
 			runCallback("OnFrame")
 			return build.calcsTab.calcsOutput.FireEffMult
 		end
-		local maxResist = data.misc.EnemyMaxResist
-
-		-- -150% inverted is 150%, but it cannot go above the enemy's maximum resistance,
-		-- so hits deal reduced damage instead of negative damage.
+		local maxResist = 100
+		-- -150% inverted is 150%, but it cannot go above 100% resistance,
+		-- so hits deal no damage instead of negative damage.
 		assert.are.near(1 - maxResist / 100, effMultWith("Hits have 100% chance to treat Enemy Monster Elemental Resistance values as inverted"), 1e-9)
-		assert.True(build.calcsTab.mainOutput.TotalDPS > 0)
+		assert.are.near(build.calcsTab.mainOutput.TotalDPS, 0, 1e-9)
 		local breakdownText = table.concat(build.calcsTab.calcsEnv.player.breakdown.FireEffMult, "\n")
-		assert.is_truthy(breakdownText:match(maxResist.."%% %^8%(inverted hit after penetration, capped at maximum resistance%)"))
+		assert.is_truthy(breakdownText:match(maxResist.."%% %^8%(inverted hit after penetration, capped at 100%% resistance%)"))
 
 		-- Penetration applies after the cap
 		assert.are.near(1 - (maxResist - 20) / 100, effMultWith("Hits have 100% chance to treat Enemy Monster Elemental Resistance values as inverted\nDamage Penetrates 20% of Enemy Fire Resistance"), 1e-9)
