@@ -986,11 +986,14 @@ describe("TestConfigAuto", function()
 			assert.is_false(current.useFrenzyCharges.active)
 			assert.is_truthy(current.useFrenzyCharges.source:find("Setup Test", 1, true))
 			assert.is_nil(current.conditionEnemyShocked)
+			build.viewMode = "CONFIG"
 			local selectEffect = config.setupView.controls.effects.onSelect
 			selectEffect(current.buffOnslaught)
-			assert.are.equal("ITEMS", build.viewMode)
-			assert.are.equal(build.itemsTab.slots["Ring 1"].selItemId, build.itemsTab.displayItem.id)
-			build.viewMode = "CONFIG"
+			assert.are.equal("CONFIG", build.viewMode)
+			local popup = main.popups[1].controls
+			assert.are.equal(build.itemsTab.slots["Ring 1"].selItemId, popup.preview.source.itemId)
+			assert.is_true(popup.value.state)
+			popup.close:Click()
 			local edited = 2
 			selectEffect(current.useFrenzyCharges)
 			local dialog = main.popups[1].controls

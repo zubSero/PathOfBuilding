@@ -39,7 +39,9 @@ local function omission(row)
 	if calc and calc.frequent == false then return "Rage can decay", "Gains are too far apart to assume that Rage stays up." end
 	if calc and calc.critOnly then return "Critical hits only", "The estimate depends on critical hits. Confirm the effect you maintain." end
 	if events and events.expected < events.threshold then
-		return "Too infrequent", fmt("Auto-configure requires %g expected %s.", events.threshold, calc and (calc.retained or calc.crits) and "gains" or "applications")
+		local unit = calc and (calc.retained or calc.crits) and "gains" or "applications"
+		return "Too infrequent", fmt("Auto-configure requires %g expected %s.", events.threshold, unit),
+			fmt("%s expected %s in %gs. Needs %g.", number(events.expected), unit, events.seconds, events.threshold)
 	end
 	if row.activity and row.var == "conditionFullLife" and #row.sources == 0 then
 		return "Full Life uncertain", "PoB cannot tell whether you stay at full Life during combat."
@@ -80,8 +82,8 @@ function M.Describe(row, set, summary)
 	row.overCap = row.maximum and ((row.requested or 0) > row.maximum or (row.amount or 0) > row.maximum)
 	row.unknown = row.configured and #row.sources == 0 and not row.calculation and (row.amountVar or row.var:match("^buff") or info and info.missing)
 	if not row.active then
-		local reason, why = omission(row)
-		row.why = why
+		local reason, why, comparison = omission(row)
+		row.why, row.omission = why, comparison or why
 		if row.activity or row.configured then row.trigger = reason end
 	end
 	row.badge = row.overCap and "Above cap" or row.custom and "Custom" or row.unknown and "Check source"
@@ -281,13 +283,8 @@ function M.Fill(tooltip, row, width, action)
 	if row.edited and row.calculation then line("Automatic estimate", muted) end
 	explainEstimate(row, line)
 	explainResult(row, line)
-	local source = action == "source" and row.link or row.direct
-	if source and source.effect then
-		line("Click to inspect " .. source.name .. ".", gold)
-	elseif source then
-		line(source.custom and "Click to open Custom modifiers." or "Click to view this source in " .. source.target .. ".", gold)
-	elseif action == "source" or row.targets and #row.targets > 1 and not row.canEdit then
-		line("Click to choose a source.", gold)
+	if action == "source" or row.targets and #row.targets > 0 and not row.canEdit then
+		line(#row.targets > 1 and "Click to compare sources." or "Click to inspect the source.", gold)
 	elseif row.edited then
 		line("Your edit stays in this setup. Click to restore the estimate.", muted)
 	elseif row.saved and row.active then

@@ -4,6 +4,7 @@
 -- form keeps its own focus, input handling, search text and scroll position.
 local sources = require("Modules.ConfigAutoSources")
 local effectTooltip = require("Modules.ConfigEffectTooltip")
+local preview = require("Modules.ConfigEffectPreview")
 local model = require("Modules.ConfigAutoModel")
 local M = { }
 local gold = "^xE9C686"
@@ -78,10 +79,10 @@ local function actions(row, set, edited)
 	local option = model.optionsByName[row.var]
 	row.targets = { }
 	for _, source in ipairs(row.sources) do
-		if source.target then table.insert(row.targets, source) end
+		table.insert(row.targets, source)
 	end
 	if #row.sources == 1 and first.target then row.link = first end
-	if row.limit and row.limit.target then table.insert(row.targets, row.limit) end
+	if row.limit then table.insert(row.targets, row.limit) end
 	-- Only expose the shared assumption for a single direct on-kill
 	-- grant. An estimate, a stack count or a separate edit has its own control.
 	local spec = model.Conditions[row.var]
@@ -91,7 +92,6 @@ local function actions(row, set, edited)
 			or not row.active and not set.input.conditionKilledRecently and edited("conditionKilledRecently"))
 	row.canEdit = not row.killToggle and option and (row.amountVar ~= nil or option.type == "check" and (row.configured or not row.active))
 	row.canRestore = row.edited and set.autoActivity
-	if not row.canEdit and not row.canRestore and #row.targets == 1 then row.direct = row.targets[1] end
 end
 
 local function status(config, ui)
@@ -349,40 +349,14 @@ local function commitEdit(config, ui, set)
 	config.build.buildFlag = true
 end
 
-local function sourceButtons(config, row, controls, anchor, width, y)
-	local function visit(source)
-		main:ClosePopup()
-		openSource(config, source)
+local function toggleKills(config, ui, set, row)
+	config.setupView.controls.effects.reveal = row.var
+	if row.killed then
+		set.input.conditionKilledRecently = nil
+		commitEdit(config, ui, set)
+	else
+		ui.Select(config, set.autoActivity, { "conditionKilledRecently" }, true)
 	end
-	local function title(source)
-		local name = StripEscapes(source.name):gsub("%s+", " ")
-		local slot = source == row.limit and "maximum only" or source.location
-		return name .. (slot and slot ~= "" and ("  (" .. slot .. ")") or "")
-	end
-	-- Keep unusually large sets of sources reachable on short screens.
-	if #row.targets > 3 then
-		local names = { }
-		for i, source in ipairs(row.targets) do names[i] = title(source) end
-		controls.sources = new("DropDownControl"):DropDownControl(anchor, { 18, y, width - 122, 22 }, names)
-		controls.sources.enableDroppedWidth = true
-		controls.show = new("ButtonControl"):ButtonControl(anchor, { width - 96, y, 78, 22 }, "Show", function()
-			visit(row.targets[controls.sources.selIndex])
-		end)
-		return y + 34
-	end
-	for i, source in ipairs(row.targets) do
-		local name = title(source)
-		local prefix = source.custom and "Open " or source.target .. "   >   "
-		local label = prefix .. name
-		if DrawStringWidth(16, "VAR", label) > width - 52 then
-			label = label:sub(1, DrawStringCursorIndex(16, "VAR", label, width - 72, 0) - 1) .. "..."
-		end
-		local button = new("ButtonControl"):ButtonControl(anchor, { 18, y, width - 36, 22 }, label, function() visit(source) end)
-		button.tooltipText = source.detail or name
-		controls["source" .. i] = button
-		y = y + 28
-	end
-	return y + (#row.targets > 0 and 6 or 0)
 end
 
 -- Change the native setting and its dependent count together, in one undo
@@ -390,21 +364,12 @@ end
 function M.OpenEffect(config, ui, row, action)
 	local set = config.configSets[config.activeConfigSetId]
 	if action == "kills" and row.killToggle then
-		config.setupView.controls.effects.reveal = row.var
-		if row.killed then
-			set.input.conditionKilledRecently = nil
-			commitEdit(config, ui, set)
-		else
-			ui.Select(config, set.autoActivity, { "conditionKilledRecently" }, true)
-		end
-		return
+		return toggleKills(config, ui, set, row)
 	end
-	local target = action == "source" and row.link or row.direct
-	if target then return openSource(config, target) end
-	local canEdit = row.canEdit
+	local canEdit = row.canEdit or row.killToggle
 	if not canEdit and not row.canRestore and #row.targets == 0 then return end
 	local controls, anchor = { }, { "TOPLEFT", nil, "TOPLEFT" }
-	local width = math.min(464, (main.screenW or 504) - 40)
+	local width = math.min(510, (main.screenW or 550) - 32)
 	local y = 26
 	local function label(text, colour)
 		for _, line in ipairs(ui.WrapParagraphs(text, 16, width - 36)) do
@@ -412,9 +377,17 @@ function M.OpenEffect(config, ui, row, action)
 			y = y + 20
 		end
 	end
-	y = sourceButtons(config, row, controls, anchor, width, y)
+	y = preview.Add(controls, anchor, row, config.build, width, y, function(source)
+		main:ClosePopup()
+		openSource(config, source)
+	end)
 	local amount, var = row.amountVar, row.var
 	local minimum = row.minimum or 0
+	local checked = not not (row.killToggle and row.killed or row.configured)
+	if row.omission and not row.killToggle then
+		label(row.omission, gold)
+		y = y + 8
+	end
 	-- An unchecked option can still have an old count in the full form.
 	local original = row.configured and set.input[amount] or row.amount
 	local function number()
@@ -423,7 +396,10 @@ function M.OpenEffect(config, ui, row, action)
 	end
 	local function apply()
 		if config.configSets[config.activeConfigSetId] ~= set then return end
-		if amount then
+		if row.killToggle then
+			main:ClosePopup()
+			return toggleKills(config, ui, set, row)
+		elseif amount then
 			local value = number()
 			if not value then return end
 			if amount ~= var then set.input[var] = value > 0 or nil end
@@ -451,9 +427,16 @@ function M.OpenEffect(config, ui, row, action)
 		end)
 		y = y + 38
 	elseif canEdit then
-		controls.value = new("CheckBoxControl"):CheckBoxControl(anchor, { 18, y, 20 }, "Assume this effect is active", nil, nil, row.configured)
+		local title = row.killToggle and "Killed Recently" or "Assume this effect is active"
+		controls.value = new("CheckBoxControl"):CheckBoxControl(anchor, { 18, y, 20 }, title, nil, nil, checked)
 		controls.value.labelRight = true
-		y = y + 38
+		if row.killToggle then
+			y = y + 24
+			label("Applies to all on-kill effects in this setup.", muted)
+			y = y + 12
+		else
+			y = y + 38
+		end
 	end
 	if canEdit then
 		controls.apply = new("ButtonControl"):ButtonControl(anchor, { width - 208, y, 88, 22 }, "Apply", apply)
@@ -462,7 +445,7 @@ function M.OpenEffect(config, ui, row, action)
 				local value = number()
 				return value ~= nil and (value ~= original or value == 0 and row.configured)
 			end
-			return not not controls.value.state ~= row.configured
+			return not not controls.value.state ~= checked
 		end
 	end
 	if row.canRestore then

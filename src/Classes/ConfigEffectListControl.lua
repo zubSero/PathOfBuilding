@@ -174,7 +174,7 @@ function EffectList:Draw(viewPort, noTooltip)
 		text(0, group.y - top + 3, 18, (group.active and "^x87DAC2" or "^xE9C686") .. label, self.contentWidth)
 		local right = self.contentWidth
 		local hint = not group.active and group.manual > 0 and group.manual .. " enabled in manual"
-			or group == self.groups[1] and "Hover for details. Click a source to open it."
+			or group == self.groups[1] and "Hover for details. Click to inspect or edit."
 		if hint and right > w + DrawStringWidth(14, "VAR", hint) + 32 then
 			DrawString(right, group.y - top + 5, "RIGHT_X", 14, "VAR", (group.active and "^xB3B3B3" or "^xEDBE74") .. hint)
 			right = right - DrawStringWidth(14, "VAR", hint) - 12

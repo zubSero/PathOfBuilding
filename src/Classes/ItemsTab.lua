@@ -4386,7 +4386,7 @@ function ItemsTabClass:GetSocketDescriptionLine(item)
 	end
 	return line
 end
-function ItemsTabClass:AddItemTooltip(tooltip, item, slot, dbMode, maxWidth)
+function ItemsTabClass:AddItemTooltip(tooltip, item, slot, dbMode, maxWidth, itemOnly)
 	local fontSizeSmall = main.showFlavourText and 16 or 14
 	local fontSizeBig = main.showFlavourText and 18 or 16
 	local fontSizeTitle = main.showFlavourText and 22 or 20
@@ -4715,6 +4715,9 @@ function ItemsTabClass:AddItemTooltip(tooltip, item, slot, dbMode, maxWidth)
 		end
 		tooltip:AddSeparator(14)
 	end
+
+	-- Embedded sources need the item itself, without comparisons or input hints.
+	if itemOnly then return end
 
 	-- Show flavour text:
 	if (item.rarity == "UNIQUE" or item.rarity == "RELIC" or item.base.flavourText) and main.showFlavourText then
