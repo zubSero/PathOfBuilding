@@ -79,7 +79,11 @@ describe("TestConfigAuto", function()
 		-- https://poedb.tw/us/Disintegrator and https://poedb.tw/us/Garb_of_the_Ephemeral
 		equip("25% chance to gain a Siphoning Charge when you use a Skill\nAdds 20 to 26 Physical Damage to Attacks and Spells per Siphoning Charge"
 			.. "\nGain a Divine Charge on Hit\nYou gain Divinity for 10 seconds on reaching maximum Divine Charges")
+		-- https://poedb.tw/us/Elusive
+		equip("10% chance to gain Elusive on Critical Strike\n2000% increased Critical Strike Chance", "Rawhide Boots")
 		local found = scan()
+		assert.is_true(found.buffElusive.review)
+		assert.is_false(found.buffElusive.selected)
 		for _, var in ipairs({ "useSiphoningCharges", "buffDivinity" }) do
 			local entry = assert(found[var], var)
 			assert.is_true(entry.review)

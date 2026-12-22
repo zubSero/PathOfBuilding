@@ -749,6 +749,36 @@ local function proposeIncomingEvents(ctx)
 end
 
 -- Stage 4: effects granted by sources, the main skill's own use and its hits.
+-- CanBeElusive also covers kills, blocks and Withering Step. Only an
+-- applicable on-crit source can turn this skill's crits into Elusive rolls.
+-- https://poedb.tw/us/Elusive  https://poedb.tw/us/Mistwalker
+-- https://poedb.tw/us/Nightblade_Support  https://poedb.tw/us/Withering_Step
+local function elusiveOnCrit(ctx)
+	local skill = ctx.mainSkill
+	if skill.skillModList:Flag(skill.skillCfg, "SupportedByNightblade") then
+		return 100, skill.activeEffect.grantedEffect.name .. " is linked to Nightblade Support."
+	end
+	local eligible, sources, chance = { }, { }, 0
+	for _, entry in ipairs(skill.skillModList:Tabulate("FLAG", skill.skillCfg, "Condition:CanBeElusive")) do
+		if entry.mod.source then eligible[entry.mod.source] = true end
+	end
+	for _, line in ipairs(ctx.lines) do
+		local text = model.NormalizeLine(line.text)
+		local roll = text == "gain elusive on critical strike" and 100
+			or tonumber(text:match("^([%d%.]+)%% chance to gain elusive on critical strike$"))
+		if roll and roll > 0 then
+			for _, mod in ipairs(line.mods or { }) do
+				if mod.name == "Condition:CanBeElusive" and eligible[mod.source] then
+					chance = chance + roll
+					t_insert(sources, line.source .. "\n" .. line.text)
+					break
+				end
+			end
+		end
+	end
+	return m_min(100, chance), table.concat(sources, "\n")
+end
+
 local function proposeMainSkillEffects(ctx)
 	local mainSkill, output, env, build = ctx.mainSkill, ctx.output, ctx.env, ctx.originalBuild
 	local selfHit, hitRate, activity, killActor = ctx.selfHit, ctx.hitRate, ctx.activity, ctx.killActor
@@ -797,9 +827,17 @@ local function proposeMainSkillEffects(ctx)
 	end
 	local name = mainSkill.activeEffect.grantedEffect.name
 	if selfHit and (output.CritChance or 0) > 0 and mainSkill.skillModList:Flag(mainSkill.skillCfg, "Condition:CanBeElusive") then
-		local assumption = policy.Rate(ctx.settings, hitRate * output.CritChance / 100, m_min(ctx.seconds, 4))
-		ctx.propose({ var = "buffElusive", reason = "Your main skill grants Elusive on critical strikes.",
-			review = not assumption.automatic, label = "Elusive from your main skill's crits", assumption = assumption })
+		local chance, source = elusiveOnCrit(ctx)
+		if chance > 0 then
+			local crits = hitRate * output.CritChance / 100
+			local assumption = policy.Rate(ctx.settings, crits * chance / 100, m_min(ctx.seconds, 4))
+			assumption.calculation = { crits = crits * assumption.window, chance = chance }
+			ctx.propose({ var = "buffElusive", reason = source .. string.format("\n%.2f critical strikes with %g%% chance per crit.", assumption.calculation.crits, chance),
+				review = not assumption.automatic, label = "Elusive from your main skill's crits", assumption = assumption })
+		else
+			ctx.propose({ var = "buffElusive", reason = "Your build can grant Elusive. PoB could not verify a trigger on your main skill's critical strikes.",
+				review = true, label = "Do you maintain Elusive?" })
+		end
 	end
 	if selfHit and (output.CritChance or 0) > 0 then
 		local rate = output.CritChance / 100 * hitRate
@@ -1771,6 +1809,9 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 				elseif entry.assumption and (entry.assumption.rule == "event-rate" or entry.assumption.rule == "incoming-chance") then
 					explanation = (evidence or entry.reason:match("^[^\n]*")) .. plainText.MeasuredReason(entry)
 				end
+			end
+			if var == "buffElusive" and not kept and (skipped or applied[var]) and not entry.policyWarning then
+				explanation = entry.reason
 			end
 			if applied[var] and choices.bypassSkills[var] and entry.value == false then
 				explanation = "Using the natural cooldown. Enable bypass only if you can keep spending charges.\n" .. entry.reason
