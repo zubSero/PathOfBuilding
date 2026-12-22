@@ -1,0 +1,30 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Uniques loaded
+Rares loaded
+Viscera loaded
+Startup time: 0 ms
+start	conditionEnemyShocked	true	Estimated	On	conditionShockEffect	50	Estimated	50%	nil	nil
+before-update	conditionEnemyShocked	false	Edited	Off	conditionShockEffect	50	Inactive	50%	false	nil
+after-update	conditionEnemyShocked	false	Edited	Off	conditionShockEffect	nil	Inactive	PoB default	false	nil
+reload	conditionEnemyShocked	false	Edited	Off	conditionShockEffect	nil	Inactive	PoB default	false	nil
+explicit	conditionEnemyShocked	false	Edited	Off	conditionShockEffect	22	Edited	22%	false	22
+reset	conditionEnemyShocked	true	Estimated	On	conditionShockEffect	50	Estimated	50%	nil	nil
+start	useFrenzyCharges	true	Estimated	On	overrideFrenzyCharges	3	Estimated	3	nil	nil
+before-update	useFrenzyCharges	false	Edited	Off	overrideFrenzyCharges	3	Inactive	3	false	nil
+after-update	useFrenzyCharges	false	Edited	Off	overrideFrenzyCharges	nil	nil	nil	false	nil
+reload	useFrenzyCharges	false	Edited	Off	overrideFrenzyCharges	nil	nil	nil	false	nil
+explicit	useFrenzyCharges	false	Edited	Off	overrideFrenzyCharges	2	Edited	2	false	2
+reset	useFrenzyCharges	true	Estimated	On	overrideFrenzyCharges	3	Estimated	3	nil	nil
+start	conditionEnemyChilled	true	Estimated	On	conditionEnemyChilledEffect	30	Estimated	30%	nil	nil
+before-update	conditionEnemyChilled	false	Edited	Off	conditionEnemyChilledEffect	30	Inactive	30%	false	nil
+after-update	conditionEnemyChilled	false	Edited	Off	conditionEnemyChilledEffect	nil	nil	nil	false	nil
+reload	conditionEnemyChilled	false	Edited	Off	conditionEnemyChilledEffect	nil	nil	nil	false	nil
+explicit	conditionEnemyChilled	false	Edited	Off	conditionEnemyChilledEffect	17	Edited	17%	false	17
+reset	conditionEnemyChilled	true	Estimated	On	conditionEnemyChilledEffect	30	Estimated	30%	nil	nil
+AUDIT PASS

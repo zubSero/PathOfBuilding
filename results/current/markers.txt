@@ -1,0 +1,112 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Uniques loaded
+Rares loaded
+Viscera loaded
+Startup time: 0 ms
+maps	generated	multiplierRage	16	passed	Rage:	Body: Gladiator's Heart | PoB uses 16.
+maps	generated	conditionBlockedRecently	true	passed	Have you Blocked Recently?	Block chance is 65%. About 2.5 blocks in 4 seconds.
+maps	generated	conditionKilledRecently	true	passed	Have you Killed Recently?	Uses your kill rate for the player. | About 4.0 times in 4 seconds.
+maps	generated	buffOnslaught	nil	nil	nil	nil
+maps	generated	conditionShockEffect	50	passed	Effect of Shock:	From Dual Strike of Ambidexterity hits: about 50% shock on this enemy. | About 6.5 times in 2.2 seconds.
+maps	generated	conditionEnemyLightningExposure	true	passed	Is the enemy Exposed to Lightning?	Main skill: Dual Strike of Ambidexterity. Applies Lightning Exposure on hit.
+maps	generated	conditionEnemyChilled	nil	nil	nil	nil
+maps	generated	buffFortification	nil	nil	nil	nil
+maps	generated	useFrenzyCharges	nil	nil	nil	nil
+maps	generated	overrideFrenzyCharges	nil	nil	nil	nil
+maps	edits	multiplierRage	7	review	Rage:	Your setting is 7. Try 16 for this fight. | Body: Gladiator's Heart | How many at the moment you calculate?
+maps	edits	conditionBlockedRecently	true	passed	Have you Blocked Recently?	Block chance is 65%. About 2.5 blocks in 4 seconds.
+maps	edits	conditionKilledRecently	true	passed	Have you Killed Recently?	Uses your kill rate for the player. | About 4.0 times in 4 seconds.
+maps	edits	buffOnslaught	nil	nil	nil	nil
+maps	edits	conditionShockEffect	50	passed	Effect of Shock:	From Dual Strike of Ambidexterity hits: about 50% shock on this enemy. | About 6.5 times in 2.2 seconds.
+maps	edits	conditionEnemyLightningExposure	true	passed	Is the enemy Exposed to Lightning?	Main skill: Dual Strike of Ambidexterity. Applies Lightning Exposure on hit.
+maps	edits	conditionEnemyChilled	nil	nil	nil	nil
+maps	edits	buffFortification	true	review	Are you Fortified?	Whirling Blades is linked to Fortify Support. | Only enable this if you stay Fortified during the fight.
+maps	edits	useFrenzyCharges	true	review	Do you use Frenzy Charges?	PoB uses 4 Frenzy Charges. Check how many you keep in this fight. | Passive: Swagger | 25% chance to gain a Frenzy Charge when you Block | About 0.6 times in 4 seconds. PoB needs 3 to assume it happens.
+maps	edits	overrideFrenzyCharges	nil	nil	nil	nil
+maps	one	multiplierRage	7	review	Rage:	Your setting is 7. Try 16 for this fight. | Body: Gladiator's Heart | How many at the moment you calculate?
+maps	one	conditionBlockedRecently	true	passed	Have you Blocked Recently?	Block chance is 65%. About 2.5 blocks in 4 seconds.
+maps	one	conditionKilledRecently	true	passed	Have you Killed Recently?	Uses your kill rate for the player. | About 4.0 times in 4 seconds.
+maps	one	buffOnslaught	nil	nil	nil	nil
+maps	one	conditionShockEffect	50	passed	Effect of Shock:	From Dual Strike of Ambidexterity hits: about 50% shock on this enemy. | About 6.5 times in 2.2 seconds.
+maps	one	conditionEnemyLightningExposure	true	passed	Is the enemy Exposed to Lightning?	Main skill: Dual Strike of Ambidexterity. Applies Lightning Exposure on hit.
+maps	one	conditionEnemyChilled	nil	nil	nil	nil
+maps	one	buffFortification	true	review	Are you Fortified?	Whirling Blades is linked to Fortify Support. | Only enable this if you stay Fortified during the fight.
+maps	one	useFrenzyCharges	true	review	Do you use Frenzy Charges?	Passive: Swagger | 25% chance to gain a Frenzy Charge when you Block | About 0.6 times in 4 seconds. PoB needs 3 to assume it happens.
+maps	one	overrideFrenzyCharges	1	review	# of Frenzy Charges (if not maximum):	Scan again after changing "Do you use Frenzy Charges?".
+maps	unchecked	multiplierRage	7	review	Rage:	Your setting is 7. Try 16 for this fight. | Body: Gladiator's Heart | How many at the moment you calculate?
+maps	unchecked	conditionBlockedRecently	true	passed	Have you Blocked Recently?	Block chance is 65%. About 2.5 blocks in 4 seconds.
+maps	unchecked	conditionKilledRecently	true	passed	Have you Killed Recently?	Uses your kill rate for the player. | About 4.0 times in 4 seconds.
+maps	unchecked	buffOnslaught	nil	nil	nil	nil
+maps	unchecked	conditionShockEffect	50	passed	Effect of Shock:	From Dual Strike of Ambidexterity hits: about 50% shock on this enemy. | About 6.5 times in 2.2 seconds.
+maps	unchecked	conditionEnemyLightningExposure	true	passed	Is the enemy Exposed to Lightning?	Main skill: Dual Strike of Ambidexterity. Applies Lightning Exposure on hit.
+maps	unchecked	conditionEnemyChilled	nil	nil	nil	nil
+maps	unchecked	buffFortification	true	review	Are you Fortified?	Whirling Blades is linked to Fortify Support. | Only enable this if you stay Fortified during the fight.
+maps	unchecked	useFrenzyCharges	false	nil	nil	nil
+maps	unchecked	overrideFrenzyCharges	1	failed	# of Frenzy Charges (if not maximum):	Turn on "Do you use Frenzy Charges?" to use this setting.
+maps	reset	multiplierRage	16	passed	Rage:	Body: Gladiator's Heart | PoB uses 16.
+maps	reset	conditionBlockedRecently	true	passed	Have you Blocked Recently?	Block chance is 65%. About 2.5 blocks in 4 seconds.
+maps	reset	conditionKilledRecently	true	passed	Have you Killed Recently?	Uses your kill rate for the player. | About 4.0 times in 4 seconds.
+maps	reset	buffOnslaught	nil	nil	nil	nil
+maps	reset	conditionShockEffect	50	passed	Effect of Shock:	From Dual Strike of Ambidexterity hits: about 50% shock on this enemy. | About 6.5 times in 2.2 seconds.
+maps	reset	conditionEnemyLightningExposure	true	passed	Is the enemy Exposed to Lightning?	Main skill: Dual Strike of Ambidexterity. Applies Lightning Exposure on hit.
+maps	reset	conditionEnemyChilled	nil	nil	nil	nil
+maps	reset	buffFortification	nil	nil	nil	nil
+maps	reset	useFrenzyCharges	nil	nil	nil	nil
+maps	reset	overrideFrenzyCharges	nil	nil	nil	nil
+boss	generated	multiplierRage	16	passed	Rage:	Body: Gladiator's Heart | PoB uses 16.
+boss	generated	conditionBlockedRecently	true	passed	Have you Blocked Recently?	Block chance is 65%. About 2.5 blocks in 4 seconds.
+boss	generated	conditionKilledRecently	nil	nil	nil	nil
+boss	generated	buffOnslaught	nil	nil	nil	nil
+boss	generated	conditionShockEffect	35	passed	Effect of Shock:	From Dual Strike of Ambidexterity hits: about 35% shock on this enemy. | About 6.2 times in 2.2 seconds.
+boss	generated	conditionEnemyLightningExposure	true	passed	Is the enemy Exposed to Lightning?	Main skill: Dual Strike of Ambidexterity. Applies Lightning Exposure on hit.
+boss	generated	conditionEnemyChilled	nil	nil	nil	nil
+boss	generated	buffFortification	nil	nil	nil	nil
+boss	generated	useFrenzyCharges	nil	nil	nil	nil
+boss	generated	overrideFrenzyCharges	nil	nil	nil	nil
+boss	edits	multiplierRage	7	review	Rage:	Your setting is 7. Try 16 for this fight. | Body: Gladiator's Heart | How many at the moment you calculate?
+boss	edits	conditionBlockedRecently	true	passed	Have you Blocked Recently?	Block chance is 65%. About 2.5 blocks in 4 seconds.
+boss	edits	conditionKilledRecently	nil	nil	nil	nil
+boss	edits	buffOnslaught	nil	nil	nil	nil
+boss	edits	conditionShockEffect	35	passed	Effect of Shock:	From Dual Strike of Ambidexterity hits: about 35% shock on this enemy. | About 6.2 times in 2.2 seconds.
+boss	edits	conditionEnemyLightningExposure	true	passed	Is the enemy Exposed to Lightning?	Main skill: Dual Strike of Ambidexterity. Applies Lightning Exposure on hit.
+boss	edits	conditionEnemyChilled	nil	nil	nil	nil
+boss	edits	buffFortification	true	review	Are you Fortified?	Whirling Blades is linked to Fortify Support. | Only enable this if you stay Fortified during the fight.
+boss	edits	useFrenzyCharges	true	review	Do you use Frenzy Charges?	PoB uses 4 Frenzy Charges. Check how many you keep in this fight. | Passive: Swagger | 25% chance to gain a Frenzy Charge when you Block | About 0.6 times in 4 seconds. PoB needs 3 to assume it happens.
+boss	edits	overrideFrenzyCharges	nil	nil	nil	nil
+boss	one	multiplierRage	7	review	Rage:	Your setting is 7. Try 16 for this fight. | Body: Gladiator's Heart | How many at the moment you calculate?
+boss	one	conditionBlockedRecently	true	passed	Have you Blocked Recently?	Block chance is 65%. About 2.5 blocks in 4 seconds.
+boss	one	conditionKilledRecently	nil	nil	nil	nil
+boss	one	buffOnslaught	nil	nil	nil	nil
+boss	one	conditionShockEffect	35	passed	Effect of Shock:	From Dual Strike of Ambidexterity hits: about 35% shock on this enemy. | About 6.2 times in 2.2 seconds.
+boss	one	conditionEnemyLightningExposure	true	passed	Is the enemy Exposed to Lightning?	Main skill: Dual Strike of Ambidexterity. Applies Lightning Exposure on hit.
+boss	one	conditionEnemyChilled	nil	nil	nil	nil
+boss	one	buffFortification	true	review	Are you Fortified?	Whirling Blades is linked to Fortify Support. | Only enable this if you stay Fortified during the fight.
+boss	one	useFrenzyCharges	true	review	Do you use Frenzy Charges?	Passive: Swagger | 25% chance to gain a Frenzy Charge when you Block | About 0.6 times in 4 seconds. PoB needs 3 to assume it happens.
+boss	one	overrideFrenzyCharges	1	review	# of Frenzy Charges (if not maximum):	Scan again after changing "Do you use Frenzy Charges?".
+boss	unchecked	multiplierRage	7	review	Rage:	Your setting is 7. Try 16 for this fight. | Body: Gladiator's Heart | How many at the moment you calculate?
+boss	unchecked	conditionBlockedRecently	true	passed	Have you Blocked Recently?	Block chance is 65%. About 2.5 blocks in 4 seconds.
+boss	unchecked	conditionKilledRecently	nil	nil	nil	nil
+boss	unchecked	buffOnslaught	nil	nil	nil	nil
+boss	unchecked	conditionShockEffect	35	passed	Effect of Shock:	From Dual Strike of Ambidexterity hits: about 35% shock on this enemy. | About 6.2 times in 2.2 seconds.
+boss	unchecked	conditionEnemyLightningExposure	true	passed	Is the enemy Exposed to Lightning?	Main skill: Dual Strike of Ambidexterity. Applies Lightning Exposure on hit.
+boss	unchecked	conditionEnemyChilled	nil	nil	nil	nil
+boss	unchecked	buffFortification	true	review	Are you Fortified?	Whirling Blades is linked to Fortify Support. | Only enable this if you stay Fortified during the fight.
+boss	unchecked	useFrenzyCharges	false	nil	nil	nil
+boss	unchecked	overrideFrenzyCharges	1	failed	# of Frenzy Charges (if not maximum):	Turn on "Do you use Frenzy Charges?" to use this setting.
+boss	reset	multiplierRage	16	passed	Rage:	Body: Gladiator's Heart | PoB uses 16.
+boss	reset	conditionBlockedRecently	true	passed	Have you Blocked Recently?	Block chance is 65%. About 2.5 blocks in 4 seconds.
+boss	reset	conditionKilledRecently	nil	nil	nil	nil
+boss	reset	buffOnslaught	nil	nil	nil	nil
+boss	reset	conditionShockEffect	35	passed	Effect of Shock:	From Dual Strike of Ambidexterity hits: about 35% shock on this enemy. | About 6.2 times in 2.2 seconds.
+boss	reset	conditionEnemyLightningExposure	true	passed	Is the enemy Exposed to Lightning?	Main skill: Dual Strike of Ambidexterity. Applies Lightning Exposure on hit.
+boss	reset	conditionEnemyChilled	nil	nil	nil	nil
+boss	reset	buffFortification	nil	nil	nil	nil
+boss	reset	useFrenzyCharges	nil	nil	nil	nil
+boss	reset	overrideFrenzyCharges	nil	nil	nil	nil
+AUDIT PASS

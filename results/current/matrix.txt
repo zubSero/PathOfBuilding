@@ -1,0 +1,48 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Uniques loaded
+Rares loaded
+Viscera loaded
+Startup time: 0 ms
+inventory	594	508
+BUILD	Fireball	Fireball	1	8	46	0	0.63
+BUILD	Arc 20/0  1	Arc	1	16	92	0	1.107
+BUILD	Flicker Strike	Flicker Strike	1	24	142	0	1.057
+BUILD	Vigilant Strike	Vigilant Strike	1	32	188	0	1.084
+BUILD	Consecrated Path of Endurance	Consecrated Path of Endurance	1	40	250	0	1.172
+BUILD	Cold Snap	Cold Snap	1	48	296	0	1.144
+BUILD	Raise Zombie	Raise Zombie	1	56	318	0	1.029
+BUILD	Summon Raging Spirit	Summon Raging Spirit	1	64	340	0	1.08
+BUILD	Arc 20/0  1	Arc	1	72	362	0	2.128
+BUILD	Glacial Cascade 20/0  1	Glacial Cascade	1	80	384	0	0.892
+BUILD	Lightning Trap	Lightning Trap	1	88	406	0	0.78299999999999
+BUILD	Winter Orb	Winter Orb	1	96	444	0	0.76000000000001
+BUILD	Cyclone	Cyclone	1	104	488	0	0.53
+BUILD	Toxic Rain	Toxic Rain	1	112	534	0	0.627
+BUILD	Explosive Arrow	Explosive Arrow	1	120	580	0	0.788
+BUILD	Righteous Fire	Righteous Fire	1	128	612	0	0.701
+BUILD	Discharge	Discharge	1	136	646	0	0.786
+BUILD	Frenzy	Frenzy	1	144	668	0	1.364
+BUILD	Heavy Strike 20/0  1	Heavy Strike	1	152	712	0	0.83600000000001
+BUILD	Temporal Chains 20/0  1	Doom Blast	1	160	770	0	1.169
+Loading passive tree data for version '3.13'...
+Loading passive tree assets...
+Processing tree...
+BUILD	Dual Savior	Double Strike	4	168	788	0	1.405
+BUILD	Dual Wield Cospris CoC	Ice Spear	9	176	890	0	5.817
+BUILD	Generals Perforate Zerker	Perforate	10	184	1044	0	7.886
+Loading passive tree data for version '3.6'...
+Loading passive tree assets...
+Processing tree...
+Loading passive tree data for version '3.12'...
+Loading passive tree assets...
+Processing tree...
+BUILD	Mirage Archer Toxic Rain	Toxic Rain	9	192	1104	0	5.769
+BUILD	OccVortex	Vortex	7	200	1200	0	5.369
+MATRIX	200	1200	0
+AUDIT PASS

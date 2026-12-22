@@ -1,0 +1,49 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Uniques loaded
+Rares loaded
+Viscera loaded
+Startup time: 0 ms
+Consecrated Path of Endurance	nil	first	1	true	1	ConsecratedPathAltX	Consecrated Path of Endurance	nil	^7Your manual setup stays unchanged.	0.231
+Consecrated Path of Endurance	nil	button	1	true	1	ConsecratedPathAltX	Consecrated Path of Endurance	nil	^7Setup applied for Consecrated Path of Endurance	0.231
+Consecrated Path of Endurance	nil	frame	1	true	1	ConsecratedPathAltX	Consecrated Path of Endurance	nil	^7Setup applied for Consecrated Path of Endurance	5.4176537477495
+Consecrated Path of Endurance	nil	frame2	1	true	1	ConsecratedPathAltX	Consecrated Path of Endurance	nil	^7Setup applied for Consecrated Path of Endurance	5.4176537477495
+Consecrated Path of Endurance	nil	config	1	true	1	ConsecratedPathAltX	Consecrated Path of Endurance	nil	^7Setup applied for Consecrated Path of Endurance	5.4176537477495
+Consecrated Path of Endurance	nil	later	1	true	1	ConsecratedPathAltX	Consecrated Path of Endurance	nil	^7Setup applied for Consecrated Path of Endurance	5.4176537477495
+Consecrated Path of Endurance	Corsair Sword	first	1	true	1	ConsecratedPathAltX	Consecrated Path of Endurance	nil	^7Your manual setup stays unchanged.	4.81488609375
+Consecrated Path of Endurance	Corsair Sword	button	1	true	1	ConsecratedPathAltX	Consecrated Path of Endurance	nil	^7Setup applied for Consecrated Path of Endurance	4.81488609375
+Consecrated Path of Endurance	Corsair Sword	frame	1	true	1	ConsecratedPathAltX	Consecrated Path of Endurance	nil	^7Setup applied for Consecrated Path of Endurance	103.04296539033
+Consecrated Path of Endurance	Corsair Sword	frame2	1	true	1	ConsecratedPathAltX	Consecrated Path of Endurance	nil	^7Setup applied for Consecrated Path of Endurance	103.04296539033
+Consecrated Path of Endurance	Corsair Sword	config	1	true	1	ConsecratedPathAltX	Consecrated Path of Endurance	nil	^7Setup applied for Consecrated Path of Endurance	103.04296539033
+Consecrated Path of Endurance	Corsair Sword	later	1	true	1	ConsecratedPathAltX	Consecrated Path of Endurance	nil	^7Setup applied for Consecrated Path of Endurance	103.04296539033
+Summon Raging Spirit of Enormity	nil	first	1	true	1	SummonRagingSpiritAltX	Summon Raging Spirit of Enormity	nil	^7Your manual setup stays unchanged.	0
+Summon Raging Spirit of Enormity	nil	button	1	true	1	SummonRagingSpiritAltX	Summon Raging Spirit of Enormity	nil	^7Setup applied for Summon Raging Spirit of Enormity	0
+Summon Raging Spirit of Enormity	nil	frame	1	true	1	SummonRagingSpiritAltX	Summon Raging Spirit of Enormity	nil	^7Setup applied for Summon Raging Spirit of Enormity	0
+Summon Raging Spirit of Enormity	nil	frame2	1	true	1	SummonRagingSpiritAltX	Summon Raging Spirit of Enormity	nil	^7Setup applied for Summon Raging Spirit of Enormity	0
+Summon Raging Spirit of Enormity	nil	config	1	true	1	SummonRagingSpiritAltX	Summon Raging Spirit of Enormity	nil	^7Setup applied for Summon Raging Spirit of Enormity	0
+Summon Raging Spirit of Enormity	nil	later	1	true	1	SummonRagingSpiritAltX	Summon Raging Spirit of Enormity	nil	^7Setup applied for Summon Raging Spirit of Enormity	0
+Lightning Strike	Corsair Sword	first	1	true	1	LightningStrike	Lightning Strike	nil	^7Your manual setup stays unchanged.	8.9624390625
+Lightning Strike	Corsair Sword	button	1	true	1	LightningStrike	Lightning Strike	nil	^7Setup applied for Lightning Strike	8.9624390625
+Lightning Strike	Corsair Sword	frame	1	true	1	LightningStrike	Lightning Strike	nil	^7Setup applied for Lightning Strike	480.69628416975
+Lightning Strike	Corsair Sword	frame2	1	true	1	LightningStrike	Lightning Strike	nil	^7Setup applied for Lightning Strike	480.69628416975
+Lightning Strike	Corsair Sword	config	1	true	1	LightningStrike	Lightning Strike	nil	^7Setup applied for Lightning Strike	480.69628416975
+Lightning Strike	Corsair Sword	later	1	true	1	LightningStrike	Lightning Strike	nil	^7Setup applied for Lightning Strike	480.69628416975
+Heavy Strike	nil	first	1	true	1	HeavyStrike	Heavy Strike	true	^7Your manual setup stays unchanged.	nil
+Heavy Strike	nil	button	1	true	1	HeavyStrike	Heavy Strike	true	^xFF9922Main skill disabled. Check Skills and Items.	nil
+Heavy Strike	nil	frame	1	true	1	HeavyStrike	Heavy Strike	true	^xFF9922Main skill disabled. Check Skills and Items.	nil
+Heavy Strike	nil	frame2	1	true	1	HeavyStrike	Heavy Strike	true	^xFF9922Main skill disabled. Check Skills and Items.	nil
+Heavy Strike	nil	config	1	true	1	HeavyStrike	Heavy Strike	true	^xFF9922Main skill disabled. Check Skills and Items.	nil
+Heavy Strike	nil	later	1	true	1	HeavyStrike	Heavy Strike	true	^xFF9922Main skill disabled. Check Skills and Items.	nil
+Fireball	nil	first	1	true	1	Fireball	Fireball	nil	^7Your manual setup stays unchanged.	1608.5666666667
+Fireball	nil	button	1	true	1	Fireball	Fireball	nil	^7Setup applied for Fireball	1608.5666666667
+Fireball	nil	frame	1	true	1	Fireball	Fireball	nil	^7Setup applied for Fireball	3217.1333333333
+Fireball	nil	frame2	1	true	1	Fireball	Fireball	nil	^7Setup applied for Fireball	3217.1333333333
+Fireball	nil	config	1	true	1	Fireball	Fireball	nil	^7Setup applied for Fireball	3217.1333333333
+Fireball	nil	later	1	true	1	Fireball	Fireball	nil	^7Setup applied for Fireball	3217.1333333333
+empty	Default Attack	Melee	^xFF9922Using Default Attack. Add a gem in Skills.
+AUDIT PASS

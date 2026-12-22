@@ -1,0 +1,31 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Startup time: 0 ms
+Uniques loaded
+Rares loaded
+Viscera loaded
+expiration	Doom Blast	expiration	expiration	0.085120871637726	0.085120871637726	180.38708716377	Doom Blast triggering Hex: Temporal Chains
+link	Temporal Chains	nil	Body Armour
+link	Doom Blast	nil	Body Armour
+replacement	Doom Blast	expiration,replacement	replacement	2	2	4238.375	Doom Blast triggering Hex: Temporal Chains
+link	Temporal Chains	nil	Body Armour
+link	Doom Blast	nil	Body Armour
+link	Enfeeble	nil	nil
+hexblast	Doom Blast	expiration,replacement,hexblast	hexblast	0.66666666666667	0.66666666666667	1412.7916666667	Doom Blast triggering Hex: Temporal Chains
+link	Temporal Chains	nil	Body Armour
+link	Doom Blast	nil	Body Armour
+link	Hexblast	nil	nil
+vixen	Doom Blast	expiration,vixen	vixen	2	2	5552.27125	Doom Blast triggering Hex: Temporal Chains
+link	Temporal Chains	nil	Body Armour
+link	Doom Blast	nil	Body Armour
+link	Enfeeble	SupportUniqueCastCurseOnCurse	Gloves
+link	Despair	SupportUniqueCastCurseOnCurse	Gloves
+bad	Doom Blast	expiration	expiration	0.085120871637726	0.085120871637726	180.38708716377	Doom Blast triggering Hex: Temporal Chains
+link	Temporal Chains	nil	Body Armour
+link	Doom Blast	nil	Body Armour
+AUDIT PASS

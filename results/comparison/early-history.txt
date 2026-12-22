@@ -1,0 +1,29 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Uniques loaded
+Rares loaded
+Viscera loaded
+Startup time: 0 ms
+generated	2	0	None	true	50	nil	nil	nil	Estimated	50%
+changed	4	0	Pinnacle	true	35	Pinnacle	nil	nil	Estimated	35%
+undo-update	3	1	Pinnacle	true	50	Pinnacle	nil	50	Edited	50%
+undo-edit	2	2	None	true	50	None	nil	50	Edited	50%
+redo-edit	3	1	Pinnacle	true	50	Pinnacle	nil	50	Edited	50%
+redo-update	4	0	Pinnacle	true	35	Pinnacle	nil	nil	Estimated	35%
+back-to-start	2	2	None	true	50	None	nil	50	Edited	50%
+again	3	0	Pinnacle	true	50	Pinnacle	nil	50	Edited	50%
+reset	4	0	None	true	50	nil	nil	nil	Estimated	50%
+reset-undo	3	1	Pinnacle	true	50	Pinnacle	nil	nil	Estimated	50%
+reset-undo-update	4	0	Pinnacle	true	35	Pinnacle	nil	nil	Estimated	35%
+off	6	0	None	false	50	nil	false	nil	Inactive	50%
+refresh-off	7	0	None	false	nil	nil	false	nil	Inactive	PoB default
+off-undo-update	6	1	None	false	50	nil	false	50	Edited	50%
+off-undo-edit	5	2	None	true	50	nil	true	50	Edited	50%
+after-off-undo	6	0	Pinnacle	true	50	Pinnacle	true	50	Edited	50%
+reload	1	0	Pinnacle	true	50	Pinnacle	true	50	Edited	50%
+AUDIT PASS

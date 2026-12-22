@@ -1,0 +1,20 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Uniques loaded
+Rares loaded
+Viscera loaded
+Startup time: 0 ms
+generated	2	0	true	nil	Estimated	On
+gear-change	3	0	nil	nil	nil	nil
+undo	2	1	true	nil	Outdated	On
+undo-settled	2	1	true	nil	Outdated	On
+redo	3	0	nil	nil	nil	nil
+undo2	2	1	true	nil	Outdated	On
+update	3	0	nil	nil	nil	nil
+new-gear	3	0	nil	nil	nil	nil
+AUDIT PASS

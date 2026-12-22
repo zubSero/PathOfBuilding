@@ -1,0 +1,21 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Uniques loaded
+Rares loaded
+Viscera loaded
+Startup time: 0 ms
+Support only	1	1	true	Default Attack	Melee	nil	^7Setup applied for Default Attack
+Only aura	1	1	true	Determination	Determination	nil	^7Setup applied for Determination
+Active disabled	1	1	true	Default Attack	Melee	nil	^7Setup applied for Default Attack
+Group disabled	1	1	false	Fireball	Fireball	nil	^xFF9922Main skill disabled. Check Skills and Items.
+Trigger only	1	1	true	Default Attack	Melee	nil	^7Setup applied for Default Attack
+Multistrike alone plus active group	1	2	true	Default Attack	Melee	nil	^7Setup applied for Default Attack
+No primary gem explicit	1	1	false	Default Attack	Melee	nil	^7Setup applied for Default Attack
+Disabled primary with fallback	1	2	true	Default Attack	Melee	nil	^7Setup applied for Default Attack
+Unusable skill	1	1	true	Vigilant Strike	VigilantStrike	true	^xFF9922Main skill disabled. Check Skills and Items.
+AUDIT PASS

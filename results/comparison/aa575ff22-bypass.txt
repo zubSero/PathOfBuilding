@@ -1,0 +1,27 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Uniques loaded
+Rares loaded
+Viscera loaded
+Startup time: 0 ms
+Flicker Strike	manual	true	0	1.86	nil	nil	nil	1	false	false	false
+Flicker Strike	setup	true	0	1.86	nil	nil	nil	1	false	false	false
+Flicker Strike	reload	true	0	1.86	nil	nil	nil	1	false	false	false
+Flicker Strike	override	true	0	1.86	nil	nil	nil	1	false	false	false
+Flicker Strike	reset	true	0	1.86	nil	nil	nil	1	false	false	false
+Vigilant Strike	manual	true	0	1.3175	nil	nil	nil	1	false	false	false
+Vigilant Strike	setup	true	0	1.3175	nil	nil	nil	1	false	false	false
+Vigilant Strike	reload	true	0	1.3175	nil	nil	nil	1	false	false	false
+Vigilant Strike	override	true	0	1.3175	nil	nil	nil	1	false	false	false
+Vigilant Strike	reset	true	0	1.3175	nil	nil	nil	1	false	false	false
+Consecrated Path of Endurance	manual	true	0	1.24	nil	nil	nil	1	false	false	false
+Consecrated Path of Endurance	setup	true	0	1.24	nil	nil	nil	1	false	false	false
+Consecrated Path of Endurance	reload	true	0	1.24	nil	nil	nil	1	false	false	false
+Consecrated Path of Endurance	override	true	0	1.24	nil	nil	nil	1	false	false	false
+Consecrated Path of Endurance	reset	true	0	1.24	nil	nil	nil	1	false	false	false
+AUDIT PASS

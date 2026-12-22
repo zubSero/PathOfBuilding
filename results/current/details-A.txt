@@ -1,0 +1,50 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Uniques loaded
+Rares loaded
+Viscera loaded
+Startup time: 0 ms
+maps	enemyIsBoss	None	No	Activity	nil	Mapping uses regular enemies and allows effects from kills.
+maps	conditionShockEffect	50	50%	Estimated	nil	From Dual Strike of Ambidexterity hits: about 50% shock on this enemy. | About 6.5 times in 2.2 seconds.
+maps	conditionBlockedRecently	true	On	Estimated	nil	Incoming attack block: 65.0%, spell block: 58.0%. | Block chance is 65%. About 2.5 blocks in 4 seconds.
+maps	conditionKilledRecently	true	On	Estimated	nil	Uses your kill rate for the player. | About 4.0 times in 4 seconds.
+maps	conditionEnemyLightningExposure	true	On	Estimated	nil	Main skill: Dual Strike of Ambidexterity. Applies Lightning Exposure on hit. | What gives you this effect? | Suggested value: On.
+maps	conditionEnemyShocked	true	On	Estimated	true	From Dual Strike of Ambidexterity hits: about 50% shock on this enemy. | About 6.5 times in 2.2 seconds.
+maps	multiplierRage	16	16	Estimated	nil	Body: Gladiator's Heart | Gain 2 Rage on Melee Hit | Generation 4.00 Rage/s for 4s; minimum 0, maximum 30; once per 0.50s on hit. | Combat assumption: The source keeps applying during the fight.
+maps	resistancePenalty	-60	Act 10 (-60%)	Estimated	nil	PoB's native progress estimate is Endgame. It suggests a -60% resistance penalty; confirm it. | Which Kitava fights have you finished? | Suggested value: Act 10 (-60%).
+maps	conditionLeeching	nil	Active	Calculated	nil	PoB includes this effect with the checkbox off.
+maps	conditionFullLife	nil	Active	Calculated	nil	PoB includes this effect with the checkbox off.
+maps	buffOnslaught	nil	Active	Calculated	nil	PoB includes this effect with the checkbox off. | Source: Empyrean Stride, Warlock Boots | Killed Recently activates this in PoB. Actual uptime can vary.
+maps	conditionEnemyChilled	nil	Active	Calculated	true	PoB includes this effect with the checkbox off. | Source: Frostblink
+maps	buffFortification	nil	Off	Left out	nil	Whirling Blades is linked to Fortify Support. | Only enable this if you stay Fortified during the fight. | It remains enabled in the manual set but is disabled in the generated set.
+maps	useFrenzyCharges	nil	Off	Left out	nil	Passive: Swagger | 25% chance to gain a Frenzy Charge when you Block | How many charges do you keep? | About 0.6 times in 4 seconds. PoB needs 3 to assume it happens. | It remains enabled in the manual set but is disabled in the generated set.
+maps	elementalArmyExposureType	nil	PoB default	Left out	nil	Enabled minion skill: Animate Guardian, supported by Elemental Army. Its minion mostly deals lightning damage. | Which Exposure does your minion apply?
+maps	meatShieldEnemyNearYou	nil	Off	Left out	nil	Enabled source: Animate Guardian. | When is this effect active?
+maps	multiplierManaBurnStacks	nil	PoB default	Left out	nil	1 active Tinctures, 1 Mana Burn clocks. From 145 Mana, after 4s about 6.7 Mana and 9 stacks remain (cap 9999). | How many at the moment you calculate?
+maps	sigilOfPowerStages	nil	1	Left out	nil	Enabled Sigil of Power: 400 mana per new stage, maximum 4. | How many at the moment you calculate?
+UNLISTED	maps	conditionEnemyCursed	nil
+boss	enemyIsBoss	Pinnacle	Guardian/Pinnacle Boss	Activity	nil	Boss fights assume no kills. PoB uses your manual boss tier or its default Pinnacle boss.
+boss	conditionShockEffect	35	35%	Estimated	nil	From Dual Strike of Ambidexterity hits: about 35% shock on this enemy. | About 6.2 times in 2.2 seconds.
+boss	conditionBlockedRecently	true	On	Estimated	nil	Incoming attack block: 65.0%, spell block: 58.0%. | Block chance is 65%. About 2.5 blocks in 4 seconds.
+boss	conditionEnemyLightningExposure	true	On	Estimated	nil	Main skill: Dual Strike of Ambidexterity. Applies Lightning Exposure on hit. | What gives you this effect? | Suggested value: On.
+boss	conditionEnemyShocked	true	On	Estimated	true	From Dual Strike of Ambidexterity hits: about 35% shock on this enemy. | About 6.2 times in 2.2 seconds.
+boss	multiplierRage	16	16	Estimated	nil	Body: Gladiator's Heart | Gain 2 Rage on Melee Hit | Generation 4.00 Rage/s for 4s; minimum 0, maximum 30; once per 0.50s on hit. | Combat assumption: The source keeps applying during the fight.
+boss	resistancePenalty	-60	Act 10 (-60%)	Estimated	nil	PoB's native progress estimate is Endgame. It suggests a -60% resistance penalty; confirm it. | Which Kitava fights have you finished? | Suggested value: Act 10 (-60%).
+boss	conditionLeeching	nil	Active	Calculated	nil	PoB includes this effect with the checkbox off.
+boss	conditionFullLife	nil	Active	Calculated	nil	PoB includes this effect with the checkbox off.
+boss	conditionEnemyChilled	nil	Active	Calculated	true	PoB includes this effect with the checkbox off. | Source: Frostblink
+boss	buffFortification	nil	Off	Left out	nil	Whirling Blades is linked to Fortify Support. | Only enable this if you stay Fortified during the fight. | It remains enabled in the manual set but is disabled in the generated set.
+boss	buffOnslaught	nil	Off	Left out	nil	No source found without kills. Boss fights assume no kills. | It remains enabled in the manual set but is disabled in the generated set.
+boss	useFrenzyCharges	nil	Off	Left out	nil	Passive: Swagger | 25% chance to gain a Frenzy Charge when you Block | How many charges do you keep? | About 0.6 times in 4 seconds. PoB needs 3 to assume it happens. | It remains enabled in the manual set but is disabled in the generated set.
+boss	elementalArmyExposureType	nil	PoB default	Left out	nil	Enabled minion skill: Animate Guardian, supported by Elemental Army. Its minion mostly deals lightning damage. | Which Exposure does your minion apply?
+boss	conditionKilledRecently	nil	Off	Left out	nil	Boss fights assume no kills. | It remains enabled in the manual set but is disabled in the generated set.
+boss	meatShieldEnemyNearYou	nil	Off	Left out	nil	Enabled source: Animate Guardian. | When is this effect active?
+boss	multiplierManaBurnStacks	nil	PoB default	Left out	nil	1 active Tinctures, 1 Mana Burn clocks. From 145 Mana, after 4s about 6.7 Mana and 9 stacks remain (cap 9999). | How many at the moment you calculate?
+boss	sigilOfPowerStages	nil	1	Left out	nil	Enabled Sigil of Power: 400 mana per new stage, maximum 4. | How many at the moment you calculate?
+UNLISTED	boss	conditionEnemyCursed	nil
+AUDIT PASS

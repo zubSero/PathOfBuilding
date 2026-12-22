@@ -1,0 +1,27 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Startup time: 0 ms
+Uniques loaded
+Rares loaded
+Viscera loaded
+parse	25% chance to gain a Frenzy Charge when you Block	0	a frenzy charge when you block 	nil	nil	nil	nil	nil
+parse	Gain a Power Charge on Critical Strike	0	a power charge 	nil	nil	nil	nil	nil
+parse	Gain an Endurance Charge on Kill	0	an endurance charge  	nil	nil	nil	nil	nil
+parse	Gain 2 Rage on Melee Hit	1	nil	nil	nil	nil	nil	nil
+parse	20% chance to inflict Withered for 2 seconds on Hit	1	nil	WitherOnHit	20	2	nil	nil
+parse	Inflict Withered for 2 seconds on Hit if you've Cast a Chaos Spell in the past 8 seconds	1	nil	WitherOnHit	100	2	nil	SelfCastAChaosSpell
+parse	Withered on Hit while moving	0	withered on hit while moving 	nil	nil	nil	nil	nil
+parse	10% chance to grant a Power Charge to nearby Allies on Hit	0	 to grant a power charge to nearby allies  	GrantChargeOnHit	10	nil	Power	nil
+parse	Minions have 20% chance to gain an Endurance Charge on Hit	0	an endurance charge on hit 	MinionChargeOnHit	20	nil	Endurance	nil
+parse	Minions have 20% chance to gain an Endurance Charge on Hit with Spells	0	an endurance charge  	nil	nil	nil	nil	nil
+parse	Minions have 0% chance to gain a Frenzy Charge on Hit	0	a frenzy charge on hit 	nil	nil	nil	nil	nil
+parse	Gain a Blitz Charge on Critical Strike	0	a blitz charge 	BlitzOnCrit	nil	nil	nil	nil
+both	2	nil	Ring 1: Test Item, Gold Ring | 100% chance to inflict Withered for 2 seconds on Hit | Confirm the trigger and duration. | Uses Fireball's successful hit rate, 100% chance and the base 2s duration within 4s; capped at 15.	3	Ring 1: Test Item, Gold Ring | 25% chance to gain a Frenzy Charge when you Block | 5.00 blocks/s with 25.0% chance per block. | Minimum/maximum: 0/3; generation 1.25/s; duration 10s; fight time 4s. | About 5.0 times in 4.0s; needs 3. Applied together with the charge setting.
+trigger helper disabled	nil	No source detected	Needs a value or choice; your current value is kept.	3	Ring 1: Test Item, Gold Ring | 25% chance to gain a Frenzy Charge when you Block | 5.00 blocks/s with 25.0% chance per block. | Minimum/maximum: 0/3; generation 1.25/s; duration 10s; fight time 4s. | About 5.0 times in 4.0s; needs 3. Applied together with the charge setting.
+restored	2	nil	Ring 1: Test Item, Gold Ring | 100% chance to inflict Withered for 2 seconds on Hit | Confirm the trigger and duration. | Uses Fireball's successful hit rate, 100% chance and the base 2s duration within 4s; capped at 15.	3	Ring 1: Test Item, Gold Ring | 25% chance to gain a Frenzy Charge when you Block | 5.00 blocks/s with 25.0% chance per block. | Minimum/maximum: 0/3; generation 1.25/s; duration 10s; fight time 4s. | About 5.0 times in 4.0s; needs 3. Applied together with the charge setting.
+AUDIT PASS

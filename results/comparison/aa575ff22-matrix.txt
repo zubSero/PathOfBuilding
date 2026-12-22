@@ -1,0 +1,52 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Uniques loaded
+Rares loaded
+Viscera loaded
+Startup time: 0 ms
+inventory	594	508
+BUILD	Fireball	Fireball	1	8	46	0	0.222
+BUILD	Arc 20/0  1	Arc	1	16	92	0	0.266
+BUILD	Flicker Strike	Flicker Strike	1	24	142	0	0.294
+BUILD	Vigilant Strike	Vigilant Strike	1	32	188	0	0.29
+BUILD	Consecrated Path of Endurance	Consecrated Path of Endurance	1	40	250	0	0.298
+BUILD	Cold Snap	Cold Snap	1	48	296	0	0.322
+BUILD	Raise Zombie	Raise Zombie	1	56	318	0	0.267
+BUILD	Summon Raging Spirit	Summon Raging Spirit	1	64	340	0	0.566
+BUILD	Arc 20/0  1	Arc	1	72	362	0	0.229
+BUILD	Glacial Cascade 20/0  1	Glacial Cascade	1	80	384	0	0.193
+BUILD	Lightning Trap	Lightning Trap	1	88	406	0	0.189
+BUILD	Winter Orb	Winter Orb	1	96	444	0	0.203
+BUILD	Cyclone	Cyclone	1	104	488	0	0.215
+BUILD	Toxic Rain	Toxic Rain	1	112	534	0	0.221
+BUILD	Explosive Arrow	Explosive Arrow	1	120	580	0	0.224
+BUILD	Righteous Fire	Righteous Fire	1	128	612	0	0.299
+BUILD	Discharge	Discharge	1	136	646	0	0.55
+BUILD	Frenzy	Frenzy	1	144	668	0	0.175
+BUILD	Heavy Strike 20/0  1	Heavy Strike	1	152	712	0	0.212
+BUILD	Temporal Chains 20/0  1	Doom Blast	1	160	770	0	0.323
+Loading passive tree data for version '3.13'...
+Loading passive tree assets...
+Processing tree...
+BUILD	Dual Savior	Double Strike	4	168	788	0	0.351
+BUILD	Dual Wield Cospris CoC	Ice Spear	9	176	890	0	1.419
+BUILD	Generals Perforate Zerker	Perforate	10	184	1044	0	3.224
+ROUNDTRIP	Generals Perforate Zerker	maps	input	bloodSandStance	BLOOD	nil
+ROUNDTRIP	Generals Perforate Zerker	boss	input	bloodSandStance	BLOOD	nil
+Loading passive tree data for version '3.6'...
+Loading passive tree assets...
+Processing tree...
+Loading passive tree data for version '3.12'...
+Loading passive tree assets...
+Processing tree...
+BUILD	Mirage Archer Toxic Rain	Toxic Rain	9	192	1104	0	1.95
+BUILD	OccVortex	Vortex	7	200	1200	0	1.434
+ROUNDTRIP	OccVortex	maps	input	bloodSandStance	BLOOD	nil
+ROUNDTRIP	OccVortex	boss	input	bloodSandStance	BLOOD	nil
+MATRIX	200	1200	0
+AUDIT PASS

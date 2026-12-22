@@ -1,0 +1,48 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Uniques loaded
+Rares loaded
+Viscera loaded
+Startup time: 0 ms
+double	Fireball	0	true	true	1	nil	nil	nil		Ring 1: Test Item, Gold Ring | 75% chance to gain a Frenzy Charge when you Block | Ring 2: Test Item, Gold Ring | 75% chance to gain a Frenzy Charge when you Block | 0.40 blocks/s with 100.0% chance per block. | Minimum/maximum: 0/3; generation 0.40/s; duration 10s; fight time 4s. | About 1.6 times in 4.0s; needs 3. Applied together with the charge setting.
+double	Fireball	100	true	false	3	true	3	nil		Ring 1: Test Item, Gold Ring | 75% chance to gain a Frenzy Charge when you Block | Ring 2: Test Item, Gold Ring | 75% chance to gain a Frenzy Charge when you Block | 1.00 blocks/s with 100.0% chance per block. | Minimum/maximum: 0/3; generation 1.00/s; duration 10s; fight time 4s. | About 4.0 times in 4.0s; needs 3. Applied together with the charge setting.
+mix	Fireball	0	true	false	3	true	3	nil		Ring 1: Test Item, Gold Ring | 75% chance to gain a Frenzy Charge when you Block | Ring 2: Test Item, Gold Ring | Gain a Frenzy Charge on Hit | 0.40 blocks/s with 75.0% chance per block. | Minimum/maximum: 0/3; generation 1.63/s; duration 10s; fight time 4s. | About 6.5 times in 4.0s; needs 3. Applied together with the charge setting.
+mix	Fireball	100	true	false	3	true	3	nil		Ring 1: Test Item, Gold Ring | 75% chance to gain a Frenzy Charge when you Block | Ring 2: Test Item, Gold Ring | Gain a Frenzy Charge on Hit | 1.00 blocks/s with 75.0% chance per block. | Minimum/maximum: 0/3; generation 2.08/s; duration 10s; fight time 4s. | About 8.3 times in 4.0s; needs 3. Applied together with the charge setting.
+min	Fireball	0	true	false	2	true	2	nil		 | Minimum/maximum: 2/3; generation 0.00/s; duration 10s; fight time 4s. | Your minimum gives 2 charges. | Combat assumption: Applied together with the charge setting.
+min	Fireball	100	true	false	2	true	2	nil		 | Minimum/maximum: 2/3; generation 0.00/s; duration 10s; fight time 4s. | Your minimum gives 2 charges. | Combat assumption: Applied together with the charge setting.
+equal	Fireball	0	true	false	3	true	3	nil		Ring 1: Test Item, Gold Ring | 75% chance to gain a Frenzy Charge when you Block | 0.40 blocks/s with 75.0% chance per block. | Minimum/maximum: 3/3; generation 0.30/s; duration 10s; fight time 4s. | Your minimum gives 3 charges. | Combat assumption: Applied together with the charge setting.
+equal	Fireball	100	true	false	3	true	3	nil		Ring 1: Test Item, Gold Ring | 75% chance to gain a Frenzy Charge when you Block | 1.00 blocks/s with 75.0% chance per block. | Minimum/maximum: 3/3; generation 0.75/s; duration 10s; fight time 4s. | Your minimum gives 3 charges. | Combat assumption: Applied together with the charge setting.
+max	Fireball	0	nil	nil	nil	nil	nil	nil		nil
+max	Fireball	100	nil	nil	nil	nil	nil	nil		nil
+loss	Fireball	0	true	true	2	nil	nil	nil		Ring 1: Test Item, Gold Ring | Gain a Frenzy Charge on Hit | Minimum/maximum: 0/3; generation 1.33/s; duration 10s; fight time 4s. | You lose these charges at maximum. | About 5.3 times in 4.0s; needs 3. Applied together with the charge setting.
+loss	Fireball	100	true	true	2	nil	nil	nil		Ring 1: Test Item, Gold Ring | Gain a Frenzy Charge on Hit | Minimum/maximum: 0/3; generation 1.33/s; duration 10s; fight time 4s. | You lose these charges at maximum. | About 5.3 times in 4.0s; needs 3. Applied together with the charge setting.
+doublekill	Fireball	0	true	false	3	true	3	nil		Ring 1: Test Item, Gold Ring | Gain a Frenzy Charge on Kill | Ring 2: Test Item, Gold Ring | Gain a Frenzy Charge on Kill | Minimum/maximum: 0/3; generation 1.00/s; duration 10s; fight time 4s. | About 4.0 times in 4.0s; needs 3. Applied together with the charge setting.
+doublekill	Fireball	100	true	false	3	true	3	nil		Ring 1: Test Item, Gold Ring | Gain a Frenzy Charge on Kill | Ring 2: Test Item, Gold Ring | Gain a Frenzy Charge on Kill | Minimum/maximum: 0/3; generation 1.00/s; duration 10s; fight time 4s. | About 4.0 times in 4.0s; needs 3. Applied together with the charge setting.
+doublehit	Fireball	0	true	false	3	true	3	nil		Ring 1: Test Item, Gold Ring | Gain a Frenzy Charge on Hit | Ring 2: Test Item, Gold Ring | Gain a Frenzy Charge on Hit | Minimum/maximum: 0/3; generation 1.33/s; duration 10s; fight time 4s. | About 5.3 times in 4.0s; needs 3. Applied together with the charge setting.
+doublehit	Fireball	100	true	false	3	true	3	nil		Ring 1: Test Item, Gold Ring | Gain a Frenzy Charge on Hit | Ring 2: Test Item, Gold Ring | Gain a Frenzy Charge on Hit | Minimum/maximum: 0/3; generation 1.33/s; duration 10s; fight time 4s. | About 5.3 times in 4.0s; needs 3. Applied together with the charge setting.
+minion	Summon Raging Spirit	0	nil	nil	nil	nil	nil	nil		nil
+minion	Summon Raging Spirit	100	nil	nil	nil	nil	nil	nil		nil
+totem	Fireball	0	nil	nil	nil	nil	nil	nil		nil
+totem	Fireball	100	nil	nil	nil	nil	nil	nil		nil
+mine	Fireball	0	nil	nil	nil	nil	nil	nil		nil
+mine	Fireball	100	nil	nil	nil	nil	nil	nil		nil
+trap	Fireball	0	nil	nil	nil	nil	nil	nil		nil
+trap	Fireball	100	nil	nil	nil	nil	nil	nil		nil
+trigger	Fireball	0	true	false	3	true	3	true		Ring 1: Test Item, Gold Ring | Gain a Frenzy Charge on Hit | Minimum/maximum: 0/3; generation 3.79/s; duration 10s; fight time 4s. | About 15.2 times in 4.0s; needs 3. Applied together with the charge setting.
+trigger	Fireball	100	true	false	3	true	3	true		Ring 1: Test Item, Gold Ring | Gain a Frenzy Charge on Hit | Minimum/maximum: 0/3; generation 3.79/s; duration 10s; fight time 4s. | About 15.2 times in 4.0s; needs 3. Applied together with the charge setting.
+self	Fireball	0	true	false	3	true	3	true		Ring 1: Test Item, Gold Ring | Gain a Frenzy Charge on Hit | Minimum/maximum: 0/3; generation 1.33/s; duration 10s; fight time 4s. | About 5.3 times in 4.0s; needs 3. Applied together with the charge setting.
+self	Fireball	100	true	false	3	true	3	true		Ring 1: Test Item, Gold Ring | Gain a Frenzy Charge on Hit | Minimum/maximum: 0/3; generation 1.33/s; duration 10s; fight time 4s. | About 5.3 times in 4.0s; needs 3. Applied together with the charge setting.
+discharge	Discharge	0	true	true	3	nil	nil	nil		Ring 1: Test Item, Gold Ring | Gain a Frenzy Charge on Hit | Minimum/maximum: 0/3; generation 0.98/s; duration 10s; fight time 4s. | About 3.9 times in 4.0s; needs 3. Applied together with the charge setting.
+discharge	Discharge	100	true	true	3	nil	nil	nil		Ring 1: Test Item, Gold Ring | Gain a Frenzy Charge on Hit | Minimum/maximum: 0/3; generation 0.98/s; duration 10s; fight time 4s. | About 3.9 times in 4.0s; needs 3. Applied together with the charge setting.
+pair	true	true
+pair off	false	false
+exclusive	aspectOfTheCatCatsAgility	aspectOfTheCatCatsStealth	false	nil	nil
+toggle exclusive	false	true
+dependency	Enable the required setting first: Is the enemy Shocked?	false	nil
+manual dependency	nil	true	27
+AUDIT PASS

@@ -1,0 +1,662 @@
+SKILL	Default Attack
+RECT	manual	320	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual	320	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual	320	setupDetails	10	32	70	20	55	Details...
+RECT	manual	320	setupSummary	88	35	152	14	152	^7Keeps your manual setup.
+RECT	manual	360	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual	360	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual	360	setupDetails	10	32	70	20	55	Details...
+RECT	manual	360	setupSummary	88	35	216	14	216	^7Your manual setup stays unchanged.
+RECT	manual	400	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual	400	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual	400	setupDetails	10	32	70	20	55	Details...
+RECT	manual	400	setupSummary	88	35	216	14	216	^7Your manual setup stays unchanged.
+RECT	manual	413	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual	413	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual	413	setupDetails	10	32	70	20	55	Details...
+RECT	manual	413	setupSummary	88	35	216	14	216	^7Your manual setup stays unchanged.
+RECT	manual	414	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual	414	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual	414	setupDetails	10	32	70	20	55	Details...
+RECT	manual	414	setupSummary	88	35	216	14	216	^7Your manual setup stays unchanged.
+RECT	manual	430	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual	430	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual	430	setupDetails	10	32	70	20	55	Details...
+RECT	manual	430	setupSummary	88	35	216	14	216	^7Your manual setup stays unchanged.
+RECT	manual	480	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual	480	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual	480	setupDetails	10	32	70	20	55	Details...
+RECT	manual	480	setupSummary	88	35	216	14	216	^7Your manual setup stays unchanged.
+RECT	manual	520	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual	520	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual	520	setupDetails	10	32	70	20	55	Details...
+RECT	manual	520	setupSummary	88	35	216	14	216	^7Your manual setup stays unchanged.
+RECT	manual	560	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual	560	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual	560	setupDetails	10	32	70	20	55	Details...
+RECT	manual	560	setupSummary	88	35	216	14	216	^7Your manual setup stays unchanged.
+RECT	manual	600	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual	600	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual	600	setupDetails	10	32	70	20	55	Details...
+RECT	manual	600	setupSummary	88	35	216	14	216	^7Your manual setup stays unchanged.
+RECT	manual	609	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual	609	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual	609	setupDetails	10	32	70	20	55	Details...
+RECT	manual	609	setupSummary	88	35	216	14	216	^7Your manual setup stays unchanged.
+RECT	manual	610	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual	610	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual	610	setupDetails	296	8	70	20	55	Details...
+RECT	manual	610	setupSummary	374	11	152	14	152	^7Keeps your manual setup.
+RECT	manual	611	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual	611	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual	611	setupDetails	296	8	70	20	55	Details...
+RECT	manual	611	setupSummary	374	11	152	14	152	^7Keeps your manual setup.
+RECT	manual	620	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual	620	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual	620	setupDetails	296	8	70	20	55	Details...
+RECT	manual	620	setupSummary	374	11	216	14	216	^7Your manual setup stays unchanged.
+RECT	manual	640	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual	640	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual	640	setupDetails	296	8	70	20	55	Details...
+RECT	manual	640	setupSummary	374	11	216	14	216	^7Your manual setup stays unchanged.
+RECT	manual	700	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual	700	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual	700	setupDetails	296	8	70	20	55	Details...
+RECT	manual	700	setupSummary	374	11	216	14	216	^7Your manual setup stays unchanged.
+RECT	manual	780	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual	780	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual	780	setupDetails	296	8	70	20	55	Details...
+RECT	manual	780	setupSummary	374	11	216	14	216	^7Your manual setup stays unchanged.
+RECT	manual	820	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual	820	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual	820	setupDetails	296	8	70	20	55	Details...
+RECT	manual	820	setupSummary	374	11	216	14	216	^7Your manual setup stays unchanged.
+RECT	manual	960	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual	960	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual	960	setupDetails	296	8	70	20	55	Details...
+RECT	manual	960	setupSummary	374	11	216	14	216	^7Your manual setup stays unchanged.
+RECT	manual	1280	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual	1280	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual	1280	setupDetails	296	8	70	20	55	Details...
+RECT	manual	1280	setupSummary	374	11	216	14	216	^7Your manual setup stays unchanged.
+RECT	manual-error	320	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual-error	320	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual-error	320	setupDetails	10	32	70	20	55	Details...
+RECT	manual-error	320	setupSummary	88	35	133	14	133	^xFF9922Setup failed. Try again.
+RECT	manual-error	360	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual-error	360	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual-error	360	setupDetails	10	32	70	20	55	Details...
+RECT	manual-error	360	setupSummary	88	35	133	14	133	^xFF9922Setup failed. Try again.
+RECT	manual-error	400	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual-error	400	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual-error	400	setupDetails	10	32	70	20	55	Details...
+RECT	manual-error	400	setupSummary	88	35	133	14	133	^xFF9922Setup failed. Try again.
+RECT	manual-error	413	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual-error	413	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual-error	413	setupDetails	10	32	70	20	55	Details...
+RECT	manual-error	413	setupSummary	88	35	133	14	133	^xFF9922Setup failed. Try again.
+RECT	manual-error	414	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual-error	414	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual-error	414	setupDetails	10	32	70	20	55	Details...
+RECT	manual-error	414	setupSummary	88	35	133	14	133	^xFF9922Setup failed. Try again.
+RECT	manual-error	430	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual-error	430	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual-error	430	setupDetails	10	32	70	20	55	Details...
+RECT	manual-error	430	setupSummary	88	35	133	14	133	^xFF9922Setup failed. Try again.
+RECT	manual-error	480	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual-error	480	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual-error	480	setupDetails	10	32	70	20	55	Details...
+RECT	manual-error	480	setupSummary	88	35	133	14	133	^xFF9922Setup failed. Try again.
+RECT	manual-error	520	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual-error	520	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual-error	520	setupDetails	10	32	70	20	55	Details...
+RECT	manual-error	520	setupSummary	88	35	133	14	133	^xFF9922Setup failed. Try again.
+RECT	manual-error	560	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual-error	560	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual-error	560	setupDetails	10	32	70	20	55	Details...
+RECT	manual-error	560	setupSummary	88	35	133	14	133	^xFF9922Setup failed. Try again.
+RECT	manual-error	600	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual-error	600	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual-error	600	setupDetails	10	32	70	20	55	Details...
+RECT	manual-error	600	setupSummary	88	35	133	14	133	^xFF9922Setup failed. Try again.
+RECT	manual-error	609	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual-error	609	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual-error	609	setupDetails	10	32	70	20	55	Details...
+RECT	manual-error	609	setupSummary	88	35	133	14	133	^xFF9922Setup failed. Try again.
+RECT	manual-error	610	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual-error	610	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual-error	610	setupDetails	296	8	70	20	55	Details...
+RECT	manual-error	610	setupSummary	374	11	133	14	133	^xFF9922Setup failed. Try again.
+RECT	manual-error	611	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual-error	611	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual-error	611	setupDetails	296	8	70	20	55	Details...
+RECT	manual-error	611	setupSummary	374	11	133	14	133	^xFF9922Setup failed. Try again.
+RECT	manual-error	620	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual-error	620	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual-error	620	setupDetails	296	8	70	20	55	Details...
+RECT	manual-error	620	setupSummary	374	11	133	14	133	^xFF9922Setup failed. Try again.
+RECT	manual-error	640	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual-error	640	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual-error	640	setupDetails	296	8	70	20	55	Details...
+RECT	manual-error	640	setupSummary	374	11	133	14	133	^xFF9922Setup failed. Try again.
+RECT	manual-error	700	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual-error	700	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual-error	700	setupDetails	296	8	70	20	55	Details...
+RECT	manual-error	700	setupSummary	374	11	133	14	133	^xFF9922Setup failed. Try again.
+RECT	manual-error	780	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual-error	780	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual-error	780	setupDetails	296	8	70	20	55	Details...
+RECT	manual-error	780	setupSummary	374	11	133	14	133	^xFF9922Setup failed. Try again.
+RECT	manual-error	820	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual-error	820	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual-error	820	setupDetails	296	8	70	20	55	Details...
+RECT	manual-error	820	setupSummary	374	11	133	14	133	^xFF9922Setup failed. Try again.
+RECT	manual-error	960	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual-error	960	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual-error	960	setupDetails	296	8	70	20	55	Details...
+RECT	manual-error	960	setupSummary	374	11	133	14	133	^xFF9922Setup failed. Try again.
+RECT	manual-error	1280	setupActivity	10	8	150	20	62	Boss fight
+RECT	manual-error	1280	autoConfigure	168	8	120	20	97	Set up my build
+RECT	manual-error	1280	setupDetails	296	8	70	20	55	Details...
+RECT	manual-error	1280	setupSummary	374	11	133	14	133	^xFF9922Setup failed. Try again.
+RECT	generated	320	setupActivity	10	8	150	20	54	Mapping
+RECT	generated	320	autoConfigure	168	8	120	20	84	Update setup
+RECT	generated	320	setupDetails	10	32	70	20	55	Details...
+RECT	generated	320	setupManual	88	32	100	20	74	Use manual
+RECT	generated	320	setupSummary	196	35	82	14	82	^xFF9922Default Attack
+RECT	generated	360	setupActivity	10	8	150	20	54	Mapping
+RECT	generated	360	autoConfigure	168	8	120	20	84	Update setup
+RECT	generated	360	setupDetails	10	32	70	20	55	Details...
+RECT	generated	360	setupManual	88	32	100	20	74	Use manual
+RECT	generated	360	setupSummary	196	35	82	14	82	^xFF9922Default Attack
+RECT	generated	400	setupActivity	10	8	150	20	54	Mapping
+RECT	generated	400	autoConfigure	168	8	120	20	84	Update setup
+RECT	generated	400	setupDetails	10	32	70	20	55	Details...
+RECT	generated	400	setupManual	88	32	100	20	74	Use manual
+RECT	generated	400	setupSummary	196	35	82	14	82	^xFF9922Default Attack
+RECT	generated	413	setupActivity	10	8	150	20	54	Mapping
+RECT	generated	413	autoConfigure	168	8	120	20	84	Update setup
+RECT	generated	413	setupDetails	10	32	70	20	55	Details...
+RECT	generated	413	setupManual	88	32	100	20	74	Use manual
+RECT	generated	413	setupSummary	196	35	82	14	82	^xFF9922Default Attack
+RECT	generated	414	setupActivity	10	8	150	20	54	Mapping
+RECT	generated	414	autoConfigure	168	8	120	20	84	Update setup
+RECT	generated	414	setupDetails	10	32	70	20	55	Details...
+RECT	generated	414	setupManual	88	32	100	20	74	Use manual
+RECT	generated	414	setupSummary	196	35	82	14	82	^xFF9922Default Attack
+RECT	generated	430	setupActivity	10	8	150	20	54	Mapping
+RECT	generated	430	autoConfigure	168	8	120	20	84	Update setup
+RECT	generated	430	setupDetails	10	32	70	20	55	Details...
+RECT	generated	430	setupManual	88	32	100	20	74	Use manual
+RECT	generated	430	setupSummary	196	35	82	14	82	^xFF9922Default Attack
+RECT	generated	480	setupActivity	10	8	150	20	54	Mapping
+RECT	generated	480	autoConfigure	168	8	120	20	84	Update setup
+RECT	generated	480	setupDetails	10	32	70	20	55	Details...
+RECT	generated	480	setupManual	88	32	100	20	74	Use manual
+RECT	generated	480	setupSummary	196	35	256	14	256	^xFF9922Using Default Attack. Check your main skill.
+RECT	generated	520	setupActivity	10	8	150	20	54	Mapping
+RECT	generated	520	autoConfigure	168	8	120	20	84	Update setup
+RECT	generated	520	setupDetails	10	32	70	20	55	Details...
+RECT	generated	520	setupManual	88	32	100	20	74	Use manual
+RECT	generated	520	setupSummary	196	35	256	14	256	^xFF9922Using Default Attack. Check your main skill.
+RECT	generated	560	setupActivity	10	8	150	20	54	Mapping
+RECT	generated	560	autoConfigure	168	8	120	20	84	Update setup
+RECT	generated	560	setupDetails	10	32	70	20	55	Details...
+RECT	generated	560	setupManual	88	32	100	20	74	Use manual
+RECT	generated	560	setupSummary	196	35	256	14	256	^xFF9922Using Default Attack. Check your main skill.
+RECT	generated	600	setupActivity	10	8	150	20	54	Mapping
+RECT	generated	600	autoConfigure	168	8	120	20	84	Update setup
+RECT	generated	600	setupDetails	10	32	70	20	55	Details...
+RECT	generated	600	setupManual	88	32	100	20	74	Use manual
+RECT	generated	600	setupSummary	196	35	256	14	256	^xFF9922Using Default Attack. Check your main skill.
+RECT	generated	609	setupActivity	10	8	150	20	54	Mapping
+RECT	generated	609	autoConfigure	168	8	120	20	84	Update setup
+RECT	generated	609	setupDetails	10	32	70	20	55	Details...
+RECT	generated	609	setupManual	88	32	100	20	74	Use manual
+RECT	generated	609	setupSummary	196	35	256	14	256	^xFF9922Using Default Attack. Check your main skill.
+RECT	generated	610	setupActivity	10	8	150	20	54	Mapping
+RECT	generated	610	autoConfigure	168	8	120	20	84	Update setup
+RECT	generated	610	setupDetails	296	8	70	20	55	Details...
+RECT	generated	610	setupManual	374	8	100	20	74	Use manual
+RECT	generated	610	setupSummary	482	11	82	14	82	^xFF9922Default Attack
+RECT	generated	611	setupActivity	10	8	150	20	54	Mapping
+RECT	generated	611	autoConfigure	168	8	120	20	84	Update setup
+RECT	generated	611	setupDetails	296	8	70	20	55	Details...
+RECT	generated	611	setupManual	374	8	100	20	74	Use manual
+RECT	generated	611	setupSummary	482	11	82	14	82	^xFF9922Default Attack
+RECT	generated	620	setupActivity	10	8	150	20	54	Mapping
+RECT	generated	620	autoConfigure	168	8	120	20	84	Update setup
+RECT	generated	620	setupDetails	296	8	70	20	55	Details...
+RECT	generated	620	setupManual	374	8	100	20	74	Use manual
+RECT	generated	620	setupSummary	482	11	82	14	82	^xFF9922Default Attack
+RECT	generated	640	setupActivity	10	8	150	20	54	Mapping
+RECT	generated	640	autoConfigure	168	8	120	20	84	Update setup
+RECT	generated	640	setupDetails	296	8	70	20	55	Details...
+RECT	generated	640	setupManual	374	8	100	20	74	Use manual
+RECT	generated	640	setupSummary	482	11	82	14	82	^xFF9922Default Attack
+RECT	generated	700	setupActivity	10	8	150	20	54	Mapping
+RECT	generated	700	autoConfigure	168	8	120	20	84	Update setup
+RECT	generated	700	setupDetails	296	8	70	20	55	Details...
+RECT	generated	700	setupManual	374	8	100	20	74	Use manual
+RECT	generated	700	setupSummary	482	11	82	14	82	^xFF9922Default Attack
+RECT	generated	780	setupActivity	10	8	150	20	54	Mapping
+RECT	generated	780	autoConfigure	168	8	120	20	84	Update setup
+RECT	generated	780	setupDetails	296	8	70	20	55	Details...
+RECT	generated	780	setupManual	374	8	100	20	74	Use manual
+RECT	generated	780	setupSummary	482	11	256	14	256	^xFF9922Using Default Attack. Check your main skill.
+RECT	generated	820	setupActivity	10	8	150	20	54	Mapping
+RECT	generated	820	autoConfigure	168	8	120	20	84	Update setup
+RECT	generated	820	setupDetails	296	8	70	20	55	Details...
+RECT	generated	820	setupManual	374	8	100	20	74	Use manual
+RECT	generated	820	setupSummary	482	11	256	14	256	^xFF9922Using Default Attack. Check your main skill.
+RECT	generated	960	setupActivity	10	8	150	20	54	Mapping
+RECT	generated	960	autoConfigure	168	8	120	20	84	Update setup
+RECT	generated	960	setupDetails	296	8	70	20	55	Details...
+RECT	generated	960	setupManual	374	8	100	20	74	Use manual
+RECT	generated	960	setupSummary	482	11	256	14	256	^xFF9922Using Default Attack. Check your main skill.
+RECT	generated	1280	setupActivity	10	8	150	20	54	Mapping
+RECT	generated	1280	autoConfigure	168	8	120	20	84	Update setup
+RECT	generated	1280	setupDetails	296	8	70	20	55	Details...
+RECT	generated	1280	setupManual	374	8	100	20	74	Use manual
+RECT	generated	1280	setupSummary	482	11	256	14	256	^xFF9922Using Default Attack. Check your main skill.
+RECT	error	320	setupActivity	10	8	150	20	54	Mapping
+RECT	error	320	autoConfigure	168	8	120	20	84	Update setup
+RECT	error	320	setupDetails	10	32	70	20	55	Details...
+RECT	error	320	setupManual	88	32	100	20	74	Use manual
+RECT	error	320	setupSummary	196	35	68	14	68	^xFF9922Setup failed
+RECT	error	360	setupActivity	10	8	150	20	54	Mapping
+RECT	error	360	autoConfigure	168	8	120	20	84	Update setup
+RECT	error	360	setupDetails	10	32	70	20	55	Details...
+RECT	error	360	setupManual	88	32	100	20	74	Use manual
+RECT	error	360	setupSummary	196	35	133	14	133	^xFF9922Setup failed. Try again.
+RECT	error	400	setupActivity	10	8	150	20	54	Mapping
+RECT	error	400	autoConfigure	168	8	120	20	84	Update setup
+RECT	error	400	setupDetails	10	32	70	20	55	Details...
+RECT	error	400	setupManual	88	32	100	20	74	Use manual
+RECT	error	400	setupSummary	196	35	133	14	133	^xFF9922Setup failed. Try again.
+RECT	error	413	setupActivity	10	8	150	20	54	Mapping
+RECT	error	413	autoConfigure	168	8	120	20	84	Update setup
+RECT	error	413	setupDetails	10	32	70	20	55	Details...
+RECT	error	413	setupManual	88	32	100	20	74	Use manual
+RECT	error	413	setupSummary	196	35	133	14	133	^xFF9922Setup failed. Try again.
+RECT	error	414	setupActivity	10	8	150	20	54	Mapping
+RECT	error	414	autoConfigure	168	8	120	20	84	Update setup
+RECT	error	414	setupDetails	10	32	70	20	55	Details...
+RECT	error	414	setupManual	88	32	100	20	74	Use manual
+RECT	error	414	setupSummary	196	35	133	14	133	^xFF9922Setup failed. Try again.
+RECT	error	430	setupActivity	10	8	150	20	54	Mapping
+RECT	error	430	autoConfigure	168	8	120	20	84	Update setup
+RECT	error	430	setupDetails	10	32	70	20	55	Details...
+RECT	error	430	setupManual	88	32	100	20	74	Use manual
+RECT	error	430	setupSummary	196	35	133	14	133	^xFF9922Setup failed. Try again.
+RECT	error	480	setupActivity	10	8	150	20	54	Mapping
+RECT	error	480	autoConfigure	168	8	120	20	84	Update setup
+RECT	error	480	setupDetails	10	32	70	20	55	Details...
+RECT	error	480	setupManual	88	32	100	20	74	Use manual
+RECT	error	480	setupSummary	196	35	133	14	133	^xFF9922Setup failed. Try again.
+RECT	error	520	setupActivity	10	8	150	20	54	Mapping
+RECT	error	520	autoConfigure	168	8	120	20	84	Update setup
+RECT	error	520	setupDetails	10	32	70	20	55	Details...
+RECT	error	520	setupManual	88	32	100	20	74	Use manual
+RECT	error	520	setupSummary	196	35	133	14	133	^xFF9922Setup failed. Try again.
+RECT	error	560	setupActivity	10	8	150	20	54	Mapping
+RECT	error	560	autoConfigure	168	8	120	20	84	Update setup
+RECT	error	560	setupDetails	10	32	70	20	55	Details...
+RECT	error	560	setupManual	88	32	100	20	74	Use manual
+RECT	error	560	setupSummary	196	35	133	14	133	^xFF9922Setup failed. Try again.
+RECT	error	600	setupActivity	10	8	150	20	54	Mapping
+RECT	error	600	autoConfigure	168	8	120	20	84	Update setup
+RECT	error	600	setupDetails	10	32	70	20	55	Details...
+RECT	error	600	setupManual	88	32	100	20	74	Use manual
+RECT	error	600	setupSummary	196	35	133	14	133	^xFF9922Setup failed. Try again.
+RECT	error	609	setupActivity	10	8	150	20	54	Mapping
+RECT	error	609	autoConfigure	168	8	120	20	84	Update setup
+RECT	error	609	setupDetails	10	32	70	20	55	Details...
+RECT	error	609	setupManual	88	32	100	20	74	Use manual
+RECT	error	609	setupSummary	196	35	133	14	133	^xFF9922Setup failed. Try again.
+RECT	error	610	setupActivity	10	8	150	20	54	Mapping
+RECT	error	610	autoConfigure	168	8	120	20	84	Update setup
+RECT	error	610	setupDetails	296	8	70	20	55	Details...
+RECT	error	610	setupManual	374	8	100	20	74	Use manual
+RECT	error	610	setupSummary	482	11	68	14	68	^xFF9922Setup failed
+RECT	error	611	setupActivity	10	8	150	20	54	Mapping
+RECT	error	611	autoConfigure	168	8	120	20	84	Update setup
+RECT	error	611	setupDetails	296	8	70	20	55	Details...
+RECT	error	611	setupManual	374	8	100	20	74	Use manual
+RECT	error	611	setupSummary	482	11	68	14	68	^xFF9922Setup failed
+RECT	error	620	setupActivity	10	8	150	20	54	Mapping
+RECT	error	620	autoConfigure	168	8	120	20	84	Update setup
+RECT	error	620	setupDetails	296	8	70	20	55	Details...
+RECT	error	620	setupManual	374	8	100	20	74	Use manual
+RECT	error	620	setupSummary	482	11	68	14	68	^xFF9922Setup failed
+RECT	error	640	setupActivity	10	8	150	20	54	Mapping
+RECT	error	640	autoConfigure	168	8	120	20	84	Update setup
+RECT	error	640	setupDetails	296	8	70	20	55	Details...
+RECT	error	640	setupManual	374	8	100	20	74	Use manual
+RECT	error	640	setupSummary	482	11	133	14	133	^xFF9922Setup failed. Try again.
+RECT	error	700	setupActivity	10	8	150	20	54	Mapping
+RECT	error	700	autoConfigure	168	8	120	20	84	Update setup
+RECT	error	700	setupDetails	296	8	70	20	55	Details...
+RECT	error	700	setupManual	374	8	100	20	74	Use manual
+RECT	error	700	setupSummary	482	11	133	14	133	^xFF9922Setup failed. Try again.
+RECT	error	780	setupActivity	10	8	150	20	54	Mapping
+RECT	error	780	autoConfigure	168	8	120	20	84	Update setup
+RECT	error	780	setupDetails	296	8	70	20	55	Details...
+RECT	error	780	setupManual	374	8	100	20	74	Use manual
+RECT	error	780	setupSummary	482	11	133	14	133	^xFF9922Setup failed. Try again.
+RECT	error	820	setupActivity	10	8	150	20	54	Mapping
+RECT	error	820	autoConfigure	168	8	120	20	84	Update setup
+RECT	error	820	setupDetails	296	8	70	20	55	Details...
+RECT	error	820	setupManual	374	8	100	20	74	Use manual
+RECT	error	820	setupSummary	482	11	133	14	133	^xFF9922Setup failed. Try again.
+RECT	error	960	setupActivity	10	8	150	20	54	Mapping
+RECT	error	960	autoConfigure	168	8	120	20	84	Update setup
+RECT	error	960	setupDetails	296	8	70	20	55	Details...
+RECT	error	960	setupManual	374	8	100	20	74	Use manual
+RECT	error	960	setupSummary	482	11	133	14	133	^xFF9922Setup failed. Try again.
+RECT	error	1280	setupActivity	10	8	150	20	54	Mapping
+RECT	error	1280	autoConfigure	168	8	120	20	84	Update setup
+RECT	error	1280	setupDetails	296	8	70	20	55	Details...
+RECT	error	1280	setupManual	374	8	100	20	74	Use manual
+RECT	error	1280	setupSummary	482	11	133	14	133	^xFF9922Setup failed. Try again.
+RECT	pending	320	setupActivity	10	8	150	20	54	Mapping
+RECT	pending	320	autoConfigure	168	8	120	20	84	Update setup
+RECT	pending	320	setupDetails	10	32	70	20	55	Details...
+RECT	pending	320	setupManual	88	32	100	20	74	Use manual
+RECT	pending	320	setupSummary	196	35	63	14	63	^7Updating...
+RECT	pending	360	setupActivity	10	8	150	20	54	Mapping
+RECT	pending	360	autoConfigure	168	8	120	20	84	Update setup
+RECT	pending	360	setupDetails	10	32	70	20	55	Details...
+RECT	pending	360	setupManual	88	32	100	20	74	Use manual
+RECT	pending	360	setupSummary	196	35	63	14	63	^7Updating...
+RECT	pending	400	setupActivity	10	8	150	20	54	Mapping
+RECT	pending	400	autoConfigure	168	8	120	20	84	Update setup
+RECT	pending	400	setupDetails	10	32	70	20	55	Details...
+RECT	pending	400	setupManual	88	32	100	20	74	Use manual
+RECT	pending	400	setupSummary	196	35	63	14	63	^7Updating...
+RECT	pending	413	setupActivity	10	8	150	20	54	Mapping
+RECT	pending	413	autoConfigure	168	8	120	20	84	Update setup
+RECT	pending	413	setupDetails	10	32	70	20	55	Details...
+RECT	pending	413	setupManual	88	32	100	20	74	Use manual
+RECT	pending	413	setupSummary	196	35	63	14	63	^7Updating...
+RECT	pending	414	setupActivity	10	8	150	20	54	Mapping
+RECT	pending	414	autoConfigure	168	8	120	20	84	Update setup
+RECT	pending	414	setupDetails	10	32	70	20	55	Details...
+RECT	pending	414	setupManual	88	32	100	20	74	Use manual
+RECT	pending	414	setupSummary	196	35	63	14	63	^7Updating...
+RECT	pending	430	setupActivity	10	8	150	20	54	Mapping
+RECT	pending	430	autoConfigure	168	8	120	20	84	Update setup
+RECT	pending	430	setupDetails	10	32	70	20	55	Details...
+RECT	pending	430	setupManual	88	32	100	20	74	Use manual
+RECT	pending	430	setupSummary	196	35	63	14	63	^7Updating...
+RECT	pending	480	setupActivity	10	8	150	20	54	Mapping
+RECT	pending	480	autoConfigure	168	8	120	20	84	Update setup
+RECT	pending	480	setupDetails	10	32	70	20	55	Details...
+RECT	pending	480	setupManual	88	32	100	20	74	Use manual
+RECT	pending	480	setupSummary	196	35	63	14	63	^7Updating...
+RECT	pending	520	setupActivity	10	8	150	20	54	Mapping
+RECT	pending	520	autoConfigure	168	8	120	20	84	Update setup
+RECT	pending	520	setupDetails	10	32	70	20	55	Details...
+RECT	pending	520	setupManual	88	32	100	20	74	Use manual
+RECT	pending	520	setupSummary	196	35	63	14	63	^7Updating...
+RECT	pending	560	setupActivity	10	8	150	20	54	Mapping
+RECT	pending	560	autoConfigure	168	8	120	20	84	Update setup
+RECT	pending	560	setupDetails	10	32	70	20	55	Details...
+RECT	pending	560	setupManual	88	32	100	20	74	Use manual
+RECT	pending	560	setupSummary	196	35	63	14	63	^7Updating...
+RECT	pending	600	setupActivity	10	8	150	20	54	Mapping
+RECT	pending	600	autoConfigure	168	8	120	20	84	Update setup
+RECT	pending	600	setupDetails	10	32	70	20	55	Details...
+RECT	pending	600	setupManual	88	32	100	20	74	Use manual
+RECT	pending	600	setupSummary	196	35	63	14	63	^7Updating...
+RECT	pending	609	setupActivity	10	8	150	20	54	Mapping
+RECT	pending	609	autoConfigure	168	8	120	20	84	Update setup
+RECT	pending	609	setupDetails	10	32	70	20	55	Details...
+RECT	pending	609	setupManual	88	32	100	20	74	Use manual
+RECT	pending	609	setupSummary	196	35	63	14	63	^7Updating...
+RECT	pending	610	setupActivity	10	8	150	20	54	Mapping
+RECT	pending	610	autoConfigure	168	8	120	20	84	Update setup
+RECT	pending	610	setupDetails	296	8	70	20	55	Details...
+RECT	pending	610	setupManual	374	8	100	20	74	Use manual
+RECT	pending	610	setupSummary	482	11	63	14	63	^7Updating...
+RECT	pending	611	setupActivity	10	8	150	20	54	Mapping
+RECT	pending	611	autoConfigure	168	8	120	20	84	Update setup
+RECT	pending	611	setupDetails	296	8	70	20	55	Details...
+RECT	pending	611	setupManual	374	8	100	20	74	Use manual
+RECT	pending	611	setupSummary	482	11	63	14	63	^7Updating...
+RECT	pending	620	setupActivity	10	8	150	20	54	Mapping
+RECT	pending	620	autoConfigure	168	8	120	20	84	Update setup
+RECT	pending	620	setupDetails	296	8	70	20	55	Details...
+RECT	pending	620	setupManual	374	8	100	20	74	Use manual
+RECT	pending	620	setupSummary	482	11	63	14	63	^7Updating...
+RECT	pending	640	setupActivity	10	8	150	20	54	Mapping
+RECT	pending	640	autoConfigure	168	8	120	20	84	Update setup
+RECT	pending	640	setupDetails	296	8	70	20	55	Details...
+RECT	pending	640	setupManual	374	8	100	20	74	Use manual
+RECT	pending	640	setupSummary	482	11	63	14	63	^7Updating...
+RECT	pending	700	setupActivity	10	8	150	20	54	Mapping
+RECT	pending	700	autoConfigure	168	8	120	20	84	Update setup
+RECT	pending	700	setupDetails	296	8	70	20	55	Details...
+RECT	pending	700	setupManual	374	8	100	20	74	Use manual
+RECT	pending	700	setupSummary	482	11	63	14	63	^7Updating...
+RECT	pending	780	setupActivity	10	8	150	20	54	Mapping
+RECT	pending	780	autoConfigure	168	8	120	20	84	Update setup
+RECT	pending	780	setupDetails	296	8	70	20	55	Details...
+RECT	pending	780	setupManual	374	8	100	20	74	Use manual
+RECT	pending	780	setupSummary	482	11	63	14	63	^7Updating...
+RECT	pending	820	setupActivity	10	8	150	20	54	Mapping
+RECT	pending	820	autoConfigure	168	8	120	20	84	Update setup
+RECT	pending	820	setupDetails	296	8	70	20	55	Details...
+RECT	pending	820	setupManual	374	8	100	20	74	Use manual
+RECT	pending	820	setupSummary	482	11	63	14	63	^7Updating...
+RECT	pending	960	setupActivity	10	8	150	20	54	Mapping
+RECT	pending	960	autoConfigure	168	8	120	20	84	Update setup
+RECT	pending	960	setupDetails	296	8	70	20	55	Details...
+RECT	pending	960	setupManual	374	8	100	20	74	Use manual
+RECT	pending	960	setupSummary	482	11	63	14	63	^7Updating...
+RECT	pending	1280	setupActivity	10	8	150	20	54	Mapping
+RECT	pending	1280	autoConfigure	168	8	120	20	84	Update setup
+RECT	pending	1280	setupDetails	296	8	70	20	55	Details...
+RECT	pending	1280	setupManual	374	8	100	20	74	Use manual
+RECT	pending	1280	setupSummary	482	11	63	14	63	^7Updating...
+RECT	outdated	320	setupActivity	10	8	150	20	54	Mapping
+RECT	outdated	320	autoConfigure	168	8	120	20	84	Update setup
+RECT	outdated	320	setupDetails	10	32	70	20	55	Details...
+RECT	outdated	320	setupManual	88	32	100	20	74	Use manual
+RECT	outdated	320	setupSummary	196	35	64	14	64	^xFF9922Out of date
+RECT	outdated	360	setupActivity	10	8	150	20	54	Mapping
+RECT	outdated	360	autoConfigure	168	8	120	20	84	Update setup
+RECT	outdated	360	setupDetails	10	32	70	20	55	Details...
+RECT	outdated	360	setupManual	88	32	100	20	74	Use manual
+RECT	outdated	360	setupSummary	196	35	117	14	117	^xFF9922Setup is out of date.
+RECT	outdated	400	setupActivity	10	8	150	20	54	Mapping
+RECT	outdated	400	autoConfigure	168	8	120	20	84	Update setup
+RECT	outdated	400	setupDetails	10	32	70	20	55	Details...
+RECT	outdated	400	setupManual	88	32	100	20	74	Use manual
+RECT	outdated	400	setupSummary	196	35	117	14	117	^xFF9922Setup is out of date.
+RECT	outdated	413	setupActivity	10	8	150	20	54	Mapping
+RECT	outdated	413	autoConfigure	168	8	120	20	84	Update setup
+RECT	outdated	413	setupDetails	10	32	70	20	55	Details...
+RECT	outdated	413	setupManual	88	32	100	20	74	Use manual
+RECT	outdated	413	setupSummary	196	35	117	14	117	^xFF9922Setup is out of date.
+RECT	outdated	414	setupActivity	10	8	150	20	54	Mapping
+RECT	outdated	414	autoConfigure	168	8	120	20	84	Update setup
+RECT	outdated	414	setupDetails	10	32	70	20	55	Details...
+RECT	outdated	414	setupManual	88	32	100	20	74	Use manual
+RECT	outdated	414	setupSummary	196	35	117	14	117	^xFF9922Setup is out of date.
+RECT	outdated	430	setupActivity	10	8	150	20	54	Mapping
+RECT	outdated	430	autoConfigure	168	8	120	20	84	Update setup
+RECT	outdated	430	setupDetails	10	32	70	20	55	Details...
+RECT	outdated	430	setupManual	88	32	100	20	74	Use manual
+RECT	outdated	430	setupSummary	196	35	117	14	117	^xFF9922Setup is out of date.
+RECT	outdated	480	setupActivity	10	8	150	20	54	Mapping
+RECT	outdated	480	autoConfigure	168	8	120	20	84	Update setup
+RECT	outdated	480	setupDetails	10	32	70	20	55	Details...
+RECT	outdated	480	setupManual	88	32	100	20	74	Use manual
+RECT	outdated	480	setupSummary	196	35	117	14	117	^xFF9922Setup is out of date.
+RECT	outdated	520	setupActivity	10	8	150	20	54	Mapping
+RECT	outdated	520	autoConfigure	168	8	120	20	84	Update setup
+RECT	outdated	520	setupDetails	10	32	70	20	55	Details...
+RECT	outdated	520	setupManual	88	32	100	20	74	Use manual
+RECT	outdated	520	setupSummary	196	35	117	14	117	^xFF9922Setup is out of date.
+RECT	outdated	560	setupActivity	10	8	150	20	54	Mapping
+RECT	outdated	560	autoConfigure	168	8	120	20	84	Update setup
+RECT	outdated	560	setupDetails	10	32	70	20	55	Details...
+RECT	outdated	560	setupManual	88	32	100	20	74	Use manual
+RECT	outdated	560	setupSummary	196	35	117	14	117	^xFF9922Setup is out of date.
+RECT	outdated	600	setupActivity	10	8	150	20	54	Mapping
+RECT	outdated	600	autoConfigure	168	8	120	20	84	Update setup
+RECT	outdated	600	setupDetails	10	32	70	20	55	Details...
+RECT	outdated	600	setupManual	88	32	100	20	74	Use manual
+RECT	outdated	600	setupSummary	196	35	117	14	117	^xFF9922Setup is out of date.
+RECT	outdated	609	setupActivity	10	8	150	20	54	Mapping
+RECT	outdated	609	autoConfigure	168	8	120	20	84	Update setup
+RECT	outdated	609	setupDetails	10	32	70	20	55	Details...
+RECT	outdated	609	setupManual	88	32	100	20	74	Use manual
+RECT	outdated	609	setupSummary	196	35	117	14	117	^xFF9922Setup is out of date.
+RECT	outdated	610	setupActivity	10	8	150	20	54	Mapping
+RECT	outdated	610	autoConfigure	168	8	120	20	84	Update setup
+RECT	outdated	610	setupDetails	296	8	70	20	55	Details...
+RECT	outdated	610	setupManual	374	8	100	20	74	Use manual
+RECT	outdated	610	setupSummary	482	11	64	14	64	^xFF9922Out of date
+RECT	outdated	611	setupActivity	10	8	150	20	54	Mapping
+RECT	outdated	611	autoConfigure	168	8	120	20	84	Update setup
+RECT	outdated	611	setupDetails	296	8	70	20	55	Details...
+RECT	outdated	611	setupManual	374	8	100	20	74	Use manual
+RECT	outdated	611	setupSummary	482	11	64	14	64	^xFF9922Out of date
+RECT	outdated	620	setupActivity	10	8	150	20	54	Mapping
+RECT	outdated	620	autoConfigure	168	8	120	20	84	Update setup
+RECT	outdated	620	setupDetails	296	8	70	20	55	Details...
+RECT	outdated	620	setupManual	374	8	100	20	74	Use manual
+RECT	outdated	620	setupSummary	482	11	64	14	64	^xFF9922Out of date
+RECT	outdated	640	setupActivity	10	8	150	20	54	Mapping
+RECT	outdated	640	autoConfigure	168	8	120	20	84	Update setup
+RECT	outdated	640	setupDetails	296	8	70	20	55	Details...
+RECT	outdated	640	setupManual	374	8	100	20	74	Use manual
+RECT	outdated	640	setupSummary	482	11	117	14	117	^xFF9922Setup is out of date.
+RECT	outdated	700	setupActivity	10	8	150	20	54	Mapping
+RECT	outdated	700	autoConfigure	168	8	120	20	84	Update setup
+RECT	outdated	700	setupDetails	296	8	70	20	55	Details...
+RECT	outdated	700	setupManual	374	8	100	20	74	Use manual
+RECT	outdated	700	setupSummary	482	11	117	14	117	^xFF9922Setup is out of date.
+RECT	outdated	780	setupActivity	10	8	150	20	54	Mapping
+RECT	outdated	780	autoConfigure	168	8	120	20	84	Update setup
+RECT	outdated	780	setupDetails	296	8	70	20	55	Details...
+RECT	outdated	780	setupManual	374	8	100	20	74	Use manual
+RECT	outdated	780	setupSummary	482	11	117	14	117	^xFF9922Setup is out of date.
+RECT	outdated	820	setupActivity	10	8	150	20	54	Mapping
+RECT	outdated	820	autoConfigure	168	8	120	20	84	Update setup
+RECT	outdated	820	setupDetails	296	8	70	20	55	Details...
+RECT	outdated	820	setupManual	374	8	100	20	74	Use manual
+RECT	outdated	820	setupSummary	482	11	117	14	117	^xFF9922Setup is out of date.
+RECT	outdated	960	setupActivity	10	8	150	20	54	Mapping
+RECT	outdated	960	autoConfigure	168	8	120	20	84	Update setup
+RECT	outdated	960	setupDetails	296	8	70	20	55	Details...
+RECT	outdated	960	setupManual	374	8	100	20	74	Use manual
+RECT	outdated	960	setupSummary	482	11	117	14	117	^xFF9922Setup is out of date.
+RECT	outdated	1280	setupActivity	10	8	150	20	54	Mapping
+RECT	outdated	1280	autoConfigure	168	8	120	20	84	Update setup
+RECT	outdated	1280	setupDetails	296	8	70	20	55	Details...
+RECT	outdated	1280	setupManual	374	8	100	20	74	Use manual
+RECT	outdated	1280	setupSummary	482	11	117	14	117	^xFF9922Setup is out of date.
+RECT	saved	320	setupActivity	10	8	150	20	54	Mapping
+RECT	saved	320	autoConfigure	168	8	120	20	84	Update setup
+RECT	saved	320	setupDetails	10	32	70	20	55	Details...
+RECT	saved	320	setupManual	88	32	100	20	74	Use manual
+RECT	saved	320	setupSummary	196	35	82	14	82	^xFF9922Default Attack
+RECT	saved	360	setupActivity	10	8	150	20	54	Mapping
+RECT	saved	360	autoConfigure	168	8	120	20	84	Update setup
+RECT	saved	360	setupDetails	10	32	70	20	55	Details...
+RECT	saved	360	setupManual	88	32	100	20	74	Use manual
+RECT	saved	360	setupSummary	196	35	82	14	82	^xFF9922Default Attack
+RECT	saved	400	setupActivity	10	8	150	20	54	Mapping
+RECT	saved	400	autoConfigure	168	8	120	20	84	Update setup
+RECT	saved	400	setupDetails	10	32	70	20	55	Details...
+RECT	saved	400	setupManual	88	32	100	20	74	Use manual
+RECT	saved	400	setupSummary	196	35	82	14	82	^xFF9922Default Attack
+RECT	saved	413	setupActivity	10	8	150	20	54	Mapping
+RECT	saved	413	autoConfigure	168	8	120	20	84	Update setup
+RECT	saved	413	setupDetails	10	32	70	20	55	Details...
+RECT	saved	413	setupManual	88	32	100	20	74	Use manual
+RECT	saved	413	setupSummary	196	35	82	14	82	^xFF9922Default Attack
+RECT	saved	414	setupActivity	10	8	150	20	54	Mapping
+RECT	saved	414	autoConfigure	168	8	120	20	84	Update setup
+RECT	saved	414	setupDetails	10	32	70	20	55	Details...
+RECT	saved	414	setupManual	88	32	100	20	74	Use manual
+RECT	saved	414	setupSummary	196	35	82	14	82	^xFF9922Default Attack
+RECT	saved	430	setupActivity	10	8	150	20	54	Mapping
+RECT	saved	430	autoConfigure	168	8	120	20	84	Update setup
+RECT	saved	430	setupDetails	10	32	70	20	55	Details...
+RECT	saved	430	setupManual	88	32	100	20	74	Use manual
+RECT	saved	430	setupSummary	196	35	82	14	82	^xFF9922Default Attack
+RECT	saved	480	setupActivity	10	8	150	20	54	Mapping
+RECT	saved	480	autoConfigure	168	8	120	20	84	Update setup
+RECT	saved	480	setupDetails	10	32	70	20	55	Details...
+RECT	saved	480	setupManual	88	32	100	20	74	Use manual
+RECT	saved	480	setupSummary	196	35	256	14	256	^xFF9922Using Default Attack. Check your main skill.
+RECT	saved	520	setupActivity	10	8	150	20	54	Mapping
+RECT	saved	520	autoConfigure	168	8	120	20	84	Update setup
+RECT	saved	520	setupDetails	10	32	70	20	55	Details...
+RECT	saved	520	setupManual	88	32	100	20	74	Use manual
+RECT	saved	520	setupSummary	196	35	256	14	256	^xFF9922Using Default Attack. Check your main skill.
+RECT	saved	560	setupActivity	10	8	150	20	54	Mapping
+RECT	saved	560	autoConfigure	168	8	120	20	84	Update setup
+RECT	saved	560	setupDetails	10	32	70	20	55	Details...
+RECT	saved	560	setupManual	88	32	100	20	74	Use manual
+RECT	saved	560	setupSummary	196	35	256	14	256	^xFF9922Using Default Attack. Check your main skill.
+RECT	saved	600	setupActivity	10	8	150	20	54	Mapping
+RECT	saved	600	autoConfigure	168	8	120	20	84	Update setup
+RECT	saved	600	setupDetails	10	32	70	20	55	Details...
+RECT	saved	600	setupManual	88	32	100	20	74	Use manual
+RECT	saved	600	setupSummary	196	35	256	14	256	^xFF9922Using Default Attack. Check your main skill.
+RECT	saved	609	setupActivity	10	8	150	20	54	Mapping
+RECT	saved	609	autoConfigure	168	8	120	20	84	Update setup
+RECT	saved	609	setupDetails	10	32	70	20	55	Details...
+RECT	saved	609	setupManual	88	32	100	20	74	Use manual
+RECT	saved	609	setupSummary	196	35	256	14	256	^xFF9922Using Default Attack. Check your main skill.
+RECT	saved	610	setupActivity	10	8	150	20	54	Mapping
+RECT	saved	610	autoConfigure	168	8	120	20	84	Update setup
+RECT	saved	610	setupDetails	296	8	70	20	55	Details...
+RECT	saved	610	setupManual	374	8	100	20	74	Use manual
+RECT	saved	610	setupSummary	482	11	82	14	82	^xFF9922Default Attack
+RECT	saved	611	setupActivity	10	8	150	20	54	Mapping
+RECT	saved	611	autoConfigure	168	8	120	20	84	Update setup
+RECT	saved	611	setupDetails	296	8	70	20	55	Details...
+RECT	saved	611	setupManual	374	8	100	20	74	Use manual
+RECT	saved	611	setupSummary	482	11	82	14	82	^xFF9922Default Attack
+RECT	saved	620	setupActivity	10	8	150	20	54	Mapping
+RECT	saved	620	autoConfigure	168	8	120	20	84	Update setup
+RECT	saved	620	setupDetails	296	8	70	20	55	Details...
+RECT	saved	620	setupManual	374	8	100	20	74	Use manual
+RECT	saved	620	setupSummary	482	11	82	14	82	^xFF9922Default Attack
+RECT	saved	640	setupActivity	10	8	150	20	54	Mapping
+RECT	saved	640	autoConfigure	168	8	120	20	84	Update setup
+RECT	saved	640	setupDetails	296	8	70	20	55	Details...
+RECT	saved	640	setupManual	374	8	100	20	74	Use manual
+RECT	saved	640	setupSummary	482	11	82	14	82	^xFF9922Default Attack
+RECT	saved	700	setupActivity	10	8	150	20	54	Mapping
+RECT	saved	700	autoConfigure	168	8	120	20	84	Update setup
+RECT	saved	700	setupDetails	296	8	70	20	55	Details...
+RECT	saved	700	setupManual	374	8	100	20	74	Use manual
+RECT	saved	700	setupSummary	482	11	82	14	82	^xFF9922Default Attack
+RECT	saved	780	setupActivity	10	8	150	20	54	Mapping
+RECT	saved	780	autoConfigure	168	8	120	20	84	Update setup
+RECT	saved	780	setupDetails	296	8	70	20	55	Details...
+RECT	saved	780	setupManual	374	8	100	20	74	Use manual
+RECT	saved	780	setupSummary	482	11	256	14	256	^xFF9922Using Default Attack. Check your main skill.
+RECT	saved	820	setupActivity	10	8	150	20	54	Mapping
+RECT	saved	820	autoConfigure	168	8	120	20	84	Update setup
+RECT	saved	820	setupDetails	296	8	70	20	55	Details...
+RECT	saved	820	setupManual	374	8	100	20	74	Use manual
+RECT	saved	820	setupSummary	482	11	256	14	256	^xFF9922Using Default Attack. Check your main skill.
+RECT	saved	960	setupActivity	10	8	150	20	54	Mapping
+RECT	saved	960	autoConfigure	168	8	120	20	84	Update setup
+RECT	saved	960	setupDetails	296	8	70	20	55	Details...
+RECT	saved	960	setupManual	374	8	100	20	74	Use manual
+RECT	saved	960	setupSummary	482	11	256	14	256	^xFF9922Using Default Attack. Check your main skill.
+RECT	saved	1280	setupActivity	10	8	150	20	54	Mapping
+RECT	saved	1280	autoConfigure	168	8	120	20	84	Update setup
+RECT	saved	1280	setupDetails	296	8	70	20	55	Details...
+RECT	saved	1280	setupManual	374	8	100	20	74	Use manual
+RECT	saved	1280	setupSummary	482	11	256	14	256	^xFF9922Using Default Attack. Check your main skill.
+COMPLETE

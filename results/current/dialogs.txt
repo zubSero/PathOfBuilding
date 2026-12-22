@@ -1,0 +1,57 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Startup time: 0 ms
+Uniques loaded
+Rares loaded
+Viscera loaded
+BOUNDS	632	480	details	600	430	16	25	0
+BOUNDS	632	480	advanced	616	446	8	17	0
+BOUNDS	632	480	full	616	450	8	15	0
+BOUNDS	632	480	other	616	444	8	18	0
+BOUNDS	632	480	sensitivity	470	350	81	65	0
+BOUNDS	640	480	details	600	430	20	25	0
+BOUNDS	640	480	advanced	624	446	8	17	0
+BOUNDS	640	480	full	624	450	8	15	0
+BOUNDS	640	480	other	624	444	8	18	0
+BOUNDS	640	480	sensitivity	470	350	85	65	0
+BOUNDS	712	520	details	600	452	56	34	0
+BOUNDS	712	520	advanced	696	446	8	37	0
+BOUNDS	712	520	full	696	494	8	13	0
+BOUNDS	712	520	other	696	488	8	16	0
+BOUNDS	712	520	sensitivity	470	350	121	85	0
+BOUNDS	752	540	details	600	452	76	44	0
+BOUNDS	752	540	advanced	736	446	8	47	0
+BOUNDS	752	540	full	736	516	8	12	0
+BOUNDS	752	540	other	736	510	8	15	0
+BOUNDS	752	540	sensitivity	470	350	141	95	0
+BOUNDS	760	560	details	600	452	80	54	0
+BOUNDS	760	560	advanced	744	446	8	57	0
+BOUNDS	760	560	full	744	516	8	22	0
+BOUNDS	760	560	other	744	532	8	14	0
+BOUNDS	760	560	sensitivity	470	350	145	105	0
+BOUNDS	800	600	details	600	452	100	74	0
+BOUNDS	800	600	advanced	760	446	20	77	0
+BOUNDS	800	600	full	760	560	20	20	0
+BOUNDS	800	600	other	760	532	20	34	0
+BOUNDS	800	600	sensitivity	470	350	165	125	0
+BOUNDS	1024	640	details	600	452	212	94	0
+BOUNDS	1024	640	advanced	760	446	132	97	0
+BOUNDS	1024	640	full	760	560	132	40	0
+BOUNDS	1024	640	other	760	532	132	54	0
+BOUNDS	1024	640	sensitivity	470	350	277	145	0
+BOUNDS	1280	720	details	600	452	340	134	0
+BOUNDS	1280	720	advanced	760	446	260	137	0
+BOUNDS	1280	720	full	760	560	260	80	0
+BOUNDS	1280	720	other	760	532	260	94	0
+BOUNDS	1280	720	sensitivity	470	350	405	185	0
+BOUNDS	1920	1080	details	600	452	660	314	0
+BOUNDS	1920	1080	advanced	760	446	580	317	0
+BOUNDS	1920	1080	full	760	560	580	260	0
+BOUNDS	1920	1080	other	760	532	580	274	0
+BOUNDS	1920	1080	sensitivity	470	350	725	365	0
+AUDIT PASS

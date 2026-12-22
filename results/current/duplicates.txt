@@ -1,0 +1,24 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Startup time: 0 ms
+Uniques loaded
+Rares loaded
+Viscera loaded
+dup before	2	3	3	5	8
+dup reset	2	3	3	5	nil
+stale hash	[source fingerprint]	[source fingerprint]	[source fingerprint]	true
+stale switch	nil
+reset visible	true	7
+escape	7	1
+confirmed	nil	0
+undo	7
+redo	nil
+orphan	true	nil	nil	2
+partial	Enable the required setting first: Is the enemy Shocked?	false	nil	true
+cancelled	4
+AUDIT PASS

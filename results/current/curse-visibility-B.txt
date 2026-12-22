@@ -1,0 +1,18 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Uniques loaded
+Rares loaded
+Viscera loaded
+Startup time: 0 ms
+case	maps		true	false	nil	nil	nil	PoB includes this effect with the checkbox off.	nil	109462212.30295
+case	boss		true	false	nil	nil	nil	PoB includes this effect with the checkbox off.	nil	70595696.129977
+case	maps	25% increased Damage against Cursed Enemies	true	true	Calculated by PoB	Calculated	Active	PoB includes this effect with the checkbox off.	nil	111412817.95704
+case	boss	25% increased Damage against Cursed Enemies	true	true	Calculated by PoB	Calculated	Active	PoB includes this effect with the checkbox off.	nil	71853704.360655
+case	maps		true	false	nil	nil	nil	PoB includes this effect with the checkbox off.	nil	109462212.30295
+case	boss		true	false	nil	nil	nil	PoB includes this effect with the checkbox off.	nil	70595696.129977
+AUDIT PASS

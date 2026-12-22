@@ -1,0 +1,52 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Startup time: 0 ms
+Uniques loaded
+Rares loaded
+Viscera loaded
+result	None	nil	50	50	true
+row	enemyIsBoss	Activity	No	Mapping uses regular enemies and allows effects from kills.
+row	conditionShockEffect	Estimated	50%	From Dual Strike of Ambidexterity hits: about 50% shock on this enemy. | About 6.5 times in 2.2 seconds.
+row	conditionEnemyShocked	Estimated	On	From Dual Strike of Ambidexterity hits: about 50% shock on this enemy. | About 6.5 times in 2.2 seconds.
+row	conditionFullLife	Calculated	Active	PoB includes this effect with the checkbox off.
+row	conditionLeeching	Calculated	Active	PoB includes this effect with the checkbox off.
+row	buffOnslaught	Calculated	Active	PoB includes this effect with the checkbox off. | Source: Empyrean Stride, Warlock Boots | Killed Recently activates this in PoB. Actual uptime can vary.
+row	multiplierRage	Estimated	16	Body: Gladiator's Heart | Gain 2 Rage on Melee Hit | Generation 4.00 Rage/s for 4s; minimum 0, maximum 30; once per 0.50s on hit. | Combat assumption: The source keeps applying during the fight.
+row	conditionEnemyLightningExposure	Estimated	On	Main skill: Dual Strike of Ambidexterity. Applies Lightning Exposure on hit. | What gives you this effect? | Suggested value: On.
+row	ruthlessSupportMode	nil	nil	nil
+result	Pinnacle	50	35	35	true
+row	enemyIsBoss	Edited	Guardian/Pinnacle Boss	You changed this setting. Update setup keeps your edit.
+row	conditionShockEffect	Estimated	35%	From Dual Strike of Ambidexterity hits: about 35% shock on this enemy. | About 6.2 times in 2.2 seconds.
+row	conditionEnemyShocked	Estimated	On	From Dual Strike of Ambidexterity hits: about 35% shock on this enemy. | About 6.2 times in 2.2 seconds.
+row	conditionFullLife	Calculated	Active	PoB includes this effect with the checkbox off.
+row	conditionLeeching	Calculated	Active	PoB includes this effect with the checkbox off.
+row	buffOnslaught	Calculated	Active	PoB includes this effect with the checkbox off. | Source: Empyrean Stride, Warlock Boots | Killed Recently activates this in PoB. Actual uptime can vary.
+row	multiplierRage	Estimated	16	Body: Gladiator's Heart | Gain 2 Rage on Melee Hit | Generation 4.00 Rage/s for 4s; minimum 0, maximum 30; once per 0.50s on hit. | Combat assumption: The source keeps applying during the fight.
+row	conditionEnemyLightningExposure	Estimated	On	Main skill: Dual Strike of Ambidexterity. Applies Lightning Exposure on hit. | What gives you this effect? | Suggested value: On.
+row	ruthlessSupportMode	nil	nil	nil
+result	Pinnacle	50	nil	nil	nil	100% less Damage
+row	enemyIsBoss	Edited	Guardian/Pinnacle Boss	You changed this setting. Update setup keeps your edit.
+row	conditionShockEffect	nil	nil	nil
+row	conditionEnemyShocked	Left out	Off	No source found for this setting. | It remains enabled in the manual set but is disabled in the generated set.
+row	conditionFullLife	Calculated	Active	PoB includes this effect with the checkbox off.
+row	conditionLeeching	Calculated	Active	PoB includes this effect with the checkbox off.
+row	buffOnslaught	Left out	Off	No source found for this setting. | It remains enabled in the manual set but is disabled in the generated set.
+row	multiplierRage	Estimated	16	Body: Gladiator's Heart | Gain 2 Rage on Melee Hit | Generation 4.00 Rage/s for 4s; minimum 0, maximum 30; once per 0.50s on hit. | Combat assumption: The source keeps applying during the fight.
+row	conditionEnemyLightningExposure	Estimated	On	Main skill: Dual Strike of Ambidexterity. Applies Lightning Exposure on hit. | What gives you this effect? | Suggested value: On.
+row	ruthlessSupportMode	nil	nil	nil
+result	Pinnacle	50	nil	nil	nil	100% less Damage
+row	enemyIsBoss	Edited	Guardian/Pinnacle Boss	You changed this setting. Update setup keeps your edit.
+row	conditionShockEffect	nil	nil	nil
+row	conditionEnemyShocked	Left out	Off	No source found for this setting. | It remains enabled in the manual set but is disabled in the generated set.
+row	conditionFullLife	Calculated	Active	PoB includes this effect with the checkbox off.
+row	conditionLeeching	Calculated	Active	PoB includes this effect with the checkbox off.
+row	buffOnslaught	Left out	Off	No source found for this setting. | It remains enabled in the manual set but is disabled in the generated set.
+row	multiplierRage	Estimated	16	Body: Gladiator's Heart | Gain 2 Rage on Melee Hit | Generation 4.00 Rage/s for 4s; minimum 0, maximum 30; once per 0.50s on hit. | Combat assumption: The source keeps applying during the fight.
+row	conditionEnemyLightningExposure	Estimated	On	Main skill: Dual Strike of Ambidexterity. Applies Lightning Exposure on hit. | What gives you this effect? | Suggested value: On.
+row	ruthlessSupportMode	nil	nil	nil
+AUDIT PASS

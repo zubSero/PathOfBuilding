@@ -1,0 +1,19 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Startup time: 0 ms
+Uniques loaded
+Rares loaded
+Viscera loaded
+Boss tier	Uber
+Generated for two manual sets	1	2	3	4	5	6
+Disabled. Scans, drafts	0	0
+Round trip	1	6	8	9
+Round trip	2	6	8	9
+Round trip	3	6	8	9
+Independent copy and deleted base	7	8	2
+AUDIT PASS

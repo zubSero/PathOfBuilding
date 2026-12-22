@@ -1,0 +1,33 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Startup time: 0 ms
+Uniques loaded
+Rares loaded
+Viscera loaded
+click	Advanced scan...	93	398	632	480
+click	Review (13)	208	70	632	480
+space	Apply 2 settings	true
+escape	2	nil
+click	Advanced scan...	93	398	632	480
+click	Review (13)	208	70	632	480
+click	nil	316	167	632	480
+click	Apply 2 settings	458	436	632	480
+mouse-apply	true	1	1
+click	Reset edits	247	430	632	480
+click	Reset edits	247	430	632	480
+click	Reset edits	271	271	632	480
+reset	0	nil	nil
+click	Advanced scan...	93	398	632	480
+click	Review (13)	208	70	632	480
+click	Full scan...	73	436	632	480
+click	Back	562	436	632	480
+click	Other settings...	200	436	632	480
+click	Cancel	562	433	632	480
+click	Cancel	573	436	632	480
+window-return	0
+AUDIT PASS

@@ -1,0 +1,148 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Uniques loaded
+Rares loaded
+Viscera loaded
+Startup time: 0 ms
+import	Dual Strike of Ambidexterity	TotalDPS=98192013.395151	CombinedDPS=122740016.74394	FullDPS=0	Rage=30	MaximumRage=30	FrenzyCharges=4	FrenzyChargesMax=4	BlockChance=65	SpellBlockChance=58	ShockEffect=nil	Fortification=nil	Life=1	Speed=12.7551424	Cooldown=nil	TriggerRate=nil	FullLife=true	Leeching=true	Onslaught=true	Fortified=true	BlockedRecently=true	KilledRecently=true	CritRecently=nil	Shocked=true	HasLightningExposure=true	Chilled=true	Bleeding=nil
+saved1	Dual Strike of Ambidexterity	TotalDPS=98192013.395151	CombinedDPS=122740016.74394	FullDPS=0	Rage=30	MaximumRage=30	FrenzyCharges=4	FrenzyChargesMax=4	BlockChance=65	SpellBlockChance=58	ShockEffect=nil	Fortification=nil	Life=1	Speed=12.7551424	Cooldown=nil	TriggerRate=nil	FullLife=true	Leeching=true	Onslaught=true	Fortified=true	BlockedRecently=true	KilledRecently=true	CritRecently=nil	Shocked=true	HasLightningExposure=true	Chilled=true	Bleeding=nil
+VAR	maps	buffFortification	true	true	false	true	false	nil	nil	Left out	nil	Whirling Blades is linked to Fortify Support.	Whirling Blades is linked to Fortify Support. | Only enable this if you stay Fortified during the fight.
+VAR	maps	buffOnslaught	true	true	false	true	false	nil	nil	Left out	nil	Boots: Empyrean Stride, Warlock Boots | 12% chance to gain Onslaught for 4 seconds on Kill | About 0.5 times in 4.0s; needs 3.	Boots: Empyrean Stride, Warlock Boots | What gives you Onslaught? | About 0.5 times in 4 seconds. PoB needs 3 to assume it happens.
+VAR	maps	conditionBlockedRecently	true	true	true	false	true	true	nil	Estimated	nil	Incoming attack block: 65.0%, spell block: 58.0%. | Chance 65.0%; needs 50% and 1 incoming hits.	Incoming attack block: 65.0%, spell block: 58.0%. | Block chance is 65%. About 2.5 blocks in 4 seconds.
+VAR	maps	conditionEnemyLightningExposure	true	true	true	false	true	true	nil	Estimated	nil	Main skill: Dual Strike of Ambidexterity. Applies Lightning Exposure on hit. | Combat assumption: Keep hitting to maintain Exposure.	Main skill: Dual Strike of Ambidexterity. Applies Lightning Exposure on hit. | What gives you this effect? | Suggested value: On.
+VAR	maps	conditionEnemyShocked	true	true	true	false	true	true	nil	Estimated	nil	Main damage source: Dual Strike of Ambidexterity. PoB estimates 50% shock from your damage and its threshold. | Actual uptime can vary. | About 6.5 times in 2.2s; needs 3.	From Dual Strike of Ambidexterity hits: about 50% shock on this enemy. | About 6.5 times in 2.2 seconds.
+VAR	maps	conditionFullLife	true	nil	false	nil	false	nil	nil	Left out	Calculated by PoB	PoB derives FullLife from your build. | No checkbox is needed.	Your build already gives you this effect. | Use the box for a state you reach.
+VAR	maps	conditionKilledRecently	true	true	true	false	true	true	nil	Estimated	nil	Uses your kill rate for the player. | About 4.0 times in 4.0s; needs 3.	Uses your kill rate for the player. | About 4.0 times in 4 seconds.
+VAR	maps	conditionLeeching	true	nil	false	nil	false	nil	nil	Left out	Calculated by PoB	PoB derives Leeching from your build. | No checkbox is needed.	Your build already gives you this effect. | What gives you this effect?
+VAR	maps	conditionShockEffect	25	50	true	false	true	50	nil	Estimated	nil	Main damage source: Dual Strike of Ambidexterity. PoB estimates 50% shock from your damage and its threshold. | Actual uptime can vary. | About 6.5 times in 2.2s; needs 3.	From Dual Strike of Ambidexterity hits: about 50% shock on this enemy. | About 6.5 times in 2.2 seconds.
+VAR	maps	enemyIsBoss	None	nil	nil	nil	false	None	nil	Activity	nil	nil	Mapping uses regular enemies and allows effects from kills.
+VAR	maps	multiplierRage	55	16	true	false	true	16	nil	Estimated	nil	Body: Gladiator's Heart | Gain 2 Rage on Melee Hit | Generation 4.00 Rage/s for 4s; minimum 0, maximum 30; once per 0.50s on hit. | Combat assumption: The source keeps applying during the fight.	Body: Gladiator's Heart | Gain 2 Rage on Melee Hit | Generation 4.00 Rage/s for 4s; minimum 0, maximum 30; once per 0.50s on hit. | Combat assumption: The source keeps applying during the fight.
+VAR	maps	pantheonMajorGod	TheBrineKing	nil	false	nil	false	TheBrineKing	nil	nil	Needs a character import record	Needs a value or choice; your current value is kept.	nil
+VAR	maps	pantheonMinorGod	Yugul	nil	false	nil	false	Yugul	nil	nil	Needs a character import record	Needs a value or choice; your current value is kept.	nil
+VAR	maps	useFrenzyCharges	true	true	false	true	false	nil	nil	Left out	nil	Passive: Swagger | 25% chance to gain a Frenzy Charge when you Block | 0.61 blocks/s with 25.0% chance per block. | Minimum/maximum: 0/4; generation 0.15/s; duration 10s; fight time 4s. | About 0.6 times in 4.0s; needs 3. Applied together with the charge setting.	Passive: Swagger | 25% chance to gain a Frenzy Charge when you Block | How many charges do you keep? | About 0.6 times in 4 seconds. PoB needs 3 to assume it happens.
+VAR	maps	overrideFrenzyCharges	nil	1	false	true	false	nil	nil	nil	nil	Passive: Swagger | 25% chance to gain a Frenzy Charge when you Block | 0.61 blocks/s with 25.0% chance per block. | Minimum/maximum: 0/4; generation 0.15/s; duration 10s; fight time 4s. | About 0.6 times in 4.0s; needs 3. Applied together with the charge setting.	nil
+VAR	maps	ruthlessSupportMode	nil	AVERAGE	false	true	false	nil	nil	nil	nil	One Ruthless hit every 3 attacks.	nil
+VAR	maps	repeatMode	AVERAGE	AVERAGE	false	true	false	AVERAGE	nil	nil	nil	4 hits per cycle at 2.955/s.	nil
+SUMMARY	maps	enemyIsBoss	Enemy	Activity	No
+SUMMARY	maps	resistancePenalty	Resistance penalty	Estimated	Act 10 (-60%)
+SUMMARY	maps	conditionFullLife	Are you always on Full Life	Left out	Off
+SUMMARY	maps	elementalArmyExposureType	Exposure Type	Left out	PoB default
+SUMMARY	maps	meatShieldEnemyNearYou	Is the enemy near you	Left out	Off
+SUMMARY	maps	sigilOfPowerStages	Stages	Left out	1
+SUMMARY	maps	useFrenzyCharges	Do you use Frenzy Charges	Left out	Off
+SUMMARY	maps	buffOnslaught	Do you have Onslaught	Left out	Off
+SUMMARY	maps	buffFortification	Are you Fortified	Left out	Off
+SUMMARY	maps	multiplierRage	Rage	Estimated	16
+SUMMARY	maps	conditionLeeching	Are you Leeching	Left out	Off
+SUMMARY	maps	multiplierManaBurnStacks	Mana Burn Stacks	Left out	PoB default
+SUMMARY	maps	conditionKilledRecently	Have you Killed Recently	Estimated	On
+SUMMARY	maps	conditionBlockedRecently	Have you Blocked Recently	Estimated	On
+SUMMARY	maps	conditionEnemyChilled	Is the enemy Chilled	Left out	Off
+SUMMARY	maps	conditionEnemyShocked	Is the enemy Shocked	Estimated	On
+SUMMARY	maps	conditionShockEffect	Effect of Shock	Estimated	50%
+SUMMARY	maps	conditionEnemyLightningExposure	Is the enemy Exposed to Lightning	Estimated	On
+PROFILE	maps	KEEP	None	nil
+PROFILE	maps	AVERAGE	None	nil
+PROFILE	maps	CAREFUL	None	nil
+generated-maps	Dual Strike of Ambidexterity	TotalDPS=87569769.842361	CombinedDPS=109462212.30295	FullDPS=0	Rage=16	MaximumRage=30	FrenzyCharges=0	FrenzyChargesMax=4	BlockChance=65	SpellBlockChance=58	ShockEffect=nil	Fortification=nil	Life=1	Speed=12.3466616	Cooldown=nil	TriggerRate=nil	FullLife=true	Leeching=true	Onslaught=true	Fortified=nil	BlockedRecently=true	KilledRecently=true	CritRecently=nil	Shocked=true	HasLightningExposure=true	Chilled=true	Bleeding=nil
+target	None	nil
+DELTA	maps	conditionShockEffect	25	50
+DELTA	maps	multiplierRage	55	16
+DELTA	maps	conditionFullLife	true	nil
+DELTA	maps	useFrenzyCharges	true	nil
+DELTA	maps	buffFortification	true	nil
+DELTA	maps	buffOnslaught	true	nil
+DELTA	maps	conditionLeeching	true	nil
+manual-check-maps	Dual Strike of Ambidexterity	TotalDPS=87569769.842361	CombinedDPS=109462212.30295	FullDPS=0	Rage=16	MaximumRage=30	FrenzyCharges=0	FrenzyChargesMax=4	BlockChance=65	SpellBlockChance=58	ShockEffect=nil	Fortification=nil	Life=1	Speed=12.3466616	Cooldown=nil	TriggerRate=nil	FullLife=true	Leeching=true	Onslaught=true	Fortified=nil	BlockedRecently=true	KilledRecently=true	CritRecently=nil	Shocked=true	HasLightningExposure=true	Chilled=true	Bleeding=nil
+comparison	maps	109462212.30295	109462212.30295
+SWAP	maps	buffFortification	true	109462212.30295	249508.20504572	true	true
+SWAP	maps	buffOnslaught	true	109462212.30295	199611.44068747	true	true
+SWAP	maps	conditionBlockedRecently	true	109462212.30295	199611.44068747	true	true
+SWAP	maps	conditionEnemyLightningExposure	true	109462212.30295	199611.44068747	true	true
+SWAP	maps	conditionEnemyShocked	true	109462212.30295	199611.44068747	true	true
+SWAP	maps	conditionFullLife	true	109462212.30295	199611.44068747	true	true
+SWAP	maps	conditionKilledRecently	true	109462212.30295	199611.44068747	true	true
+SWAP	maps	conditionLeeching	true	109462212.30295	199611.44068747	true	true
+SWAP	maps	conditionShockEffect	25	91218510.252459	199611.44068747	true	true
+SWAP	maps	enemyIsBoss	None	109462212.30295	199611.44068747	true	true
+SWAP	maps	multiplierRage	55	122976024.60127	199611.44068747	true	true
+SWAP	maps	pantheonMajorGod	TheBrineKing	109462212.30295	199611.44068747	true	true
+SWAP	maps	pantheonMinorGod	Yugul	109462212.30295	199611.44068747	true	true
+SWAP	maps	useFrenzyCharges	true	131232951.9461	199611.44068747	true	true
+SWAP	maps	overrideFrenzyCharges	nil	109462212.30295	199611.44068747	true	true
+SWAP	maps	ruthlessSupportMode	nil	109462212.30295	199611.44068747	true	true
+SWAP	maps	repeatMode	AVERAGE	109462212.30295	199611.44068747	true	true
+VAR	boss	buffFortification	true	true	false	true	false	nil	nil	Left out	nil	Whirling Blades is linked to Fortify Support.	Whirling Blades is linked to Fortify Support. | Only enable this if you stay Fortified during the fight.
+VAR	boss	buffOnslaught	true	nil	false	nil	false	nil	nil	Left out	No source detected	No source found for this setting.	No source found without kills. Boss fights assume no kills.
+VAR	boss	conditionBlockedRecently	true	true	true	false	true	true	nil	Estimated	nil	Incoming attack block: 65.0%, spell block: 58.0%. | Chance 65.0%; needs 50% and 1 incoming hits.	Incoming attack block: 65.0%, spell block: 58.0%. | Block chance is 65%. About 2.5 blocks in 4 seconds.
+VAR	boss	conditionEnemyLightningExposure	true	true	true	false	true	true	nil	Estimated	nil	Main skill: Dual Strike of Ambidexterity. Applies Lightning Exposure on hit. | Combat assumption: Keep hitting to maintain Exposure.	Main skill: Dual Strike of Ambidexterity. Applies Lightning Exposure on hit. | What gives you this effect? | Suggested value: On.
+VAR	boss	conditionEnemyShocked	true	true	true	false	true	true	nil	Estimated	nil	Main damage source: Dual Strike of Ambidexterity. PoB estimates 35% shock from your damage and its threshold. | Actual uptime can vary. | About 6.2 times in 2.2s; needs 3.	From Dual Strike of Ambidexterity hits: about 35% shock on this enemy. | About 6.2 times in 2.2 seconds.
+VAR	boss	conditionFullLife	true	nil	false	nil	false	nil	nil	Left out	Calculated by PoB	PoB derives FullLife from your build. | No checkbox is needed.	Your build already gives you this effect. | Use the box for a state you reach.
+VAR	boss	conditionKilledRecently	true	nil	false	nil	false	nil	nil	Left out	No source detected	No source found for this setting.	Boss fights assume no kills.
+VAR	boss	conditionLeeching	true	nil	false	nil	false	nil	nil	Left out	Calculated by PoB	PoB derives Leeching from your build. | No checkbox is needed.	Your build already gives you this effect. | What gives you this effect?
+VAR	boss	conditionShockEffect	25	35	true	false	true	35	nil	Estimated	nil	Main damage source: Dual Strike of Ambidexterity. PoB estimates 35% shock from your damage and its threshold. | Actual uptime can vary. | About 6.2 times in 2.2s; needs 3.	From Dual Strike of Ambidexterity hits: about 35% shock on this enemy. | About 6.2 times in 2.2 seconds.
+VAR	boss	enemyIsBoss	None	nil	nil	nil	false	Pinnacle	nil	Activity	nil	nil	Boss fights assume no kills. PoB uses your manual boss tier or its default Pinnacle boss.
+VAR	boss	multiplierRage	55	16	true	false	true	16	nil	Estimated	nil	Body: Gladiator's Heart | Gain 2 Rage on Melee Hit | Generation 4.00 Rage/s for 4s; minimum 0, maximum 30; once per 0.50s on hit. | Combat assumption: The source keeps applying during the fight.	Body: Gladiator's Heart | Gain 2 Rage on Melee Hit | Generation 4.00 Rage/s for 4s; minimum 0, maximum 30; once per 0.50s on hit. | Combat assumption: The source keeps applying during the fight.
+VAR	boss	pantheonMajorGod	TheBrineKing	nil	false	nil	false	TheBrineKing	nil	nil	Needs a character import record	Needs a value or choice; your current value is kept.	nil
+VAR	boss	pantheonMinorGod	Yugul	nil	false	nil	false	Yugul	nil	nil	Needs a character import record	Needs a value or choice; your current value is kept.	nil
+VAR	boss	useFrenzyCharges	true	true	false	true	false	nil	nil	Left out	nil	Passive: Swagger | 25% chance to gain a Frenzy Charge when you Block | 0.61 blocks/s with 25.0% chance per block. | Minimum/maximum: 0/4; generation 0.15/s; duration 10s; fight time 4s. | About 0.6 times in 4.0s; needs 3. Applied together with the charge setting.	Passive: Swagger | 25% chance to gain a Frenzy Charge when you Block | How many charges do you keep? | About 0.6 times in 4 seconds. PoB needs 3 to assume it happens.
+VAR	boss	overrideFrenzyCharges	nil	1	false	true	false	nil	nil	nil	nil	Passive: Swagger | 25% chance to gain a Frenzy Charge when you Block | 0.61 blocks/s with 25.0% chance per block. | Minimum/maximum: 0/4; generation 0.15/s; duration 10s; fight time 4s. | About 0.6 times in 4.0s; needs 3. Applied together with the charge setting.	nil
+VAR	boss	ruthlessSupportMode	nil	AVERAGE	false	true	false	nil	nil	nil	nil	One Ruthless hit every 3 attacks.	nil
+VAR	boss	repeatMode	AVERAGE	AVERAGE	false	true	false	AVERAGE	nil	nil	nil	4 hits per cycle at 2.955/s.	nil
+SUMMARY	boss	enemyIsBoss	Enemy	Activity	Guardian/Pinnacle Boss
+SUMMARY	boss	resistancePenalty	Resistance penalty	Estimated	Act 10 (-60%)
+SUMMARY	boss	conditionFullLife	Are you always on Full Life	Left out	Off
+SUMMARY	boss	elementalArmyExposureType	Exposure Type	Left out	PoB default
+SUMMARY	boss	meatShieldEnemyNearYou	Is the enemy near you	Left out	Off
+SUMMARY	boss	sigilOfPowerStages	Stages	Left out	1
+SUMMARY	boss	useFrenzyCharges	Do you use Frenzy Charges	Left out	Off
+SUMMARY	boss	buffOnslaught	Do you have Onslaught	Left out	Off
+SUMMARY	boss	buffFortification	Are you Fortified	Left out	Off
+SUMMARY	boss	multiplierRage	Rage	Estimated	16
+SUMMARY	boss	conditionLeeching	Are you Leeching	Left out	Off
+SUMMARY	boss	multiplierManaBurnStacks	Mana Burn Stacks	Left out	PoB default
+SUMMARY	boss	conditionKilledRecently	Have you Killed Recently	Left out	Off
+SUMMARY	boss	conditionBlockedRecently	Have you Blocked Recently	Estimated	On
+SUMMARY	boss	conditionEnemyChilled	Is the enemy Chilled	Left out	Off
+SUMMARY	boss	conditionEnemyShocked	Is the enemy Shocked	Estimated	On
+SUMMARY	boss	conditionShockEffect	Effect of Shock	Estimated	35%
+SUMMARY	boss	conditionEnemyLightningExposure	Is the enemy Exposed to Lightning	Estimated	On
+PROFILE	boss	KEEP	Pinnacle	50
+PROFILE	boss	AVERAGE	Pinnacle	50
+PROFILE	boss	CAREFUL	Pinnacle	50
+generated-boss	Dual Strike of Ambidexterity	TotalDPS=56476556.903982	CombinedDPS=70595696.129977	FullDPS=0	Rage=16	MaximumRage=30	FrenzyCharges=0	FrenzyChargesMax=4	BlockChance=65	SpellBlockChance=58	ShockEffect=nil	Fortification=nil	Life=1	Speed=11.8195896	Cooldown=nil	TriggerRate=nil	FullLife=true	Leeching=true	Onslaught=nil	Fortified=nil	BlockedRecently=true	KilledRecently=nil	CritRecently=nil	Shocked=true	HasLightningExposure=true	Chilled=true	Bleeding=nil
+target	Pinnacle	50
+DELTA	boss	conditionShockEffect	25	35
+DELTA	boss	multiplierRage	55	16
+DELTA	boss	enemyIsBoss	None	Pinnacle
+DELTA	boss	conditionFullLife	true	nil
+DELTA	boss	useFrenzyCharges	true	nil
+DELTA	boss	buffFortification	true	nil
+DELTA	boss	conditionKilledRecently	true	nil
+DELTA	boss	buffOnslaught	true	nil
+DELTA	boss	conditionLeeching	true	nil
+manual-check-boss	Dual Strike of Ambidexterity	TotalDPS=56476556.903982	CombinedDPS=70595696.129977	FullDPS=0	Rage=16	MaximumRage=30	FrenzyCharges=0	FrenzyChargesMax=4	BlockChance=65	SpellBlockChance=58	ShockEffect=nil	Fortification=nil	Life=1	Speed=11.8195896	Cooldown=nil	TriggerRate=nil	FullLife=true	Leeching=true	Onslaught=nil	Fortified=nil	BlockedRecently=true	KilledRecently=nil	CritRecently=nil	Shocked=true	HasLightningExposure=true	Chilled=true	Bleeding=nil
+comparison	boss	70595696.129977	70595696.129977
+SWAP	boss	buffFortification	true	70595696.129977	573241.08066524	true	true
+SWAP	boss	buffOnslaught	true	73743776.224959	458448.300152	true	true
+SWAP	boss	conditionBlockedRecently	true	70595696.129977	458448.300152	true	true
+SWAP	boss	conditionEnemyLightningExposure	true	70595696.129977	458448.300152	true	true
+SWAP	boss	conditionEnemyShocked	true	70595696.129977	458448.300152	true	true
+SWAP	boss	conditionFullLife	true	70595696.129977	458448.300152	true	true
+SWAP	boss	conditionKilledRecently	true	73743776.224959	458448.300152	true	true
+SWAP	boss	conditionLeeching	true	70595696.129977	458448.300152	true	true
+SWAP	boss	conditionShockEffect	25	65366385.305534	458448.300152	true	true
+SWAP	boss	enemyIsBoss	None	94310399.137858	199611.44068747	true	true
+SWAP	boss	multiplierRage	55	79311187.681795	458448.300152	true	true
+SWAP	boss	pantheonMajorGod	TheBrineKing	70595696.129977	458448.300152	true	true
+SWAP	boss	pantheonMinorGod	Yugul	70595696.129977	458448.300152	true	true
+SWAP	boss	useFrenzyCharges	true	84848546.351409	458448.300152	true	true
+SWAP	boss	overrideFrenzyCharges	nil	70595696.129977	458448.300152	true	true
+SWAP	boss	ruthlessSupportMode	nil	70595696.129977	458448.300152	true	true
+SWAP	boss	repeatMode	AVERAGE	70595696.129977	458448.300152	true	true
+AUDIT PASS

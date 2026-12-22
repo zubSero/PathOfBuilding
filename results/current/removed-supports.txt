@@ -1,0 +1,16 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Startup time: 0 ms
+Uniques loaded
+Rares loaded
+Viscera loaded
+removed	waitForMaxSeals	Arc	Arc	1	false	false	true	true	nil
+removed	ruthlessSupportMode	Heavy Strike	Heavy Strike	1	false	false	true	true	nil
+removed	repeatMode	Heavy Strike	Heavy Strike	1	false	false	true	true	nil
+removed	doomBlastSource	Doom Blast	Temporal Chains	1	false	false	true	nil	nil
+AUDIT PASS

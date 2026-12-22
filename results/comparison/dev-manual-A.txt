@@ -1,0 +1,18 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Uniques loaded
+Rares loaded
+Viscera loaded
+Startup time: 0 ms
+import	Dual Strike of Ambidexterity	TotalDPS=98192013.395151	CombinedDPS=122740016.74394	FullDPS=0	Rage=30	MaximumRage=30	FrenzyCharges=4	FrenzyChargesMax=4	BlockChance=65	SpellBlockChance=58	ShockEffect=nil	Fortification=nil	Life=1	Speed=12.7551424	Cooldown=nil	TriggerRate=nil	FullLife=true	Leeching=true	Onslaught=true	Fortified=true	BlockedRecently=true	KilledRecently=true	CritRecently=nil	Shocked=true	HasLightningExposure=true	Chilled=true	Bleeding=nil
+saved1	Dual Strike of Ambidexterity	TotalDPS=98192013.395151	CombinedDPS=122740016.74394	FullDPS=0	Rage=30	MaximumRage=30	FrenzyCharges=4	FrenzyChargesMax=4	BlockChance=65	SpellBlockChance=58	ShockEffect=nil	Fortification=nil	Life=1	Speed=12.7551424	Cooldown=nil	TriggerRate=nil	FullLife=true	Leeching=true	Onslaught=true	Fortified=true	BlockedRecently=true	KilledRecently=true	CritRecently=nil	Shocked=true	HasLightningExposure=true	Chilled=true	Bleeding=nil
+manual-None	Dual Strike of Ambidexterity	TotalDPS=87569769.842361	CombinedDPS=109462212.30295	FullDPS=0	Rage=16	MaximumRage=30	FrenzyCharges=0	FrenzyChargesMax=4	BlockChance=65	SpellBlockChance=58	ShockEffect=nil	Fortification=nil	Life=1	Speed=12.3466616	Cooldown=nil	TriggerRate=nil	FullLife=true	Leeching=true	Onslaught=true	Fortified=nil	BlockedRecently=true	KilledRecently=true	CritRecently=nil	Shocked=true	HasLightningExposure=true	Chilled=true	Bleeding=nil
+manual-Boss	Dual Strike of Ambidexterity	TotalDPS=69059401.424491	CombinedDPS=86324251.780614	FullDPS=0	Rage=16	MaximumRage=30	FrenzyCharges=0	FrenzyChargesMax=4	BlockChance=65	SpellBlockChance=58	ShockEffect=nil	Fortification=nil	Life=1	Speed=11.8195896	Cooldown=nil	TriggerRate=nil	FullLife=true	Leeching=true	Onslaught=nil	Fortified=nil	BlockedRecently=true	KilledRecently=nil	CritRecently=nil	Shocked=true	HasLightningExposure=true	Chilled=true	Bleeding=nil
+manual-Pinnacle	Dual Strike of Ambidexterity	TotalDPS=56476556.903982	CombinedDPS=70595696.129977	FullDPS=0	Rage=16	MaximumRage=30	FrenzyCharges=0	FrenzyChargesMax=4	BlockChance=65	SpellBlockChance=58	ShockEffect=nil	Fortification=nil	Life=1	Speed=11.8195896	Cooldown=nil	TriggerRate=nil	FullLife=true	Leeching=true	Onslaught=nil	Fortified=nil	BlockedRecently=true	KilledRecently=nil	CritRecently=nil	Shocked=true	HasLightningExposure=true	Chilled=true	Bleeding=nil
+manual-Uber	Dual Strike of Ambidexterity	TotalDPS=19021618.12391	CombinedDPS=23777022.654888	FullDPS=0	Rage=16	MaximumRage=30	FrenzyCharges=0	FrenzyChargesMax=4	BlockChance=65	SpellBlockChance=58	ShockEffect=nil	Fortification=nil	Life=1	Speed=11.8195896	Cooldown=nil	TriggerRate=nil	FullLife=true	Leeching=true	Onslaught=nil	Fortified=nil	BlockedRecently=true	KilledRecently=nil	CritRecently=nil	Shocked=true	HasLightningExposure=true	Chilled=true	Bleeding=nil
+AUDIT PASS

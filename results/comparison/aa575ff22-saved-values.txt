@@ -1,0 +1,20 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Uniques loaded
+Rares loaded
+Viscera loaded
+Startup time: 0 ms
+generated	BLOOD	true	true	nil	nil	nil	nil	Estimated
+reloaded	nil	true	true	nil	nil	nil	true	Outdated
+edited	BLOOD	false	nil	nil	AVERAGE	nil	nil	Estimated
+reload-edited	nil	nil	true	nil	nil	false	true	Outdated
+updated	BLOOD	false	nil	nil	AVERAGE	false	nil	Estimated
+reload-updated	nil	nil	true	nil	nil	false	true	Outdated
+ask	resistancePenalty	true	-60	Combat assumption: Confirm your Kitava quest progress.
+penalty	0	-60
+AUDIT PASS

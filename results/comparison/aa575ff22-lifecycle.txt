@@ -1,0 +1,40 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Startup time: 0 ms
+Uniques loaded
+Rares loaded
+Viscera loaded
+edit details	-	Edited
+Auto-configure could not set up this build: stdin:57: simulate reset failure
+failed reset	7	false	true
+retry	12	nil	nil
+part	1	2	true	true
+scans after part	0
+before settle	0
+after burst	1
+idle	1
+copy	nil	nil	12
+return via dropdown	2	Update setup
+reset click	12	true
+undo	7	true
+redo	12	nil
+saved	7	true
+Auto-configure could not check this setup: stdin:98: simulate details failure
+failed inspect	Refresh the setup to see why.
+advanced failure	false	stdin:102: simulate advanced failure
+stale stepped	true	true	false
+stale direct rejected
+undo count	2	2	2
+layout	320	true	^xFF9922Update failed. Try again.	52
+layout	400	true	^xFF9922Update failed. Try again.	52
+layout	414	true	^xFF9922Update failed. Try again.	28
+layout	480	true	^xFF9922Update failed. Try again.	28
+layout	560	true	^xFF9922Update failed. Try again.	28
+layout	820	true	^xFF9922Update failed. Try again.	28
+layout	1280	true	^xFF9922Update failed. Try again.	28
+AUDIT PASS

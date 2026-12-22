@@ -1,0 +1,61 @@
+commit	round	build	operation	samples	direct_scans	min_ms	median_ms	max_ms_per_call_or_slice	slices	total_stepped_ms
+aa575ff22	1	export	draft	7	7	36.0	44.0	62.0		""
+aa575ff22	1	export	button	5	5	41.0	51.0	129.0		""
+aa575ff22	1	export	details	5	0	0.0	0.0	1.0		""
+aa575ff22	1	export	idle	100	0	0.0	0.0	0.0		""
+aa575ff22	1	export	stepped	1				8.0	7	38.0
+aa575ff22	1	22 groups	draft	7	7	86.0	96.0	165.0		""
+aa575ff22	1	22 groups	button	5	5	106.0	111.0	181.0		""
+aa575ff22	1	22 groups	details	5	0	0.0	0.0	1.0		""
+aa575ff22	1	22 groups	idle	100	0	0.0	0.0	0.0		""
+aa575ff22	1	22 groups	stepped	1				8.0	20	103.0
+aa575ff22	2	export	draft	7	7	35.0	42.0	53.0		""
+aa575ff22	2	export	button	5	5	42.0	53.0	148.0		""
+aa575ff22	2	export	details	5	0	0.0	0.0	1.0		""
+aa575ff22	2	export	idle	100	0	0.0	0.0	1.0		""
+aa575ff22	2	export	stepped	1				16.0	8	79.0
+aa575ff22	2	22 groups	draft	7	7	89.0	105.0	175.0		""
+aa575ff22	2	22 groups	button	5	5	119.0	133.0	200.0		""
+aa575ff22	2	22 groups	details	5	0	0.0	0.0	1.0		""
+aa575ff22	2	22 groups	idle	100	0	0.0	0.0	0.0		""
+aa575ff22	2	22 groups	stepped	1				17.0	22	149.0
+aa575ff22	3	export	draft	7	7	44.0	48.0	67.0		""
+aa575ff22	3	export	button	5	5	43.0	59.0	119.0		""
+aa575ff22	3	export	details	5	0	0.0	0.0	1.0		""
+aa575ff22	3	export	idle	100	0	0.0	0.0	0.0		""
+aa575ff22	3	export	stepped	1				8.0	7	34.0
+aa575ff22	3	22 groups	draft	7	7	87.0	90.0	163.0		""
+aa575ff22	3	22 groups	button	5	5	106.0	107.0	188.0		""
+aa575ff22	3	22 groups	details	5	0	0.0	0.0	0.0		""
+aa575ff22	3	22 groups	idle	100	0	0.0	0.0	0.0		""
+aa575ff22	3	22 groups	stepped	1				8.0	21	108.0
+a29d136de	1	export	draft	7	7	34.0	43.0	58.0		""
+a29d136de	1	export	button	5	5	43.0	57.0	101.0		""
+a29d136de	1	export	details	5	0	0.0	0.0	1.0		""
+a29d136de	1	export	idle	100	0	0.0	0.0	0.0		""
+a29d136de	1	export	stepped	1				9.0	7	51.0
+a29d136de	1	22 groups	draft	7	7	104.0	111.0	172.0		""
+a29d136de	1	22 groups	button	5	5	107.0	135.0	179.0		""
+a29d136de	1	22 groups	details	5	0	0.0	0.0	1.0		""
+a29d136de	1	22 groups	idle	100	0	0.0	0.0	0.0		""
+a29d136de	1	22 groups	stepped	1				10.0	22	125.0
+a29d136de	2	export	draft	7	7	39.0	47.0	58.0		""
+a29d136de	2	export	button	5	5	43.0	51.0	163.0		""
+a29d136de	2	export	details	5	0	0.0	0.0	1.0		""
+a29d136de	2	export	idle	100	0	0.0	0.0	0.0		""
+a29d136de	2	export	stepped	1				12.0	8	53.0
+a29d136de	2	22 groups	draft	7	7	88.0	100.0	172.0		""
+a29d136de	2	22 groups	button	5	5	117.0	129.0	160.0		""
+a29d136de	2	22 groups	details	5	0	0.0	0.0	1.0		""
+a29d136de	2	22 groups	idle	100	0	0.0	0.0	0.0		""
+a29d136de	2	22 groups	stepped	1				19.0	22	199.0
+a29d136de	3	export	draft	7	7	35.0	45.0	67.0		""
+a29d136de	3	export	button	5	5	52.0	59.0	94.0		""
+a29d136de	3	export	details	5	0	0.0	0.0	1.0		""
+a29d136de	3	export	idle	100	0	0.0	0.0	1.0		""
+a29d136de	3	export	stepped	1				8.0	7	38.0
+a29d136de	3	22 groups	draft	7	7	95.0	101.0	167.0		""
+a29d136de	3	22 groups	button	5	5	93.0	100.0	111.0		""
+a29d136de	3	22 groups	details	5	0	0.0	1.0	1.0		""
+a29d136de	3	22 groups	idle	100	0	0.0	0.0	0.0		""
+a29d136de	3	22 groups	stepped	1				17.0	23	174.0

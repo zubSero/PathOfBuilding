@@ -1,0 +1,17 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Uniques loaded
+Rares loaded
+Viscera loaded
+Startup time: 0 ms
+load	None	50	Estimated	50%	From Dual Strike of Ambidexterity hits: about 50% shock on this enemy. | About 6.5 times in 2.2 seconds.	false
+change	Pinnacle	50	Estimated	50%	From Dual Strike of Ambidexterity hits: about 50% shock on this enemy. | About 6.5 times in 2.2 seconds.	false
+restore	None	50	Estimated	50%	From Dual Strike of Ambidexterity hits: about 50% shock on this enemy. | About 6.5 times in 2.2 seconds.	false
+undo	Pinnacle	50	Estimated	50%	From Dual Strike of Ambidexterity hits: about 50% shock on this enemy. | About 6.5 times in 2.2 seconds.	false
+redo	None	50	Estimated	50%	From Dual Strike of Ambidexterity hits: about 50% shock on this enemy. | About 6.5 times in 2.2 seconds.	false
+AUDIT PASS

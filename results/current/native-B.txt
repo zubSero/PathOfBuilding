@@ -1,0 +1,53 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Uniques loaded
+Rares loaded
+Viscera loaded
+Startup time: 0 ms
+maps	target	None	exposure	true	resist	-47	onslaught	true	20	dps	109462212.30295
+SOURCE	Onslaught	Base	true	Onslaught
+SOURCE	Condition:Onslaught	Item:18:Empyrean Stride, Warlock Boots	true	KilledRecently
+SOURCE	LightningExposure	Config	-10	Effective
+SOURCE	LightningExposure	Item:26:Onslaught Claw, Warlock Gloves	-11	nil
+SOURCE	LightningResist	Skill:Conductivity	-36	nil
+SOURCE	LightningResist	Item:26:Onslaught Claw, Warlock Gloves	-11	nil
+SOURCE	DamageTaken	Shock	50	Shocked
+no exposure checkbox	target	None	exposure	true	resist	-47	onslaught	true	20	dps	109462212.30295
+SOURCE	Onslaught	Base	true	Onslaught
+SOURCE	Condition:Onslaught	Item:18:Empyrean Stride, Warlock Boots	true	KilledRecently
+SOURCE	LightningExposure	Item:26:Onslaught Claw, Warlock Gloves	-11	nil
+SOURCE	LightningResist	Skill:Conductivity	-36	nil
+SOURCE	LightningResist	Item:26:Onslaught Claw, Warlock Gloves	-11	nil
+SOURCE	DamageTaken	Shock	50	Shocked
+reverse kills	target	None	exposure	true	resist	-47	onslaught	nil	0	dps	104789332.3754
+SOURCE	LightningExposure	Item:26:Onslaught Claw, Warlock Gloves	-11	nil
+SOURCE	LightningResist	Skill:Conductivity	-36	nil
+SOURCE	LightningResist	Item:26:Onslaught Claw, Warlock Gloves	-11	nil
+SOURCE	DamageTaken	Shock	50	Shocked
+boss	target	Pinnacle	exposure	true	resist	3	onslaught	nil	0	dps	70595696.129977
+SOURCE	LightningExposure	Config	-10	Effective
+SOURCE	LightningExposure	Item:26:Onslaught Claw, Warlock Gloves	-11	nil
+SOURCE	LightningResist	EnemyConfig	50	nil
+SOURCE	LightningResist	Skill:Conductivity	-36	nil
+SOURCE	LightningResist	Item:26:Onslaught Claw, Warlock Gloves	-11	nil
+SOURCE	DamageTaken	Shock	35	Shocked
+no exposure checkbox	target	Pinnacle	exposure	true	resist	3	onslaught	nil	0	dps	70595696.129977
+SOURCE	LightningExposure	Item:26:Onslaught Claw, Warlock Gloves	-11	nil
+SOURCE	LightningResist	EnemyConfig	50	nil
+SOURCE	LightningResist	Skill:Conductivity	-36	nil
+SOURCE	LightningResist	Item:26:Onslaught Claw, Warlock Gloves	-11	nil
+SOURCE	DamageTaken	Shock	35	Shocked
+reverse kills	target	Pinnacle	exposure	true	resist	3	onslaught	true	20	dps	73743776.224959
+SOURCE	Onslaught	Base	true	Onslaught
+SOURCE	Condition:Onslaught	Item:18:Empyrean Stride, Warlock Boots	true	KilledRecently
+SOURCE	LightningExposure	Item:26:Onslaught Claw, Warlock Gloves	-11	nil
+SOURCE	LightningResist	EnemyConfig	50	nil
+SOURCE	LightningResist	Skill:Conductivity	-36	nil
+SOURCE	LightningResist	Item:26:Onslaught Claw, Warlock Gloves	-11	nil
+SOURCE	DamageTaken	Shock	35	Shocked
+AUDIT PASS

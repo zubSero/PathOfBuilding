@@ -1,0 +1,74 @@
+Loading main script...
+Unicode support detected
+Loading passive tree data for version '3.30'...
+Removing legacy alternate ascendancies from tree: Primalist, Warden, Warlock
+Loading passive tree assets...
+Loading passive tree sprite data for version '3.30'...
+Processing tree...
+Startup time: 0 ms
+Uniques loaded
+Rares loaded
+Viscera loaded
+MAIN	Flicker Strike 20/0  1	Flicker Strike	FlickerStrikeBypassCD	true	0	nil
+POLICY	FlickerStrikeBypassCD	nil	2	on	on	hold	false	on	on	review	true	true	true
+reason	FlickerStrikeBypassCD	Flicker Strike spends Frenzy Charges to skip 2.013s. | 2.514 Frenzy Charges/s vs 1.860 uses/s. | Ring 1: Test Item, Gold Ring | Gain a Frenzy Charge when you Block | The actual main skill's native on-hit Frenzy Charge generation, including its quality. | 2.50 blocks/s with 100.0% chance per block. | Generation covers one charge per use.	Flicker Strike spends Frenzy Charges to skip 2.013s. | 2.776 Frenzy Charges/s vs 1.860 uses/s. | Ring 1: Test Item, Gold Ring | Gain a Frenzy Charge when you Block | The actual main skill's native on-hit Frenzy Charge generation, including its quality. | 2.50 blocks/s with 100.0% chance per block. | Generation covers one charge per use.
+POLICY	FlickerStrikeBypassCD	false	2	on	on	review	false	on	on	review	true	true	true
+POLICY	FlickerStrikeBypassCD	true	2	on	on	hold	false	on	on	review	true	true	true
+POLICY	FlickerStrikeBypassCD	bad	2	on	on	hold	false	on	on	review	true	true	true
+disabled	FlickerStrikeBypassCD	Default Attack	false	nil
+MAIN	Vigilant Strike 20/0  1	Vigilant Strike	VigilantStrikeBypassCD	true	0	nil
+POLICY	VigilantStrikeBypassCD	nil	1	on	on	hold	false	on	on	on	true	true	true
+reason	VigilantStrikeBypassCD	Vigilant Strike spends Endurance Charges to skip 4.026s. | 0.000 Endurance Charges/s vs 1.317 uses/s. |  | Only the natural cooldown is offered.	Vigilant Strike spends Endurance Charges to skip 4.026s. | 0.000 Endurance Charges/s vs 1.317 uses/s. |  | Only the natural cooldown is offered.
+POLICY	VigilantStrikeBypassCD	false	1	on	on	on	false	on	on	on	true	true	true
+POLICY	VigilantStrikeBypassCD	true	1	on	on	hold	false	on	on	on	true	true	true
+POLICY	VigilantStrikeBypassCD	bad	1	on	on	hold	false	on	on	on	true	true	true
+disabled	VigilantStrikeBypassCD	Default Attack	false	nil
+MAIN	Consecrated Path of Endurance 20/0  1	Consecrated Path of Endurance	ConcPathBypassCD	true	0	nil
+POLICY	ConcPathBypassCD	nil	1	on	on	hold	false	on	on	on	true	true	true
+reason	ConcPathBypassCD	Consecrated Path of Endurance spends Endurance Charges to skip 2.013s. | 0.000 Endurance Charges/s vs 1.240 uses/s. |  | Only the natural cooldown is offered.	Consecrated Path of Endurance spends Endurance Charges to skip 2.013s. | 0.000 Endurance Charges/s vs 1.240 uses/s. |  | Only the natural cooldown is offered.
+POLICY	ConcPathBypassCD	false	1	on	on	on	false	on	on	on	true	true	true
+POLICY	ConcPathBypassCD	true	1	on	on	hold	false	on	on	on	true	true	true
+POLICY	ConcPathBypassCD	bad	1	on	on	hold	false	on	on	on	true	true	true
+disabled	ConcPathBypassCD	Default Attack	false	nil
+MAIN	Cold Snap 20/0  1	Cold Snap	ColdSnapBypassCD	nil	3.003	nil
+POLICY	ColdSnapBypassCD	nil	2	on	on	review	nil	on	on	review	true	true	false
+reason	ColdSnapBypassCD	Cold Snap spends Frenzy Charges to skip 3.003s. | 2.500 Frenzy Charges/s vs 1.250 uses/s. | Ring 1: Test Item, Gold Ring | Gain a Frenzy Charge when you Block | 2.50 blocks/s with 100.0% chance per block. | Generation covers one charge per use.	Cold Snap spends Frenzy Charges to skip 3.003s. | 2.500 Frenzy Charges/s vs 1.250 uses/s. | Ring 1: Test Item, Gold Ring | Gain a Frenzy Charge when you Block | 2.50 blocks/s with 100.0% chance per block. | Generation covers one charge per use.
+POLICY	ColdSnapBypassCD	false	2	on	on	review	nil	on	on	review	true	true	false
+POLICY	ColdSnapBypassCD	true	2	on	on	hold	nil	on	on	review	true	true	false
+POLICY	ColdSnapBypassCD	bad	2	on	on	hold	nil	on	on	review	true	true	false
+disabled	ColdSnapBypassCD	Default Attack	false	nil
+MAIN	Arc 20/0  1 | Unleash 20/0  1	Arc	waitForMaxSeals	nil	nil	nil
+POLICY	waitForMaxSeals	nil	2	on	on	on	nil	on	on	on	true	true	false
+reason	waitForMaxSeals	3 seals, 0.710s each, 2.130s to fill.	3 seals, 0.710s each, 2.130s to fill.
+POLICY	waitForMaxSeals	false	2	on	on	on	nil	on	on	on	true	true	false
+POLICY	waitForMaxSeals	true	2	on	on	on	nil	on	on	on	true	true	false
+POLICY	waitForMaxSeals	bad	2	hold	hold	hold	nil	on	on	on	true	true	false
+disabled	waitForMaxSeals	Arc	false	nil
+MAIN	Heavy Strike 20/0  1 | Ruthless 20/0  1	Heavy Strike	ruthlessSupportMode	nil	nil	nil
+POLICY	ruthlessSupportMode	nil	2	on	on	on	nil	on	on	on	true	true	false
+reason	ruthlessSupportMode	One Ruthless hit every 3 attacks.	One Ruthless hit every 3 attacks.
+POLICY	ruthlessSupportMode	AVERAGE	2	on	on	on	nil	on	on	on	true	true	false
+POLICY	ruthlessSupportMode	MAX	2	on	on	on	nil	on	on	on	true	true	false
+POLICY	ruthlessSupportMode	bad	2	hold	hold	hold	nil	on	on	on	true	true	false
+disabled	ruthlessSupportMode	Heavy Strike	false	nil
+MAIN	Heavy Strike 20/0  1 | Multistrike 20/0  1	Heavy Strike	repeatMode	AVERAGE	nil	nil
+POLICY	repeatMode	nil	2	hold	hold	hold	AVERAGE	on	on	on	true	true	false
+reason	repeatMode	3 hits per cycle at 0.632/s.	3 hits per cycle at 0.632/s.
+POLICY	repeatMode	AVERAGE	2	on	on	on	AVERAGE	on	on	on	true	true	false
+POLICY	repeatMode	FINAL	2	on	on	on	AVERAGE	on	on	on	true	true	false
+POLICY	repeatMode	NONE	2	hold	hold	hold	AVERAGE	on	on	on	true	true	false
+POLICY	repeatMode	FINAL_DPS	2	hold	hold	hold	AVERAGE	on	on	on	true	true	false
+POLICY	repeatMode	bad	2	hold	hold	hold	AVERAGE	on	on	on	true	true	false
+disabled	repeatMode	Heavy Strike	false	nil
+active	1	Temporal Chains	nil	nil
+active	2	Doom Blast	nil	nil
+MAIN	Temporal Chains 20/0  1 | Impending Doom 20/0  1	Doom Blast	doomBlastSource	vixen	0.15	nil
+POLICY	doomBlastSource	nil	1	hold	hold	hold	expiration	on	on	on	true	true	true
+reason	doomBlastSource	Impending Doom supports Temporal Chains.	Impending Doom supports Temporal Chains.
+POLICY	doomBlastSource	expiration	1	on	on	on	expiration	on	on	on	true	true	true
+POLICY	doomBlastSource	replacement	1	hold	hold	hold	expiration	on	on	on	true	true	true
+POLICY	doomBlastSource	vixen	1	hold	hold	hold	expiration	on	on	on	true	true	true
+POLICY	doomBlastSource	hexblast	1	hold	hold	hold	expiration	on	on	on	true	true	true
+POLICY	doomBlastSource	bad	1	hold	hold	hold	expiration	on	on	on	true	true	true
+disabled	doomBlastSource	Temporal Chains	false	nil
+AUDIT PASS
