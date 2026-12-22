@@ -17,6 +17,7 @@ end
 
 local function omission(row)
 	local info, calc, events = row.info, row.calculation, row.events
+	if row.killToggle and not row.killed then return "Killed Recently is off", "Killed Recently is off in this setup. This source requires a kill." end
 	if row.edited and not row.configured then return "Turned off by edit", "An edit turns this off. Use automatic to check it again." end
 	if row.configured then return "Inactive setting", "The setting is on, but PoB applies no effect. Check its requirements in All settings." end
 	if row.saved then return "Saved setup", "The saved setup leaves this out. Update setup checks it against the current build." end
@@ -68,6 +69,7 @@ function M.Describe(row, set, summary)
 			if source.condition ~= "KilledRecently" then row.noKills = false break end
 		end
 		row.killed = set.input.conditionKilledRecently
+		if row.killToggle and not row.killed then row.events, row.calculation = nil, nil end
 		row.kills = summary.conditionKilledRecently and summary.conditionKilledRecently.events
 	end
 	local previous = row.previous and requested(row, row.previous)
@@ -234,10 +236,16 @@ local function addSource(tooltip, source, width)
 	end
 end
 
-function M.Fill(tooltip, row, width)
-	if not tooltip:CheckForUpdate(row, width) then return end
+function M.Fill(tooltip, row, width, action)
+	if not tooltip:CheckForUpdate(row, width, action or false) then return end
 	local function line(text, colour)
 		for _, part in ipairs(main:WrapString(text, 15, width)) do tooltip:AddLine(15, (colour or "^7") .. part) end
+	end
+	if action == "kills" then
+		line("Killed Recently    " .. row.activity, gold)
+		line(row.killed and "Click to turn off recent kills." or "Click to restore the automatic kill estimate.")
+		line("Applies to all on-kill effects in this setup.", muted)
+		return
 	end
 	local basis = row.edited and "Edited" or row.manual and "Manual" or row.saved and "Saved"
 		or not row.active and "Not counted" or row.estimated and "Estimated" or "Calculated by PoB"
@@ -273,7 +281,14 @@ function M.Fill(tooltip, row, width)
 	if row.edited and row.calculation then line("Automatic estimate", muted) end
 	explainEstimate(row, line)
 	explainResult(row, line)
-	if row.edited then
+	local source = action == "source" and row.link or row.direct
+	if source and source.effect then
+		line("Click to inspect " .. source.name .. ".", gold)
+	elseif source then
+		line(source.custom and "Click to open Custom modifiers." or "Click to view this source in " .. source.target .. ".", gold)
+	elseif action == "source" or row.targets and #row.targets > 1 and not row.canEdit then
+		line("Click to choose a source.", gold)
+	elseif row.edited then
 		line("Your edit stays in this setup. Click to restore the estimate.", muted)
 	elseif row.saved and row.active then
 		line("Update setup to check the saved value against this build.", muted)
@@ -281,13 +296,13 @@ function M.Fill(tooltip, row, width)
 		line("Check how many stacks you keep in combat.", muted)
 	elseif row.previous and not row.active and #row.sources == 0 then
 		line("Choose Use manual to restore your original settings.", muted)
-	elseif not row.active and not row.configured and not row.saved then
+	elseif row.canEdit then
 		line(row.amountVar and "Click to enter the amount you can maintain." or "Click to change this assumption.", muted)
 	end
 end
 
-function M.Draw(tooltip, row, x, y, vp)
-	M.Fill(tooltip, row, math.min(418, vp.width - 26))
+function M.Draw(tooltip, row, x, y, vp, action)
+	M.Fill(tooltip, row, math.min(418, vp.width - 26), action)
 	local width, height = tooltip:GetSize()
 	local right, bottom = vp.x + vp.width, vp.y + vp.height
 	local tx, ty = x + row.width + 6, y

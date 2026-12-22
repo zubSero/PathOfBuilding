@@ -1,7 +1,7 @@
 -- Path of Building
 --
 -- Configuration effect groups. The grid scrolls independently of the
--- activity buttons. A tile opens its explanation and any native edit.
+-- activity buttons. A source link and its setting have separate hit areas.
 local m_floor, m_max, m_min = math.floor, math.max, math.min
 local effectTooltip = require("Modules.ConfigEffectTooltip")
 local EffectList = newClass("ConfigEffectListControl", "Control", "TooltipHost")
@@ -39,7 +39,7 @@ local function text(x, y, size, label, width)
 	DrawString(x, y, "LEFT", size, "VAR", label)
 end
 
-local function drawEffect(tree, x, y, w, h, row, hover)
+local function drawEffect(tree, x, y, w, h, row, hover, action)
 	local tint = row.active and "^x87DAC2" or "^xC5B9A5"
 	SetDrawColor(hover and "^xD7B57A" or row.active and "^x41474A" or "^x524B41")
 	DrawImage(nil, x, y, w, h)
@@ -59,14 +59,32 @@ local function drawEffect(tree, x, y, w, h, row, hover)
 	DrawString(right, top + 8, "RIGHT_X", 18, "VAR", tint .. value)
 	local label = row.badge
 	local labelWidth = DrawStringWidth(14, "VAR", label)
-	local meter = row.amount and row.maximum and row.maximum > 0 and not row.percent
-	local sourceWidth = width - (meter and 76 or 0)
+	local sourceWidth = width - (row.meter and 76 or 0)
 	local icon = sourceWidth >= 148 and row.sources[1] and effectTooltip.DrawIcon(row.sources[1], left, top + 30, 16)
 	local offset = icon and 21 or 0
-	text(left + offset, top + 30, 16, "^xD7C8B3" .. row.source, sourceWidth - offset)
-	text(left, top + 50, 14, "^xAAAFB3" .. row.trigger, width - labelWidth - 8)
+	local link = action == "source"
+	text(left + offset, top + 30, 16, (link and "^xFFE1A8" or "^xD7C8B3") .. row.source, sourceWidth - offset)
+	if link then
+		SetDrawColor("^xD7B57A")
+		DrawImage(nil, left + offset, top + 46, row.linkWidth - offset, 1)
+	end
+	local triggerWidth = width - labelWidth - 8
+	if row.killToggle then
+		local colour = action == "kills" and "^xFFE1A8" or "^xD7C8B3"
+		SetDrawColor(colour)
+		DrawImage(nil, left, top + 50, 14, 14)
+		SetDrawColor(0, 0, 0)
+		DrawImage(nil, left + 1, top + 51, 12, 12)
+		if row.killed then
+			SetDrawColor(colour)
+			main:DrawCheckMark(left + 7, top + 57, 11)
+		end
+		text(left + 19, top + 50, 14, colour .. "Killed Recently", triggerWidth - 19)
+	else
+		text(left, top + 50, 14, "^xAAAFB3" .. row.trigger, triggerWidth)
+	end
 	DrawString(right, top + 50, "RIGHT_X", 14, "VAR", (row.attention and "^xEDBE74" or "^xB6C5CE") .. label)
-	if meter then
+	if row.meter then
 		local steps = row.maximum <= 10 and row.maximum or 1
 		local size = m_floor(64 / steps)
 		for i = 1, steps do
@@ -115,7 +133,13 @@ function EffectList:Layout(width, height)
 	local cell = m_floor((self.contentWidth + 10) / self.columns)
 	for _, row in ipairs(self.list) do
 		row.x, row.width = cell * row.column, cell - 10
+		row.meter = row.amount and row.maximum and row.maximum > 0 and not row.percent
+		if row.link or #row.targets > 1 then
+			row.linkWidth = m_min(row.width - 80 - (row.meter and 76 or 0), 21 + DrawStringWidth(16, "VAR", row.source))
+		end
+		if self.reveal == row.var then bar:ScrollIntoView(row.y, row.height) end
 	end
+	self.reveal = nil
 end
 
 function EffectList:IsMouseOver()
@@ -128,14 +152,21 @@ function EffectList:GetHoverIndex()
 	local x, y = self:GetPos()
 	cx, cy = cx - x, cy - y + self.scrollBar.offset
 	for index, row in ipairs(self.list) do
-		if cx >= row.x and cx < row.x + row.width and cy >= row.y and cy < row.y + row.height then return index end
+		if cx >= row.x and cx < row.x + row.width and cy >= row.y and cy < row.y + row.height then
+			local dx, dy = cx - row.x - 66, cy - row.y - m_floor((row.height - 74) / 2)
+			if dx >= 0 and dy >= 28 and dy < 48 and row.linkWidth and dx < row.linkWidth then return index, "source" end
+			if dx >= 0 and dy >= 48 and dy < 66 and row.killToggle and dx < 21 + DrawStringWidth(14, "VAR", "Killed Recently") then
+				return index, "kills"
+			end
+			return index
+		end
 	end
 end
 
 function EffectList:Draw(viewPort, noTooltip)
 	local x, y = self:GetPos()
 	local top = self.scrollBar.offset
-	local hover = self:GetHoverIndex()
+	local hover, action = self:GetHoverIndex()
 	SetViewport(x, y, self.contentWidth, self.height)
 	for _, group in ipairs(self.groups) do
 		local label = (group.active and "Included" or "Not counted") .. "   " .. group.size
@@ -143,7 +174,7 @@ function EffectList:Draw(viewPort, noTooltip)
 		text(0, group.y - top + 3, 18, (group.active and "^x87DAC2" or "^xE9C686") .. label, self.contentWidth)
 		local right = self.contentWidth
 		local hint = not group.active and group.manual > 0 and group.manual .. " enabled in manual"
-			or group == self.groups[1] and "Hover for details. Click to inspect or edit."
+			or group == self.groups[1] and "Hover for details. Click a source to open it."
 		if hint and right > w + DrawStringWidth(14, "VAR", hint) + 32 then
 			DrawString(right, group.y - top + 5, "RIGHT_X", 14, "VAR", (group.active and "^xB3B3B3" or "^xEDBE74") .. hint)
 			right = right - DrawStringWidth(14, "VAR", hint) - 12
@@ -153,14 +184,14 @@ function EffectList:Draw(viewPort, noTooltip)
 	end
 	for index, row in ipairs(self.list) do
 		if row.y + row.height > top and row.y < top + self.height then
-			drawEffect(main.tree[latestTreeVersion], row.x, row.y - top, row.width, row.height, row, hover == index or self.hasFocus and index == self.selIndex)
+			drawEffect(main.tree[latestTreeVersion], row.x, row.y - top, row.width, row.height, row, hover == index or self.hasFocus and index == self.selIndex, hover == index and action)
 		end
 	end
 	SetViewport()
 	local row = self.list[hover]
 	if row and not noTooltip and not self.scrollBar.dragging and not self.pressed and not main.popups[1] then
 		SetDrawLayer(nil, 100)
-		effectTooltip.Draw(self.tooltip, row, x + row.x, y + row.y - top, viewPort)
+		effectTooltip.Draw(self.tooltip, row, x + row.x, y + row.y - top, viewPort, action)
 		SetDrawLayer(nil, 0)
 	end
 end
@@ -169,11 +200,14 @@ function EffectList:OnKeyDown(key)
 	if not self:IsShown() then return end
 	if key:match("BUTTON") and not self:IsMouseOver() then return end
 	if key == "LEFTBUTTON" then
-		self.pressed = self.list[self:GetHoverIndex()]
+		local index, action = self:GetHoverIndex()
+		self.pressed, self.pressedAction = self.list[index], action
 	elseif key == "ESCAPE" then
 		return
 	elseif key == "RETURN" and self.selIndex then
-		self.onSelect(self.list[self.selIndex])
+		self.onSelect(self.list[self.selIndex], IsKeyDown("CTRL") and "source" or nil)
+	elseif key == "SPACE" and self.selIndex and self.list[self.selIndex].killToggle then
+		self.onSelect(self.list[self.selIndex], "kills")
 	else
 		local step = ({ UP = -self.columns, DOWN = self.columns, LEFT = -1, RIGHT = 1 })[key]
 		if step or key == "HOME" or key == "END" then
@@ -188,12 +222,12 @@ end
 
 function EffectList:OnKeyUp(key)
 	if key == "LEFTBUTTON" then
-		local index = self:GetHoverIndex()
-		if self.pressed and self.list[index] == self.pressed then
+		local index, action = self:GetHoverIndex()
+		if self.pressed and self.list[index] == self.pressed and self.pressedAction == action then
 			self.selIndex = index
-			self.onSelect(self.pressed)
+			self.onSelect(self.pressed, action)
 		end
-		self.pressed = nil
+		self.pressed, self.pressedAction = nil, nil
 	elseif self.scrollBar:IsScrollDownKey(key) then
 		self.scrollBar:Scroll(1)
 	elseif self.scrollBar:IsScrollUpKey(key) then

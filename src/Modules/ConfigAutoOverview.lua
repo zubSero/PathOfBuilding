@@ -18,35 +18,80 @@ local function sourceText(row)
 	return row.configured and "Configuration" or "Build"
 end
 
-local function explanation(row)
-	local lines = { }
-	for _, source in ipairs(row.sources) do
-		table.insert(lines, source.name .. (source.trigger and ("  -  " .. source.trigger) or ""))
-	end
-	if row.limitSource then table.insert(lines, "Maximum raised by " .. row.limitSource .. ".") end
-	if row.minimum then table.insert(lines, "This build has a minimum of " .. row.minimum .. ".") end
-	if row.events and not row.active and not row.edited and row.calculation and row.calculation.retained then
-		table.insert(lines, string.format("PoB expects %.2f charge gains in %gs.", row.events.expected, row.events.seconds))
-	end
-	if row.exposure then table.insert(lines, row.value .. " to the enemy's " .. row.name:gsub(" Exposure$", " Resistance.")) end
-	if row.edited and row.active and not row.configured then
-		table.insert(lines, "PoB still includes the effect with this setting off.")
-	elseif row.edited then
-		table.insert(lines, "Update setup keeps your edit.")
-	elseif row.why then
-		table.insert(lines, row.why)
-	elseif row.percent and row.estimated then
-		table.insert(lines, row.value .. " is the estimated strength of " .. row.name .. " on this enemy.")
-	elseif row.active and not row.configured then
-		local source = row.sources[1]
-		if source and source.condition == "KilledRecently" then
-			table.insert(lines, "Killed Recently activates this in PoB.")
+local function openSource(config, source)
+	local build = config.build
+	if source.target == "Items" then
+		local tab = build.itemsTab
+		local item = tab.items[source.itemId]
+		if not item then return end
+		local list = tab.controls.itemList
+		list:UpdateList()
+		local index = isValueInArray(list.list, item.id)
+		if not index then
+			list.controls.loadoutFilter.selIndex = 1
+			list:UpdateList()
+			index = isValueInArray(list.list, item.id)
+		end
+		if index then list:SelectIndex(index) end
+		tab.controls.scrollBarV:SetOffset(0)
+		-- Never discard an unfinished craft. The selected item is still
+		-- available in the list, including its normal hover tooltip.
+		local draft = tab.displayItem
+		local saved = draft and tab.items[draft.id]
+		if draft and (not saved or draft:BuildRaw() ~= saved:BuildRaw()) then
+			tab.snapHScroll = "LEFT"
 		else
-			table.insert(lines, "PoB includes this without a manual setting.")
+			local copy = new("Item"):Item(item:BuildRaw())
+			copy.id = item.id
+			tab:SetDisplayItem(copy)
+		end
+		build.viewMode = "ITEMS"
+	elseif source.target == "Tree" then
+		local node = build.spec.nodes[source.nodeId]
+		if not node then return end
+		local tab = build.treeTab
+		tab.jumpToNode, tab.jumpToX, tab.jumpToY = true, node.x, node.y
+		tab.viewer.focusNodeId, tab.viewer.focusUntil = node.id, GetTime() + 3500
+		build.viewMode = "TREE"
+	elseif source.target == "Skills" then
+		local list = build.skillsTab.controls.groupList
+		local index = isValueInArray(list.list, source.group)
+		if index and list:SelectIndex(index) then build.viewMode = "SKILLS" end
+	elseif source.custom then
+		config.setupView.controls.custom:Click()
+		config.setupView.focusCustom = source.blockIndex or true
+	elseif source.effect then
+		local list = config.setupView.controls.effects
+		for i, effect in ipairs(list.list) do
+			if effect.var == source.effect then
+				list.selIndex = i
+				list.scrollBar:ScrollIntoView(effect.y, effect.height)
+				list.onSelect(effect)
+				return
+			end
 		end
 	end
-	if #lines == 0 then table.insert(lines, "This effect is set in Configuration.") end
-	return table.concat(lines, "\n")
+end
+
+local function actions(row, set, edited)
+	local first = row.sources[1]
+	local option = model.optionsByName[row.var]
+	row.targets = { }
+	for _, source in ipairs(row.sources) do
+		if source.target then table.insert(row.targets, source) end
+	end
+	if #row.sources == 1 and first.target then row.link = first end
+	if row.limit and row.limit.target then table.insert(row.targets, row.limit) end
+	-- Only expose the shared assumption for a single direct on-kill
+	-- grant. An estimate, a stack count or a separate edit has its own control.
+	local spec = model.Conditions[row.var]
+	row.killToggle = set.autoActivity == "maps" and not row.configured and not row.edited and not row.amountVar
+		and spec and spec.actor == "player" and row.link and first.stat == spec.flag and first.condition == "KilledRecently"
+		and (row.active and set.input.conditionKilledRecently
+			or not row.active and not set.input.conditionKilledRecently and edited("conditionKilledRecently"))
+	row.canEdit = not row.killToggle and option and (row.amountVar ~= nil or option.type == "check" and (row.configured or not row.active))
+	row.canRestore = row.edited and set.autoActivity
+	if not row.canEdit and not row.canRestore and #row.targets == 1 then row.direct = row.targets[1] end
 end
 
 local function status(config, ui)
@@ -141,6 +186,7 @@ local function setRows(view, config)
 		local first = row.sources[1]
 		row.trigger = first and first.trigger or row.active and not row.configured and "Calculated by PoB"
 			or row.configured and "Set in Configuration" or "Conditional"
+		actions(row, set, edited)
 		effectTooltip.Describe(row, set, summary)
 		if selection == row.var then list.selIndex = index end
 	end
@@ -225,8 +271,8 @@ function M.New(config, ui)
 	controls.update.tooltipText = "Check your build again and keep your edits."
 	controls.details = new("ButtonControl"):ButtonControl(anchor, { 0, 70, 90, 22 }, "Details...", function() ui.OpenDetails(config) end)
 	controls.details.tooltipText = "See all setup changes and advanced options."
-	local list = new("ConfigEffectListControl"):ConfigEffectListControl(anchor, function(row)
-		if not config.build.buildFlag and not config.autoSetupPending then M.OpenEffect(config, ui, row) end
+	local list = new("ConfigEffectListControl"):ConfigEffectListControl(anchor, function(row, action)
+		if not config.build.buildFlag and not config.autoSetupPending then M.OpenEffect(config, ui, row, action) end
 	end)
 	controls.effects, controls.scrollBar = list, list.scrollBar
 
@@ -295,10 +341,68 @@ function M.New(config, ui)
 	return view
 end
 
+local function commitEdit(config, ui, set)
+	if ui.Active(config) then ui.CaptureOverrides(config, set) end
+	config:AddUndoState()
+	config:UpdateControls()
+	config:BuildModList()
+	config.build.buildFlag = true
+end
+
+local function sourceButtons(config, row, controls, anchor, width, y)
+	local function visit(source)
+		main:ClosePopup()
+		openSource(config, source)
+	end
+	local function title(source)
+		local name = StripEscapes(source.name):gsub("%s+", " ")
+		local slot = source == row.limit and "maximum only" or source.location
+		return name .. (slot and slot ~= "" and ("  (" .. slot .. ")") or "")
+	end
+	-- Keep unusually large sets of sources reachable on short screens.
+	if #row.targets > 3 then
+		local names = { }
+		for i, source in ipairs(row.targets) do names[i] = title(source) end
+		controls.sources = new("DropDownControl"):DropDownControl(anchor, { 18, y, width - 122, 22 }, names)
+		controls.sources.enableDroppedWidth = true
+		controls.show = new("ButtonControl"):ButtonControl(anchor, { width - 96, y, 78, 22 }, "Show", function()
+			visit(row.targets[controls.sources.selIndex])
+		end)
+		return y + 34
+	end
+	for i, source in ipairs(row.targets) do
+		local name = title(source)
+		local prefix = source.custom and "Open " or source.target .. "   >   "
+		local label = prefix .. name
+		if DrawStringWidth(16, "VAR", label) > width - 52 then
+			label = label:sub(1, DrawStringCursorIndex(16, "VAR", label, width - 72, 0) - 1) .. "..."
+		end
+		local button = new("ButtonControl"):ButtonControl(anchor, { 18, y, width - 36, 22 }, label, function() visit(source) end)
+		button.tooltipText = source.detail or name
+		controls["source" .. i] = button
+		y = y + 28
+	end
+	return y + (#row.targets > 0 and 6 or 0)
+end
+
 -- Change the native setting and its dependent count together, in one undo
 -- step. A calculated effect cannot be turned off by clearing an empty box.
-function M.OpenEffect(config, ui, row)
+function M.OpenEffect(config, ui, row, action)
 	local set = config.configSets[config.activeConfigSetId]
+	if action == "kills" and row.killToggle then
+		config.setupView.controls.effects.reveal = row.var
+		if row.killed then
+			set.input.conditionKilledRecently = nil
+			commitEdit(config, ui, set)
+		else
+			ui.Select(config, set.autoActivity, { "conditionKilledRecently" }, true)
+		end
+		return
+	end
+	local target = action == "source" and row.link or row.direct
+	if target then return openSource(config, target) end
+	local canEdit = row.canEdit
+	if not canEdit and not row.canRestore and #row.targets == 0 then return end
 	local controls, anchor = { }, { "TOPLEFT", nil, "TOPLEFT" }
 	local width = math.min(464, (main.screenW or 504) - 40)
 	local y = 26
@@ -308,11 +412,9 @@ function M.OpenEffect(config, ui, row)
 			y = y + 20
 		end
 	end
-	label(explanation(row))
+	y = sourceButtons(config, row, controls, anchor, width, y)
 	local amount, var = row.amountVar, row.var
 	local minimum = row.minimum or 0
-	local option = model.optionsByName[var]
-	local canEdit = option and (amount or option.type == "check" and (row.configured or not row.active))
 	-- An unchecked option can still have an old count in the full form.
 	local original = row.configured and set.input[amount] or row.amount
 	local function number()
@@ -329,14 +431,9 @@ function M.OpenEffect(config, ui, row)
 		else
 			set.input[var] = controls.value.state or nil
 		end
-		if ui.Active(config) then ui.CaptureOverrides(config, set) end
-		config:AddUndoState()
-		config:UpdateControls()
-		config:BuildModList()
-		config.build.buildFlag = true
+		commitEdit(config, ui, set)
 		main:ClosePopup()
 	end
-	y = y + 12
 	if canEdit and amount then
 		if original ~= row.amount then label("Configured as " .. original .. ". PoB uses " .. row.value .. ".", gold) end
 		local range = row.maximum and (minimum .. " to " .. row.maximum) or (minimum .. " or more")
@@ -368,7 +465,7 @@ function M.OpenEffect(config, ui, row)
 			return not not controls.value.state ~= row.configured
 		end
 	end
-	if row.edited and ui.Active(config) then
+	if row.canRestore then
 		controls.restore = new("ButtonControl"):ButtonControl(anchor, { 18, y, 140, 22 }, "Use automatic", function()
 			main:ClosePopup()
 			ui.Select(config, set.autoActivity, { var, amount }, true)

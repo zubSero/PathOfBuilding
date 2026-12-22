@@ -339,6 +339,9 @@ function PassiveTreeViewClass:Draw(build, viewPort, inputEvents)
 	end
 
 	self.hoverNode = hoverNode
+	if self.focusNodeId and (GetTime() >= self.focusUntil or #inputEvents > 0 or hoverNode and hoverNode.id == self.focusNodeId) then
+		self.focusNodeId = nil
+	end
 	-- If hovering over a node, find the path to it (if unallocated) or the list of dependent nodes (if allocated)
 	local hoverPath, hoverDep
 	if self.traceMode then
@@ -1030,6 +1033,19 @@ function PassiveTreeViewClass:Draw(build, viewPort, inputEvents)
 			end
 			self:DrawAsset(tree.assets[overlay], scrX, scrY, scale)
 			SetDrawColor(1, 1, 1)
+		end
+		-- Identify a navigation target without changing the search or
+		-- treating it as hovered for allocation and keyboard shortcuts.
+		if nodeId == self.focusNodeId then
+			SetDrawLayer(nil, 31)
+			local radius = m_floor(node.size * scale) + 10
+			local width = DrawStringWidth(16, "VAR", node.dn) + 18
+			SetDrawColor("^xE9C686")
+			DrawImage(self.highlightRing, scrX - radius, scrY - radius, radius * 2, radius * 2)
+			SetDrawColor(0, 0, 0, 0.9)
+			DrawImage(nil, scrX - width / 2, scrY - radius - 26, width, 22)
+			SetDrawColor("^xE9C686")
+			DrawString(scrX, scrY - radius - 23, "CENTER_X", 16, "VAR", node.dn)
 		end
 		if self.searchStrResults[nodeId] then
 			-- Node matches the search string, show the highlight circle

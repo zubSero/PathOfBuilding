@@ -23,11 +23,13 @@ local function sourceName(build, source)
 	if not source:match("^Tree:") and not source:match("^Item:") then return (source:gsub("^Skill:", "")) end
 end
 
-local function add(row, name, trigger, condition, location, detail)
+local function add(row, name, trigger, condition, location, detail, skill)
 	if not name then return end
 	for _, source in ipairs(row.sources) do
 		if source.name == name and (not trigger or not source.trigger or source.trigger == trigger)
-			and (not location or not source.location or source.location == location) then
+			and (not location or not source.location or source.location == location)
+			and (not skill or not source.skill or source.skill.socketGroup == skill.socketGroup) then
+			source.skill = skill or source.skill
 			source.trigger = trigger or source.trigger
 			source.condition = condition or source.condition
 			source.location = location or source.location
@@ -35,7 +37,7 @@ local function add(row, name, trigger, condition, location, detail)
 			return source
 		end
 	end
-	local source = { name = name, trigger = trigger, condition = condition, location = location, detail = detail }
+	local source = { name = name, trigger = trigger, condition = condition, location = location, detail = detail, skill = skill }
 	t_insert(row.sources, source)
 	return source
 end
@@ -81,8 +83,10 @@ local function identify(build, source, mods, skills)
 	end
 	local item = build.itemsTab.items[source.itemId or tonumber(id:match("^Item:(%d+)"))]
 	local node = build.spec.nodes[source.nodeId or tonumber(id:match("^Tree:(%d+)"))]
-	local skill = skills[source.name] or skills[(source.name:gsub(" minion$", ""))]
+	local skill = source.skill or skills[source.name] or skills[(source.name:gsub(" minion$", ""))]
+	source.skill = nil
 	if item then
+		source.itemId, source.target = item.id, "Items"
 		source.icon, source.colour = build.itemsTab:GetItemIcon(item), colorCodes[item.rarity]
 		-- The Wickerman's Body slot is separate from equipped Body Armour.
 		-- https://poedb.tw/us/Gladiators_Heart
@@ -91,18 +95,23 @@ local function identify(build, source, mods, skills)
 			source.location = "Wickerman  " .. (source.location == "Body" and "Torso" or source.location or "")
 		end
 	elseif node then
+		if node.x and node.y then source.nodeId, source.target = node.id, "Tree" end
 		source.location = node.type
 		source.sprite = node.sprites and node.sprites[node.type:lower() .. "Active"]
 	elseif id == "Custom" or id:match("^Custom:") then
+		source.target, source.blockIndex = "Custom modifiers", line and line.blockIndex
 		source.name, source.location, source.custom = "Custom modifier", id:match("^Custom:(.+)"), true
-	elseif skill and not source.location then
+	elseif skill and not source.location and not source.effect then
 		local group, level = skill.socketGroup, skill.activeEffect.level
 		local effect = skill.activeEffect.grantedEffect
 		if source.name == effect.id then source.name = effect.name end
 		local slot = group and group.slot
 		source.colour = colorCodes.GEM
 		source.location = (slot and slot ~= "" and slot .. "  " or "") .. (level and ("Level " .. level) or "")
-		if group then source.icon = build.skillsTab.controls.groupList:GetRowIcon(1, nil, group) end
+		if group then
+			source.icon = build.skillsTab.controls.groupList:GetRowIcon(1, nil, group)
+			if isValueInArray(build.skillsTab.socketGroupList, group) then source.group, source.target = group, "Skills" end
+		end
 	end
 end
 
@@ -170,26 +179,29 @@ end
 local function skillSources(env, rows)
 	for _, skill in ipairs(model.ActiveSkills(env)) do
 		local effect = skill.activeEffect.grantedEffect
+		local function grant(row, trigger, detail)
+			add(row, effect.name, trigger, nil, nil, detail, skill)
+		end
 		if model.Personal(skill) then
-			if effect.id == "Frenzy" then add(rows.useFrenzyCharges, effect.name, "On hit") end
+			if effect.id == "Frenzy" then grant(rows.useFrenzyCharges, "On hit") end
 			-- https://poedb.tw/us/Enduring_Cry
-			if effect.id == "EnduringCry" then add(rows.useEnduranceCharges, effect.name, "From Warcry Power") end
+			if effect.id == "EnduringCry" then grant(rows.useEnduranceCharges, "From Warcry Power") end
 			for _, link in ipairs(skill.effectList) do
 				local id = link.grantedEffect.id
 				if id == "SupportFortify" then
 					-- The link identifies a source even when uptime is unknown.
 					-- https://poedb.tw/us/Fortify_Support
-					add(rows.buffFortification, effect.name, "Linked to Fortify Support", nil, nil,
+					grant(rows.buffFortification, "Linked to Fortify Support",
 						"Linked to Fortify Support" .. (link.level and " (level " .. link.level .. ")" or ""))
 				elseif id == "SupportPowerChargeOnCritical" then
-					add(rows.usePowerCharges, effect.name, "Power Charge on Critical")
+					grant(rows.usePowerCharges, "Power Charge on Critical")
 				elseif id == "SupportArcaneSurge" or id == "SupportLifetap" then
 					-- https://poedb.tw/us/Arcane_Surge_Support  https://poedb.tw/us/Lifetap_Support
 					local row = id == "SupportArcaneSurge" and rows.buffArcaneSurge or rows.buffLifetap
-					add(row, effect.name, "Linked to " .. row.name, nil, nil,
+					grant(row, "Linked to " .. row.name,
 						"Linked to " .. row.name .. " Support" .. (link.level and " (level " .. link.level .. ")" or ""))
 				elseif id == "SupportNightblade" then
-					add(rows.buffElusive, effect.name, "Linked to Nightblade Support")
+					grant(rows.buffElusive, "Linked to Nightblade Support")
 				end
 			end
 		end
@@ -210,7 +222,7 @@ local function ailmentSources(build, env, effect)
 		local chance = output[ailment .. "Chance"] or output[ailment .. "ChancePerHit"] or (ailment == "Chill" and 100 or 0)
 		if hitting and capable and chance > 0 and not model.AilmentImmune(env, ailment) then
 			local trigger = chance < 0.1 and "<0.1% chance on hit" or string.format("%.1f%% chance on hit", chance):gsub("%.0%%", "%%")
-			add(row, name, chance >= 100 and "On hit" or trigger)
+			add(row, name, chance >= 100 and "On hit" or trigger, nil, nil, nil, main)
 		end
 	end
 	for _, rule in ipairs(ailments) do
@@ -270,7 +282,7 @@ function M.Collect(config, edited)
 		add(row, sourceName(build, env.enemy.output[stat .. "Source"]))
 		modifierSources(build, row, enemy, stat)
 		modifierSources(build, row, db, stat .. "Chance", "On hit")
-		if #row.sources == 0 and mainName and skill.skillFlags["apply" .. stat] then add(row, mainName, "On hit") end
+		if #row.sources == 0 and mainName and skill.skillFlags["apply" .. stat] then add(row, mainName, "On hit", nil, nil, nil, skill) end
 	end
 	for var, spec in pairs(model.Conditions) do
 		if env[spec.actor] and (var:match("^buff") or spec.actor ~= "player" or var == "conditionFullLife" or var == "conditionLeeching") then
@@ -293,7 +305,7 @@ function M.Collect(config, edited)
 		for _, element in ipairs({ "Fire", "Cold", "Lightning" }) do
 			local row = rows["enemyConditionHitBy" .. element .. "Damage"]
 			if row.active and (out[element .. "HitAverage"] or 0) > 0 then
-				add(row, mainName, "Hits with " .. element .. " damage")
+				add(row, mainName, "Hits with " .. element .. " damage", nil, nil, nil, skill)
 				modifierSources(build, row, db, "ElementalEquilibrium")
 			end
 		end
@@ -312,7 +324,8 @@ function M.Collect(config, edited)
 	end
 	-- CalcSetup also derives Burning from Ignite. https://poedb.tw/us/Ignite
 	if rows.conditionEnemyIgnited.active and rows.conditionEnemyBurning.active then
-		add(rows.conditionEnemyBurning, "Ignite", "Enemy is ignited")
+		local source = add(rows.conditionEnemyBurning, "Ignite", "Enemy is ignited")
+		source.target, source.effect = "Configuration", "conditionEnemyIgnited"
 	end
 	rows.conditionEnemyCursed.name = "Enemy curse"
 	for _, curse in ipairs(env.curseSlots or { }) do

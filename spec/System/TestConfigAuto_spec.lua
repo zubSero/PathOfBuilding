@@ -986,8 +986,13 @@ describe("TestConfigAuto", function()
 			assert.is_false(current.useFrenzyCharges.active)
 			assert.is_truthy(current.useFrenzyCharges.source:find("Setup Test", 1, true))
 			assert.is_nil(current.conditionEnemyShocked)
+			local selectEffect = config.setupView.controls.effects.onSelect
+			selectEffect(current.buffOnslaught)
+			assert.are.equal("ITEMS", build.viewMode)
+			assert.are.equal(build.itemsTab.slots["Ring 1"].selItemId, build.itemsTab.displayItem.id)
+			build.viewMode = "CONFIG"
 			local edited = 2
-			config.setupView.controls.effects.onSelect(current.useFrenzyCharges)
+			selectEffect(current.useFrenzyCharges)
 			local dialog = main.popups[1].controls
 			dialog.value:SetText("4")
 			assert.is_false(dialog.apply:IsEnabled())
@@ -995,7 +1000,8 @@ describe("TestConfigAuto", function()
 			dialog.apply:Click()
 			draw()
 			assert.are.equal("2 / 3", effects().useFrenzyCharges.value)
-			config.input.conditionKilledRecently = nil
+			selectEffect(effects().buffOnslaught, "kills")
+			assert.is_nil(config.input.conditionKilledRecently)
 			config.input.raiseSpectreEnableBuffs = false
 			config:AddUndoState()
 			-- A failed reset must not turn a later ordinary update into a reset.

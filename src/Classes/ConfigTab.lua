@@ -132,7 +132,12 @@ function CustomModBlockClass:Draw(viewPort)
 	if not self:IsShown() then
 		return
 	end
-	self:GetSize()
+	local _, height = self:GetSize()
+	if self.highlightUntil and GetTime() < self.highlightUntil then
+		local x, y = self:GetPos()
+		SetDrawColor("^xE9C686")
+		DrawImage(nil, x - 5, y, 3, height)
+	end
 	self:DrawControls(viewPort)
 end
 
@@ -1219,8 +1224,10 @@ function ConfigTabClass:Draw(viewPort, inputEvents)
 	self.controls.scrollBar.height = viewPort.height
 	self.controls.scrollBar:SetContentDimension(maxColY + 58, viewPort.height)
 	if self.setupView.focusCustom then
+		local block = self.customModsBlockControls[self.setupView.focusCustom]
 		self.setupView.focusCustom = nil
-		self.controls.scrollBar:SetOffset(self.customSection.y + 4)
+		self.controls.scrollBar:SetOffset(self.customSection.y + (block and block.y - 6 or 4))
+		if block then block.highlightUntil = GetTime() + 3500 end
 	end
 	self.controls.sectionAnchor.y = 20 - self.controls.scrollBar.offset
 
@@ -1278,7 +1285,7 @@ function ConfigTabClass:BuildModList()
 	-- Keep the accepted lines with their real sources for the setup overview.
 	-- The same parser handles grouped and legacy custom modifiers.
 	self.customModLines = nil
-	local function applyCustomMods(text, source)
+	local function applyCustomMods(text, source, blockIndex)
 		for line in text:gmatch("([^\n]*)\n?") do
 			local strippedLine = StripEscapes(line):match("^%s*(.-)%s*$")
 			local mods, extra = modLib.parseMod(strippedLine)
@@ -1287,15 +1294,15 @@ function ConfigTabClass:BuildModList()
 					if mods[i] then modList:AddMod(modLib.setSource(mods[i], source)) end
 				end
 				self.customModLines = self.customModLines or { }
-				t_insert(self.customModLines, { text = strippedLine, mods = mods })
+				t_insert(self.customModLines, { text = strippedLine, mods = mods, blockIndex = blockIndex })
 			end
 		end
 	end
 	local hasBlockText = false
-	for _, block in ipairs(self.configSets[self.activeConfigSetId].customModsList or { }) do
+	for index, block in ipairs(self.configSets[self.activeConfigSetId].customModsList or { }) do
 		if block.enabled ~= false and block.text and #block.text > 0 then
 			hasBlockText = true
-			applyCustomMods(block.text, "Custom:" .. (block.title or "Default"))
+			applyCustomMods(block.text, "Custom:" .. (block.title or "Default"), index)
 		end
 	end
 	if not hasBlockText and input.customMods and #input.customMods > 0 then
