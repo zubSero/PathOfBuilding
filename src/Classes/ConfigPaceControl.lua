@@ -191,6 +191,10 @@ function PaceControl:Draw(viewPort)
 		self:DrawTravel(x, y + 142, half)
 		self:DrawLimit(x + half + 30, y + 142, half)
 		y = y + 312
+	elseif not pace.tier then
+		text(x, y, 24, "^7No kills assumed")
+		text(x, y + 28, 14, muted .. (pace.packSize == 0 and "Combat pace has no monsters in a pack." or "This setup deals no damage."))
+		y = y + 58
 	else
 		text(x, y, 24, "^7" .. (pace.bossTime and fmt("%s: about %s", self.target, seconds(pace.bossTime + pace.phases * pace.phaseTime)) or self.target))
 		local parts = pace.bossTime and fmt("%s of attacking", seconds(pace.bossTime)) .. (pace.phases > 0 and fmt(" and %d phases of %ds.", pace.phases, pace.phaseTime) or ".") or "This setup deals no damage."

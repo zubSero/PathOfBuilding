@@ -152,7 +152,7 @@ function Preferences.Normalize(values)
 	for _, field in ipairs(numericFields) do
 		local number = tonumber(values[field.key])
 		if not number or number ~= number or number == math.huge or number == -math.huge then
-			number = result[field.inherits] or field.default
+			number = field.default
 		end
 		result[field.key] = m_max(field.min, m_min(field.max, number))
 	end

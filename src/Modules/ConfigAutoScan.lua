@@ -1803,7 +1803,7 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 		var = "enemyIsBoss", label = "Enemy", status = "Activity",
 		value = M.SetupValueLabel("enemyIsBoss", draft.input, draft.placeholder),
 		reason = mapping and "Mapping uses regular enemies and allows effects from kills."
-			or "Boss fights assume no kills. PoB uses your manual boss tier or its default Pinnacle boss.",
+			or "Boss fights assume no kills. They start with the boss of your manual setup, or a Pinnacle boss. Change it on the overview.",
 	} }
 	summary.pace = scans[entries].pace
 	for _, entry in ipairs(report) do
