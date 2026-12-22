@@ -41,8 +41,11 @@ local function omission(row)
 	if calc and calc.spending then return "Rage can be spent", "Your build can spend Rage. Confirm the amount you keep." end
 	if calc and calc.frequent == false then return "Rage can decay", "Gains are too far apart to assume that Rage stays up." end
 	if calc and calc.critOnly then return "Critical hits only", "The estimate depends on critical hits. Confirm the effect you maintain." end
+	if calc and calc.average and calc.retained < 1 then
+		return "Too infrequent", fmt("You would keep only %.1f charges on average.", calc.average)
+	end
 	if events and events.expected < events.threshold then
-		local unit = calc and (calc.retained or calc.crits) and "gains" or "applications"
+		local unit = calc and calc.crits and "gains" or "applications"
 		return "Too infrequent", fmt("Auto-configure requires %g expected %s.", events.threshold, unit),
 			fmt("%s expected %s in %gs. Needs %g.", number(events.expected), unit, events.seconds, events.threshold)
 	end
@@ -132,13 +135,17 @@ local function explainEstimate(row, line)
 		end
 	elseif calc.retained then
 		if calc.onBlock and calc.blocks and calc.rate == calc.blocks * calc.onBlock then
-			line(fmt("%s blocks in %gs x %g%% = %s expected gains.", number(calc.blocks * calc.seconds), calc.seconds, calc.onBlock * 100, number(calc.rate * calc.seconds)))
-		elseif calc.rate > 0 then
-			line(fmt("About %s gains in %gs. Charges last %gs.", number(calc.rate * calc.seconds), calc.seconds, calc.duration))
+			line(fmt("%s blocks/s x %g%% chance.", number(calc.blocks), calc.onBlock * 100))
+		end
+		if calc.rate > 0 then
+			local gain = calc.rate > 1 and fmt("About %s gains per second.", number(calc.rate)) or fmt("About one gain every %.1fs.", 1 / calc.rate)
+			line(fmt("%s Charges last %gs.", gain, calc.duration))
 		end
 		if calc.burst then line(fmt("The warcry grants %g per use.", calc.burst)) end
 		if calc.loseAtMax then line("Reaching the maximum removes these charges.") end
-		if row.active and row.estimated and not row.edited then line(fmt("PoB expects to keep %g charges.", calc.retained)) end
+		if row.active and row.estimated and not row.edited then
+			line(calc.average and fmt("About %.1f charges on average.", calc.average) or fmt("PoB expects to keep %g charges.", calc.retained))
+		end
 	elseif calc.effect then
 		if calc.damage and calc.threshold then
 			line(fmt("%s damage against an ailment threshold of %s.", formatNumSep(fmt("%.0f", calc.damage)), formatNumSep(fmt("%.0f", calc.threshold))))

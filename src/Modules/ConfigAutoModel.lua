@@ -28,6 +28,7 @@ end
 -- Rule and explanation text, keyed by the setting or rule group it belongs to.
 local prose = {
 	eventRate = "About %.1f times in %.1fs; needs %g.",
+	chargeAverage = "One gain about every %.1fs, lasting %gs. About %.1f charges on average.",
 	incomingChance = "Chance %.1f%%; needs %g%% and %g incoming hits.",
 	incomingScenario = "%s enemy: %g incoming hits/s%s.",
 	calculationModes = {
@@ -101,20 +102,22 @@ Preferences.fields = {
 		help = "Expected enemy hits needed as well." },
 	{ key = "effectRefreshThreshold", label = "Temporary effects: applications needed", unit = "events", default = 3, min = 1, max = 20,
 		help = "Applications needed per duration." },
-	{ key = "incomingHitRate", group = "pace", label = "Enemy hit attempts each second", unit = "/ second", default = 1, min = 0, max = 100,
-		help = "How often enemies try to hit you." },
+	{ key = "mappingHitRate", group = "pace", label = "Enemy hits at you in a pack", unit = "/ second", default = 10, min = 0, max = 100,
+		help = "Attacks and spells from whole packs." },
+	{ key = "mappingPackSize", group = "pace", label = "Monsters in a pack", unit = "monsters", default = 12, min = 0, max = 100,
+		help = "0 assumes no kills while mapping." },
+	{ key = "mappingMonstersPerHit", group = "pace", label = "Monsters hit by each attack", unit = "monsters", default = 3, min = 1, max = 100,
+		help = "Average for your main skill, minions or totems." },
+	{ key = "mappingPackDistance", group = "pace", label = "Distance between packs", unit = "metres", default = 30, min = 0, max = 1000,
+		help = "You cover it on foot or with your travel skills." },
+	{ key = "bossHitRate", group = "pace", label = "Enemy hits at you in boss fights", unit = "/ second", default = 5, min = 0, max = 100,
+		help = "Attacks and spells from the boss." },
 	{ key = "incomingAttackShare", group = "pace", label = "Attacks among incoming hits (Average)", unit = "%", default = 50, min = 0, max = 100,
 		help = "The rest are spell hits." },
 	{ key = "incomingDamageEventRate", group = "pace", label = "Lunaris damage events each second", unit = "/ second", default = 1, min = 0,
 		max = 100, help = "Damage events for Aspect of Lunaris." },
 	{ key = "mainSkillActivity", group = "pace", label = "Time using your main skill", unit = "%", default = 100, min = 0, max = 100,
 		help = "Share of time on your main skill." },
-	{ key = "regularKillRate", group = "pace", label = "Your kills while mapping", unit = "/ second", default = 1, min = 0, max = 100,
-		help = "Your kills per second while mapping." },
-	{ key = "minionKillRate", group = "pace", label = "Minion kills while mapping", unit = "/ second", default = 1, inherits = "regularKillRate",
-		min = 0, max = 100, help = "Minion kills per second while mapping." },
-	{ key = "totemKillRate", group = "pace", label = "Totem kills while mapping", unit = "/ second", default = 1, inherits = "regularKillRate",
-		min = 0, max = 100, help = "Totem kills per second while mapping." },
 }
 Preferences.modelFields = {
 	{ key = "meleeDistanceMetres", label = "Melee distance", unit = "metres", default = 1.5, min = 0, max = 100 },
@@ -255,10 +258,40 @@ function Policy.EffectiveCharges(env, charge)
 	return env.player.output[resolved .. "Charges"], resolved
 end
 
-local killFields = { player = "regularKillRate", minion = "minionKillRate", totem = "totemKillRate" }
+-- Mapping alternates between killing one pack and travelling to the next.
+-- A monster needs at least one action, and as many as its life takes.
+function Policy.Pace(context)
+	local settings, env = context.settings, context.env
+	if not context.mapping then return { killRate = 0, fighting = 1, incoming = settings.bossHitRate } end
+	local out = env.player.output
+	local source = env.minion and not env.minion.hostile and env.minion.output or out
+	local count = m_max(1, source ~= out and out.ActiveMinionLimit or env.player.mainSkill.skillFlags.totem and out.TotemsSummoned or 1)
+	local activity = settings.mainSkillActivity / 100
+	local speed, dps = Policy.RawHitRate(source) * activity, (source.CombinedDPS or 0) * activity
+	local pace = {
+		enemyLevel = env.enemyLevel, speed = speed, dps = dps, count = count,
+		packSize = settings.mappingPackSize, perHit = settings.mappingMonstersPerHit,
+		life = data.monsterLifeTable[m_min(env.enemyLevel, #data.monsterLifeTable)] * (data.mapLevelLifeMult[env.enemyLevel] or 1),
+		distance = settings.mappingPackDistance,
+	}
+	if dps > 0 and pace.packSize > 0 then
+		pace.volleyTime = m_max(pace.life / dps, speed > 0 and 1 / speed or 0)
+		pace.volleys = m_max(1, pace.packSize / (pace.perHit * count))
+		pace.killTime = pace.volleys * pace.volleyTime
+		M.Travel(context, pace)
+		pace.killRate = pace.packSize / (pace.killTime + pace.travel)
+		pace.fighting = pace.killTime / (pace.killTime + pace.travel)
+		-- Monsters notice you and attack from range during the second half of the trip.
+		pace.exposed = (pace.killTime + pace.travel / 2) / (pace.killTime + pace.travel)
+	else
+		pace.killRate, pace.fighting, pace.exposed = 0, 1, 1
+	end
+	pace.incoming = settings.mappingHitRate * pace.exposed
+	return pace
+end
+local killActors = { player = true, minion = true, totem = true }
 function Policy.KillRate(context, actor)
-	local field = killFields[actor]
-	return context.mapping and field and context.settings[field] or 0
+	return killActors[actor] and context.pace.killRate or 0
 end
 
 function Policy.MainKillActor(env)
@@ -284,6 +317,23 @@ function Policy.Rate(settings, rate, window, threshold)
 		rule = "event-rate", window = window, expected = expected, threshold = threshold,
 		automatic = expected >= threshold,
 		description = string.format(prose.eventRate, expected, window, threshold),
+	}
+end
+
+-- Gaining a charge refreshes every charge of that type, so a stack is lost only
+-- when no gain arrives within one duration. With gains at random moments,
+-- at least n charges are up for (1 - e^(-rate * duration))^n of the fight.
+-- PoB needs a whole number, so use the average rounded to the nearest charge.
+function Policy.Charges(rate, duration, cap)
+	local kept, average, shares = 1 - math.exp(-rate * duration), 0, { }
+	for n = 0, cap do
+		if n > 0 then average = average + kept ^ n end
+		t_insert(shares, n < cap and kept ^ n - kept ^ (n + 1) or kept ^ n)
+	end
+	local amount = math.floor(average + 0.5)
+	return amount, {
+		rule = "charge-average", average = average, shares = shares, automatic = amount > 0,
+		description = string.format(prose.chargeAverage, 1 / rate, duration, average),
 	}
 end
 
@@ -441,6 +491,55 @@ function M.UseRate(context, skill, output)
 	local cooldown = skill.skillFlags.trap and output.TrapCooldown or output.Cooldown
 	if cooldown and cooldown > 0 then rate = m_min(rate or 1 / cooldown, 1 / cooldown) end
 	return m_max(0, rate or 0) * Policy.Activity(context, output)
+end
+-- Maximum distance of one use in metres, before the gem's own bonuses.
+-- https://poedb.tw/us/Leap_Slam  https://poedb.tw/us/Shield_Charge
+-- https://poedb.tw/us/Flame_Dash  https://poedb.tw/us/Frostblink
+-- PoeDb lists no distance for the rest; those are estimates.
+local travelSkills = {
+	["Leap Slam"] = 6, ["Leap Slam of Groundbreaking"] = 6, ["Shield Charge"] = 6, ["Flame Dash"] = 6, ["Frostblink"] = 4.2,
+	["Frostblink of Wintry Blast"] = 4.2, ["Whirling Blades"] = 4, ["Dash"] = 3, ["Lightning Warp"] = 6, ["Bodyswap"] = 6,
+	["Blink Arrow"] = 6, ["Blink Arrow of Bombarding Clones"] = 6, ["Blink Arrow of Prismatic Clones"] = 6,
+	["Mirror Arrow"] = 6, ["Mirror Arrow of Bombarding Clones"] = 6, ["Mirror Arrow of Prismatic Clones"] = 6,
+}
+-- How you cover the fixed distance to the next pack: on foot or with the
+-- fastest travel skill you can repeat, plus one skill with a cooldown.
+function M.Travel(context, pace)
+	local walk = data.characterConstants["base_speed"] / 10 * m_max(0.1, context.env.player.output.EffectiveMovementSpeedMod or 1)
+	local fastest, speed, blinks = nil, walk, { }
+	for _, skill in ipairs(M.ActiveSkills(context.env)) do
+		local effect = skill.activeEffect.grantedEffect
+		local range = travelSkills[effect.name]
+		local probe = range and M.IsDirect(skill) and not skill.skillTypes[SkillType.Triggered] and context.probeSkill(skill)
+		if probe then
+			local out, stats = probe.player.output, calcLib.buildSkillInstanceStats(skill.activeEffect, effect)
+			range = range * (1 + ((stats["skill_maximum_travel_distance_+%"] or 0) + (stats["skill_travel_distance_+%"] or 0)) / 100)
+			local cooldown = out.Cooldown or 0
+			-- PoB's use rate includes the cooldown. A stored use is ready at once.
+			local time = cooldown == 0 and (out.Speed or 0) > 0 and 1 / out.Speed or skill.skillTypes[SkillType.Attack] and out.Time or 0
+			if effect.name == "Shield Charge" then
+				-- 90% to 109% increased movement speed while charging
+				time = m_max(time, range / (walk + data.characterConstants["base_speed"] / 10))
+			elseif effect.name == "Lightning Warp" then
+				-- The delay is the time to run there, shortened by less duration
+				time = time + 0.1 + range / walk * m_max(0, calcLib.mod(probe.player.mainSkill.skillModList, probe.player.mainSkill.skillCfg, "Duration", "PrimaryDuration"))
+			end
+			if cooldown > 0 then
+				t_insert(blinks, { name = effect.name, range = range, time = time, cooldown = cooldown })
+			elseif time > 0 and range / time > speed then
+				fastest, speed = { name = effect.name, range = range, time = time }, range / time
+			end
+		end
+	end
+	pace.walkSpeed, pace.walkTime = walk, pace.distance / walk
+	pace.mover, pace.moveTime = fastest, pace.distance / speed
+	pace.travel = pace.moveTime
+	for _, blink in ipairs(blinks) do
+		-- Use it once per trip, or less often when its cooldown is longer.
+		blink.uses = m_min(1, (pace.killTime + pace.moveTime) / blink.cooldown)
+		local travel = pace.moveTime - blink.uses * (m_min(blink.range, pace.distance) / speed - blink.time)
+		if travel < pace.travel then pace.travel, pace.blink = travel, blink end
+	end
 end
 -- The main player's own damage: no minion, totem, trap or mine proxies.
 function M.OwnDamage(main, output)
@@ -669,7 +768,7 @@ function M.Facts(context)
 	end
 	function facts.Incoming()
 		if cached.incoming then return cached.incoming end
-		local env, out = context.env, context.env.player.output
+		local env, out = context.env, context.combatEnv.player.output
 		local category = env.configInput.enemyDamageType or "Average"
 		local incoming = { category = category, rate = 0, attack = 0, spellDamage = 0, damage = 0, elemental = { }, critical = 0 }
 		cached.incoming = incoming
@@ -1123,16 +1222,9 @@ local function describe(info, option, settings)
 	elseif has(var,"Minion") and (has(var,"Life") or has(var,"EnergyShield")) then
 		return "Check your minion's Life and ES."
 	elseif has(var,"Killed") or has(var,"Kill") or has(var,"Rampage") or has(var,"SoulEater") then
-		if var == "multiplierSoulEater" or var == "multiplierRampage" then
-			return string.format("Kills/s: %g you, %g minions, %g totems.",
-				settings.regularKillRate, settings.minionKillRate, settings.totemKillRate)
-		end
-		local source, rate = "your kills", settings.regularKillRate
-		if has(var, "Minion") then source, rate = "minion kills", settings.minionKillRate end
-		if has(var, "Totem") then source, rate = "totem kills", settings.totemKillRate end
-		return string.format("PoB uses %g per second for %s.", rate, source)
+		return "From how fast you kill a pack and reach the next one."
 	elseif has(var,"BeenHit") or has(var,"Taken") or has(var,"StunnedRecently") or has(var,"Suppressed") or var == "BlockedPast10Sec" then
-		return string.format("From your defences and %g hits/s.", settings.incomingHitRate)
+		return "From your defences and how often enemies hit you."
 	elseif has(var,"Recently") or has(var,"Past") or has(var,"Last") then
 		return string.format(prose.recentEvents, settings.expectedEventThreshold)
 	elseif has(var,"Stacks") or has(var,"Stages") or has(var,"multiplier") or option
@@ -1204,6 +1296,8 @@ function Text.MeasuredReason(entry)
 				and "suppressed hits" or "blocks")
 		end
 		return text
+	elseif assumption.rule == "charge-average" then
+		return "\n" .. assumption.description
 	elseif assumption.rule == "event-rate" then
 		local text = ""
 		if assumption.stunChance then text = string.format("\nEach hit has a %g%% chance to Stun.", assumption.stunChance) end

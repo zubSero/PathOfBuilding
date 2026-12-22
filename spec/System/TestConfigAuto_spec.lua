@@ -159,13 +159,13 @@ describe("TestConfigAuto", function()
 		equip("25% chance to gain a Frenzy Charge when you Block")
 		mods("+50% Chance to Block Attack Damage")
 		local function estimate(rate)
-			local entries = auto.Detect(build, false, 4, nil, { incomingHitRate = rate, incomingAttackShare = 100 })
+			local entries = auto.Detect(build, false, 4, nil, { bossHitRate = rate, incomingAttackShare = 100 })
 			local byVar = { }
 			for _, entry in ipairs(entries) do byVar[entry.var] = entry end
 			return byVar
 		end
 		assert.is_nil(estimate(0).useFrenzyCharges)
-		local slow, fast = estimate(1), estimate(10)
+		local slow, fast = estimate(0.2), estimate(10)
 		assert.is_true(slow.useFrenzyCharges.review)
 		assert.is_true(slow.overrideFrenzyCharges.review)
 		assert.is_true(fast.useFrenzyCharges.selected)
@@ -231,6 +231,11 @@ describe("TestConfigAuto", function()
 		equip("Adds 10 to 20 Physical Damage", "Corsair Sword")
 		gems("Heavy Strike 20/0  1\nRuthless 20/0  1")
 		local config = build.configTab
+		-- Keep even these level 1 skills killing often enough
+		config.input.enemyLevel = 1
+		local settings = main.autoConfigureSettings
+		main.autoConfigureSettings = { mappingPackSize = 100, mappingMonstersPerHit = 100, mappingPackDistance = 0 }
+		finally(function() main.autoConfigureSettings = settings end)
 		local base = config.configSets[config.activeConfigSetId]
 		assert.is_truthy(scan(true, 4).ruthlessSupportMode)
 		assert.is_true(auto.BuildSetup(build, base, true).input.conditionKilledRecently)
@@ -419,7 +424,7 @@ describe("TestConfigAuto", function()
 		local preferences = require("Modules.ConfigAutoModel").Preferences
 		local ui = require("Modules.ConfigAutoUI")
 		local saved, clock
-		local killMods = "33% chance to gain a Frenzy Charge on Kill\nYou gain Onslaught for 2 seconds on Kill\n18% increased Damage if you've Killed Recently"
+		local killMods = "10% chance to gain a Frenzy Charge when you Block\nYou gain Onslaught for 2 seconds on Kill\n18% increased Damage if you've Killed Recently"
 		-- One frame to rebuild, one in which an active setup notices the rebuild, then enough quiet time for it to catch up
 		local function draw()
 			build.buildFlag = true
@@ -565,7 +570,7 @@ describe("TestConfigAuto", function()
 			local config = setup("boss")
 			setup("maps")
 			local xml = build:SaveDB("code")
-			main.autoConfigureSettings.regularKillRate = 0
+			main.autoConfigureSettings.mappingPackSize = 0
 			loadBuildFromXML(xml, "Different mapping preferences")
 			config = build.configTab
 			draw()
@@ -586,7 +591,7 @@ describe("TestConfigAuto", function()
 			ring(killMods)
 			local config = setup("maps")
 			local xml = build:SaveDB("code")
-			main.autoConfigureSettings.regularKillRate = 0
+			main.autoConfigureSettings.mappingPackSize = 0
 			loadBuildFromXML(xml, "Keep mapping preferences")
 			config = build.configTab
 			draw()
@@ -596,7 +601,7 @@ describe("TestConfigAuto", function()
 			ring(killMods .. "\n+12 to maximum Life")
 			assert.is_nil(main.popups[1])
 			assert.is_true(config.input.conditionKilledRecently)
-			assert.are.equal(0, main.autoConfigureSettings.regularKillRate)
+			assert.are.equal(0, main.autoConfigureSettings.mappingPackSize)
 			ring("+15 to maximum Life")
 			assert.is_falsy(config.input.conditionKilledRecently)
 		end)
@@ -604,7 +609,7 @@ describe("TestConfigAuto", function()
 		it("uses the chosen preferences for the advanced scan of a saved setup", function()
 			setup("maps")
 			local xml = build:SaveDB("code")
-			main.autoConfigureSettings.regularKillRate = 0
+			main.autoConfigureSettings.mappingPackSize = 0
 			loadBuildFromXML(xml, "Advanced mapping preferences")
 			draw()
 			build.configTab.setupView.controls.details:Click()
@@ -612,10 +617,10 @@ describe("TestConfigAuto", function()
 			main.popups[1].controls.keepSaved:Click()
 			main.popups[1].controls.sensitivity:Click()
 			local controls = main.popups[1].controls
-			assert.are.equal("1", controls.regularKillRate.buf)
-			controls.regularKillRate:SetText("2")
+			assert.are.equal("12", controls.mappingPackSize.buf)
+			controls.mappingPackSize:SetText("2")
 			controls.save:Click()
-			assert.are.equal(0, main.autoConfigureSettings.regularKillRate)
+			assert.are.equal(0, main.autoConfigureSettings.mappingPackSize)
 		end)
 
 		it("does not ask about display preferences or legacy setups", function()
@@ -629,7 +634,7 @@ describe("TestConfigAuto", function()
 			assert.is_true(build.configTab.input.conditionKilledRecently)
 			local legacy, removed = xml:gsub("<AutoConfigure [^>]+/>", "")
 			assert.are.equal(1, removed)
-			main.autoConfigureSettings.regularKillRate = 0
+			main.autoConfigureSettings.mappingPackSize = 0
 			loadBuildFromXML(legacy, "Legacy setup")
 			draw()
 			ring(killMods)

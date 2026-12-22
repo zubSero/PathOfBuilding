@@ -91,7 +91,7 @@ for _, color in ipairs({ "Red", "Green", "Blue", "White" }) do
 end
 for _, charge in ipairs({ "Power", "Frenzy", "Endurance" }) do
 	local source = "Real " .. charge .. " Charge generation."
-	local estimate = " Count = generation/s x min(fight time, charge duration), capped."
+	local estimate = " Uses the average number you keep up."
 	local confirm = "Confirm infrequent generation or charge loss."
 	rule("use" .. charge .. "Charges override" .. charge .. "Charges", source .. estimate, confirm)
 	if charge ~= "Endurance" then rate("conditionGained" .. charge .. "ChargeRecently", "Real " .. charge .. " Charge generation") end

@@ -106,7 +106,8 @@ function Events.Detect(context)
 		emit(var, reason, review or not assumption.automatic, label, nil, nil, assumption)
 	end
 	local active = model.ActiveSkills(env)
-	local incoming = policy.Incoming(context.settings, output, env.configInput.enemyDamageType)
+	local combat = context.combatEnv.player.output
+	local incoming = policy.Incoming(context.settings, combat, env.configInput.enemyDamageType)
 	-- The counters follow the same sensitivity decision as the recent block and
 	-- suppression checkboxes.
 	local function belowThreshold(chance, threshold, rate, recentWindow)
@@ -117,7 +118,7 @@ function Events.Detect(context)
 		belowThreshold(math.max(incoming.attackBlockChance, incoming.spellBlockChance), context.settings.blockThreshold, incoming.blockRate, 10), nil, 10)
 	count("multiplierHitsSuppressedRecently", incoming.suppressionRate,
 		string.format("%g incoming hits/s (%s) give %.3f suppressions/s.", context.settings.incomingHitRate, incoming.category, incoming.suppressionRate),
-		belowThreshold(output.EffectiveSpellSuppressionChance or output.SpellSuppressionChance or 0, context.settings.suppressionThreshold,
+		belowThreshold(combat.EffectiveSpellSuppressionChance or combat.SpellSuppressionChance or 0, context.settings.suppressionThreshold,
 			incoming.suppressionRate))
 
 	if enabledMain then
@@ -374,11 +375,16 @@ end
 -- Shared with cooldown-bypass profiles: capacity and minimum charges are not
 -- spendable generation. Keep actor, chance and loss checks in one place.
 function Mechanics.ChargeGeneration(context)
-	local main, out = context.mainSkill, context.env.player.output
+	local main, out = context.mainSkill, (context.combatEnv or context.env).player.output
 	local rates, reasons, losses, lossesAtMaximum = { Power = 0, Frenzy = 0, Endurance = 0 }, { Power = { }, Frenzy = { }, Endurance = { } }, { }, { }
 	local onBlock, onKill = { }, { }
-	local hits = context.selfHit and model.SkillEnabled(main) and policy.HitRate(context, out) or 0
+	-- Charges outlast one pack, so count your hits over the travel time as well.
+	local hits = context.selfHit and model.SkillEnabled(main) and policy.HitRate(context, out) * context.pace.fighting or 0
 	local ownDamage = model.OwnDamage(main, out)
+	-- Every monster hit can roll the charge, for at most one charge per use.
+	-- PoeDb states this for one source; assume the same for the others.
+	-- https://poedb.tw/us/Power_Charge_On_Critical_Support
+	local function perUse(chance) return 1 - (1 - math.min(100, chance) / 100) ^ (context.pace.perHit or 1) end
 	local function add(charge, rate, reason)
 		if rates[charge] and rate > 0 then rates[charge] = rates[charge] + rate; t_insert(reasons[charge], reason) end
 	end
@@ -397,7 +403,7 @@ function Mechanics.ChargeGeneration(context)
 				onKill[name] = math.min(1, (onKill[name] or 0) + probability)
 				t_insert(reasons[name], line.source .. "\n" .. line.text)
 			else
-				add(name, rate * probability, line.source .. "\n" .. line.text)
+				add(name, rate * perUse(chance), line.source .. "\n" .. line.text)
 			end
 		end
 		for _, name in pairs(chargeNames) do
@@ -409,12 +415,12 @@ function Mechanics.ChargeGeneration(context)
 		if main.activeEffect.grantedEffect.id == "Frenzy" then add("Frenzy", hits, "Main Frenzy grants a Frenzy Charge on a successful hit.") end
 		local intrinsic = skillStats(main)
 		for _, name in ipairs({ "Power", "Frenzy", "Endurance" }) do
-			add(name, hits * math.min(100, intrinsic["add_" .. name:lower() .. "_charge_on_skill_hit_%"] or 0) / 100,
+			add(name, hits * perUse(intrinsic["add_" .. name:lower() .. "_charge_on_skill_hit_%"] or 0),
 				"The actual main skill's native on-hit " .. name .. " Charge generation, including its quality.")
 		end
 		for _, effect in ipairs(main.effectList) do
 			if effect.grantedEffect.id == "SupportPowerChargeOnCritical" then
-				add("Power", hits * (out.CritChance or 0) / 100 * math.min(100, effectStats(effect)["add_power_charge_on_critical_strike_%"] or 0) / 100,
+				add("Power", hits * (out.CritChance or 0) / 100 * perUse(effectStats(effect)["add_power_charge_on_critical_strike_%"] or 0),
 					"Compatible Power Charge on Critical on the main player's skill.")
 			end
 		end
@@ -513,10 +519,8 @@ function Mechanics.Detect(context)
 		local consumedCharge = (main.activeEffect.grantedEffect.description or ""):match("bypassed by expending an? (%a+) Charge")
 		local consumes = not not (losses[charge] or id:match("^Discharge") or consumedCharge == charge)
 		local retainedCap = lossesAtMaximum[charge] and math.max(minimum, cap - 1) or cap
-		-- Gaining a charge refreshes the duration of every charge of that type,
-		-- so generation faster than the duration keeps building for the whole
-		-- window; slower generation retains at most one charge at a time.
-		local generated = model.StackCount(seconds, { rate = rate, duration = duration, refresh = true, cap = math.max(0, retainedCap - minimum) }) or 0
+		local generated, generation = 0
+		if rate > 0 then generated, generation = policy.Charges(rate, duration, retainedCap - minimum) end
 		local burst = chargeBursts[charge]
 		if burst then
 			generated = generated + (model.StackCount(seconds, { rate = burst.rate, perEvent = burst.perEvent, first = burst.first, duration = duration,
@@ -524,8 +528,7 @@ function Mechanics.Detect(context)
 		end
 		local amount = math.min(retainedCap, minimum + generated)
 		if retainedCap > 0 and (minimum > 0 or rate > 0 or burst) then
-			local generation = policy.Rate(context.settings, rate, seconds)
-			if burst and not generation.automatic then generation = burst.assumption end
+			if burst and not (generation and generation.automatic) then generation = burst.assumption end
 			local review = amount < 1 or consumes or (minimum < amount and not generation.automatic)
 			amount = math.max(1, amount)
 			if burst then t_insert(chargeReasons[charge], burst.reason) end
@@ -543,7 +546,7 @@ function Mechanics.Detect(context)
 			assumption.calculation = {
 				seconds = seconds, rate = rate, minimum = minimum, retained = math.min(retainedCap, minimum + generated),
 				blocks = blocks, onBlock = onBlock[charge], consumes = consumes, burst = burst and burst.perEvent,
-				loseAtMax = lossesAtMaximum[charge], duration = duration,
+				loseAtMax = lossesAtMaximum[charge], duration = duration, average = assumption.average and minimum + assumption.average, shares = assumption.shares,
 				cooldown = assumption.rule == "skill-use" and assumption.cooldown or nil, window = assumption.window,
 			}
 			local label = string.format("Use %g %s Charge%s", amount, charge, amount == 1 and "" or "s")
@@ -1389,7 +1392,7 @@ local function selfOnlyCurse(facts, skill) return model.SelfOnlyCurse(facts.cont
 -- rather than the category name.
 local function suppressedSpellRate(facts)
 	if facts.Incoming().rate <= 0 then return 0 end
-	return policy.Incoming(facts.context.settings, facts.env.player.output, facts.Incoming().category).suppressionRate
+	return policy.Incoming(facts.context.settings, facts.context.combatEnv.player.output, facts.Incoming().category).suppressionRate
 end
 -- One unambiguous enabled skill matching the predicate, with its positive
 -- native duration; conflicting durations or ids give nothing.

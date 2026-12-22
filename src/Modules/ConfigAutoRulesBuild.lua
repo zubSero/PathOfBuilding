@@ -1253,7 +1253,9 @@ for var, skillName in pairs(Choices.bypassSkills) do
 				env = bypass, mainSkill = bypassSkill,
 				selfHit = bypassSkill.skillFlags.hit and not bypassSkill.minion and not bypassSkill.skillFlags.totem
 					and not bypassSkill.skillFlags.trap and not bypassSkill.skillFlags.mine,
-				mapping = facts.context.mapping, lines = facts.context.lines,
+				mapping = facts.context.mapping,
+				-- Charges are spent only while attacking, so compare with the gains of that time
+				pace = setmetatable({ fighting = 1 }, { __index = facts.context.pace }), lines = facts.context.lines,
 				settings = facts.context.settings, mainOutputs = facts.context.mainOutputs,
 			})
 			local rate, demand = rates[charge], model.UseRate(facts.context, bypassSkill, actor.output)

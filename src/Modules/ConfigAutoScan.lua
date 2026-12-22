@@ -128,8 +128,9 @@ local function silentControls(configTab, placeholders)
 end
 -- Build a neutral CALCULATOR environment: in-scope combat checkboxes, manual
 -- exposure choices and rule-owned inputs are removed; `planned` stages
--- structural values for a combined preview.
-local function detectionEnv(build, planned)
+-- structural values for a combined preview; `accepted` puts back conditions
+-- which the scan has already established without them.
+local function detectionEnv(build, planned, accepted)
 	local config = setmetatable({ }, { __index = build.configTab })
 	config.input = copyTable(build.configTab.input)
 	config.placeholder = copyTable(build.configTab.placeholder)
@@ -176,6 +177,7 @@ local function detectionEnv(build, planned)
 	for _, color in ipairs({ "Red", "Green", "Blue", "White" }) do
 		config.input["overrideEmpty" .. color .. "Sockets"] = nil
 	end
+	for var, value in pairs(accepted or { }) do config.input[var] = value end
 	config.configSets = { [config.activeConfigSetId] = {
 		input = config.input, placeholder = config.placeholder,
 		customModsList = build.configTab.configSets[config.activeConfigSetId].customModsList,
@@ -603,6 +605,7 @@ local function newScanContext(build, mapping, seconds, planned, settings)
 	seconds = m_max(1, m_min(300, seconds))
 	local env, snapshot = detectionEnv(build, planned)
 	local mainSkill = env.player.mainSkill
+	settings = copyTable(settings, true)
 	local ctx = {
 		build = snapshot, snapshot = snapshot, originalBuild = build, env = env, mapping = mapping,
 		seconds = seconds, planned = planned, settings = settings, options = optionsByName, defaultValue = DEFAULT,
@@ -613,6 +616,7 @@ local function newScanContext(build, mapping, seconds, planned, settings)
 		-- checkbox would keep forcing the condition after its source is removed.
 		found = { }, derived = { },
 		skillProbes = { [mainSkill] = env }, configProbes = { },
+		combatEnv = env, -- replaced by calculateCombat once conditions are established
 	}
 	registerMainOutput(ctx, env)
 	ctx.activity = policy.Activity(ctx, env.player.output)
@@ -627,6 +631,8 @@ local function newScanContext(build, mapping, seconds, planned, settings)
 	end
 	function ctx.probeSkill(skill) return probeSkill(ctx, skill) end
 	function ctx.probeConfig(overrides) return probeConfig(ctx, overrides) end
+	ctx.pace = policy.Pace(ctx)
+	settings.incomingHitRate = ctx.pace.incoming
 	ctx.facts = model.Facts(ctx)
 	return ctx
 end
@@ -746,6 +752,21 @@ local function proposeIncomingEvents(ctx)
 			attackBlock >= spellBlock and "blockable attacks from the unique target" or "blockable spells from the unique target",
 			"Blocked a unique target's hit in the past 10 seconds", blockReason .. "\nTarget: " .. target .. ".", 10, incomingFacts.blockRate)
 	end
+end
+
+-- Estimates that follow from combat use PoB's own result with the recent hits,
+-- blocks and suppression from stage 3 on. Those passed on neutral chances, so
+-- lucky block "if you've Blocked Recently" counts here without proving itself.
+local function calculateCombat(ctx)
+	local accepted = { }
+	local rejected = ctx.originalBuild.configTab.autoRejected or { }
+	for var, entry in pairs(ctx.found) do
+		if entry.selected and entry.value == true and not rejected[var] then accepted[var] = true end
+	end
+	if not next(accepted) then return end
+	pause(true)
+	ctx.combatEnv = detectionEnv(ctx.originalBuild, ctx.planned, accepted)
+	registerMainOutput(ctx, ctx.combatEnv)
 end
 
 -- Stage 4: effects granted by sources, the main skill's own use and its hits.
@@ -874,7 +895,8 @@ local function proposeMainSkillEffects(ctx)
 	if killActor then
 		local var = killActor == "player" and "conditionKilledRecently" or killActor == "totem" and "conditionTotemsKilledRecently"
 			or "conditionMinionsKilledRecently"
-		proposeRecent(ctx, var, policy.KillRate(ctx, killActor), "Uses your kill rate for the " .. killActor .. ".", StripEscapes(optionsByName[var].label))
+		proposeRecent(ctx, var, policy.KillRate(ctx, killActor), string.format("One pack takes %.1fs to kill and %.1fs to reach.",
+			ctx.pace.killTime or 0, ctx.pace.travel or 0), StripEscapes(optionsByName[var].label))
 	end
 	for _, element in ipairs({ "Fire", "Cold", "Lightning" }) do
 		if activity > 0 and mainSkill.skillFlags.hit and mainSkill.skillFlags["apply" .. element .. "Exposure"] then
@@ -1242,15 +1264,15 @@ end
 
 local function detect(build, mapping, seconds, planned, settings)
 	local ctx = newScanContext(build, mapping, seconds, planned, settings)
-	for _, stage in ipairs({ collectDerivedStates, proposeIncomingEvents, proposeMainSkillEffects, proposeAuxiliarySkills,
+	for _, stage in ipairs({ collectDerivedStates, proposeIncomingEvents, calculateCombat, proposeMainSkillEffects, proposeAuxiliarySkills,
 		proposeMainSkillAilments, runRuleRegistries, collectFollowingStates, resolveTriggerPolicies }) do
 		pause()
 		stage(ctx)
 	end
 	pause()
 	local suggestions, report = buildReport(ctx)
-	scans[suggestions] = { build = build, mapping = mapping, seconds = ctx.seconds, report = report, signature = "",
-		settings = ctx.settings, outputRevision = build.outputRevision, source = sourceStamp(build) }
+	scans[suggestions] = { build = build, mapping = mapping, seconds = ctx.seconds, pace = ctx.pace, report = report, signature = "",
+		settings = settings, outputRevision = build.outputRevision, source = sourceStamp(build) }
 	return suggestions, report
 end
 -- Returns suggestions (proposals the user can select) and the full report.
@@ -1749,13 +1771,14 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 	elseif draft.input.enemyIsBoss == "None" or not isValidChoice(boss.list, draft.input.enemyIsBoss) then
 		draft.input.enemyIsBoss = boss.list[boss.defaultIndex].val
 	end
-	local edits = editedSet and editedSet.autoOverrides or { }
+	local edits, rejected = editedSet and editedSet.autoOverrides or { }, { }
 	for var in pairs(edits) do
 		-- Never let a combat checkbox become evidence for itself.
 		if not support.IsInScope(var) or structural[var] then draft.input[var] = editedSet.input[var] end
+		if not editedSet.input[var] then rejected[var] = true end
 	end
 	local config = setmetatable({ input = draft.input, placeholder = draft.placeholder, activeConfigSetId = draft.id,
-		configSets = { [draft.id] = draft } }, { __index = build.configTab })
+		configSets = { [draft.id] = draft }, autoRejected = rejected }, { __index = build.configTab })
 	local isolated = setmetatable({ configTab = config }, { __index = build })
 	config.build = isolated
 	config.varControls = silentControls(build.configTab, draft.placeholder)
@@ -1782,6 +1805,7 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 		reason = mapping and "Mapping uses regular enemies and allows effects from kills."
 			or "Boss fights assume no kills. PoB uses your manual boss tier or its default Pinnacle boss.",
 	} }
+	summary.pace = scans[entries].pace
 	for _, entry in ipairs(report) do
 		local var = entry.var
 		local kept = profiles.KeepsSetting(var, settings) and (base.input[var] ~= nil or base.placeholder[var] ~= nil)

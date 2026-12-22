@@ -704,6 +704,19 @@ local function inspectSetup(config, set)
 	return state
 end
 
+-- Shows how the scan turned the build into kills, enemy hits and charges.
+function M.OpenPace(set, summary)
+	local charges, controls, anchor = { }, { }, { "TOPLEFT", nil, "TOPLEFT" }
+	for _, row in ipairs(summary) do
+		local name = row.var:match("^use(%a+)Charges$")
+		if name and row.calculation and row.calculation.shares then t_insert(charges, { name = name, calculation = row.calculation }) end
+	end
+	local height = summary.pace.killTime and 464 or 210
+	controls.chart = new("ConfigPaceControl"):ConfigPaceControl(anchor, { 20, 24, 700, height }, summary.pace, charges)
+	controls.close = new("ButtonControl"):ButtonControl(anchor, { 620, height + 38, 100, 22 }, "Close", function() main:ClosePopup() end)
+	main:OpenPopup(740, height + 74, (set.autoActivity == "maps" and "Mapping" or "Boss fight") .. " calculation", controls, nil, nil, "close")
+end
+
 function M.OpenDetails(config)
 	local anchor, controls = { "TOPLEFT", nil, "TOPLEFT" }, { }
 	local set = M.Active(config)
@@ -810,6 +823,10 @@ function M.OpenDetails(config)
 		main:ClosePopup()
 		M.OpenPopup(config)
 	end)
+	controls.pace = new("ButtonControl"):ButtonControl(anchor, { 152, footerY, 140, 22 }, "Show calculation...", function()
+		M.OpenPace(set, state.summary)
+	end)
+	controls.pace.shown = state ~= nil and state.summary ~= nil and state.summary.pace ~= nil
 	controls.markers = new("CheckBoxControl"):CheckBoxControl(anchor, { 310, footerY + 2, 16 }, "Show scan indicators", function(state)
 		main.showAutoConfigureMarkers = state
 		main:SaveSettings()
@@ -1195,7 +1212,7 @@ function M.OpenSensitivity(owner, onSaved)
 	end)
 	controls.preset.shown = confidenceShown
 	controls.preset.tooltipText = "Changes thresholds only."
-	local nextY = { confidence = 84, pace = 52 }
+	local nextY = { confidence = 84, pace = 44 }
 	for _, field in ipairs(preferences.fields) do
 		local group = field.group or "confidence"
 		fieldPages[field.key] = group
