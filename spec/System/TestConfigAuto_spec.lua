@@ -358,7 +358,8 @@ describe("TestConfigAuto", function()
 
 	it("keeps scan-only ailment estimates out of the build's own outputs", function()
 		gems("Freezing Pulse 20/0  1\n")
-		local scanOnly = { "FreezeCanApply", "FreezeHitThresholdRatio", "ChillHitEffectEstimate", "ChillEstimateUsesCrit" }
+		local scanOnly = { "FreezeCanApply", "FreezeHitThresholdRatio", "ChillHitEffectEstimate", "ChillEstimateUsesCrit",
+			"ChillEstimateDamage", "ChillEstimateThreshold", "ChillEstimateBeforeLimits" }
 		for _, mode in ipairs({ "mainOutput", "calcsOutput" }) do
 			assert.is_true(build.calcsTab[mode].FreezeChance > 0)
 			for _, stat in ipairs(scanOnly) do assert.is_nil(build.calcsTab[mode][stat], mode .. "." .. stat) end
@@ -488,6 +489,11 @@ describe("TestConfigAuto", function()
 			local effect = effects().buffFortification
 			assert.is_false(effect.active)
 			assert.are.equal("Leap Slam", effect.source)
+			local tooltip = config.setupView.controls.effects.tooltip
+			require("Modules.ConfigEffectTooltip").Fill(tooltip, effect, 380)
+			local lines = { }
+			for _, line in ipairs(tooltip.lines) do table.insert(lines, line.text or "") end
+			assert.is_truthy(table.concat(lines, " "):find("Fortify Support", 1, true))
 			config.setupView.controls.details:Click()
 			local rows = detailRows()
 			local reason = rows.buffFortification.reason
@@ -526,8 +532,14 @@ describe("TestConfigAuto", function()
 				end
 			end
 			setup("boss")
+			local effect = effects().buffFortification
+			assert.is_true(effect.previous)
+			assert.is_false(effect.active)
+			assert.are.equal(0, #effect.sources)
 			config.setupView.controls.details:Click()
 			local rows = detailRows()
+			assert.are.equal("On", rows.buffFortification.manual)
+			assert.are.equal("Off", rows.buffFortification.value)
 			local reason = rows.buffFortification.reason
 			assert.is_truthy(reason:find("enabled in the manual set", 1, true))
 			assert.is_truthy(reason:find("disabled in the generated set", 1, true))
@@ -666,6 +678,9 @@ describe("TestConfigAuto", function()
 			config = build.configTab
 			assert.is_true(ui.Select(config, "maps"))
 			assert.are.equal("+25 to maximum Life", ui.Active(config).customModsList[1].text)
+			draw()
+			effects()
+			assert.are.equal("+25 to maximum Life", config.setupView.custom[1].text)
 			assert.is_true(ui.Select(config, "maps", true))
 			assert.are.equal("+200 to maximum Life", ui.Active(config).customModsList[1].text)
 		end)

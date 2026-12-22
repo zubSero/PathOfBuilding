@@ -401,7 +401,7 @@ function M.SourceLines(env)
 				for _, line in ipairs(item[field] or { }) do
 					if not line.disabled and item:CheckModLineVariant(line) then
 						t_insert(lines, { text = itemLib.applyRange(line.line, line.range or 1, line.valueScalar, line.corruptedRange),
-							mods = not line.extra and line.modList, source = slot .. ": " .. item.name, name = item.name, order = #lines + 1 })
+							mods = not line.extra and line.modList, source = slot .. ": " .. item.name, name = item.name, location = slot, itemId = item.id, order = #lines + 1 })
 					end
 				end
 			end
@@ -419,7 +419,7 @@ function M.SourceLines(env)
 			for index, text in ipairs(node.sd or { }) do
 				local parsed = node.mods and node.mods[index]
 				t_insert(lines, { text = text, mods = parsed and not parsed.extra and parsed.list,
-					source = "Passive: " .. node.dn, name = node.dn, order = #lines + 1 })
+					source = "Passive: " .. node.dn, name = node.dn, location = node.type or "Passive", nodeId = node.id, order = #lines + 1 })
 			end
 		end
 	end
@@ -979,6 +979,8 @@ local function proposeAuxiliarySkills(ctx)
 							if skill == mainSkill then
 								assumption.spending = { resource = buff.resource, amount = cost * window,
 									threshold = threshold, window = window, paidByShield = paidByShield }
+							else
+								assumption.calculation = { resource = buff.resource, threshold = threshold, skill = name }
 							end
 							ctx.propose({ var = buff.var, reason = "Enabled skill: " .. name .. ", supported by " .. buff.name
 								.. ".\nRequires spending " .. threshold .. " " .. buff.resource:lower() .. " on that skill."
@@ -1817,10 +1819,14 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 				explanation = "Using the natural cooldown. Enable bypass only if you can keep spending charges.\n" .. entry.reason
 			end
 			local rate = entry.assumption
-			local gains = rate and rate.chargeCount and rate.rule == "event-rate"
-				and { expected = rate.expected, seconds = rate.window }
+			-- Keep only the numbers used by this decision. Hovering never
+			-- reruns the scan or tries to recover inputs from formatted text.
+			local events = rate and rate.rule == "event-rate"
+				and { expected = rate.expected, seconds = rate.window, threshold = rate.threshold }
 			t_insert(summary, { var = var, label = StripEscapes(option.label):gsub("[?:]$", ""),
-				value = M.SetupValueLabel(var, draft.input, draft.placeholder), status = status, reason = explanation, gains = gains })
+				value = M.SetupValueLabel(var, draft.input, draft.placeholder), status = status, reason = explanation,
+				events = events, calculation = rate and (rate.calculation or rate.spending), ask = rate and settings.askAllAssumptions,
+				missing = entry.status == "No source detected" })
 		end
 	end
 	return draft, summary, report, applied

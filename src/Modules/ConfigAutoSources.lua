@@ -23,16 +23,87 @@ local function sourceName(build, source)
 	if not source:match("^Tree:") and not source:match("^Item:") then return (source:gsub("^Skill:", "")) end
 end
 
-local function add(row, name, trigger, condition)
+local function add(row, name, trigger, condition, location, detail)
 	if not name then return end
 	for _, source in ipairs(row.sources) do
-		if source.name == name and (not trigger or not source.trigger or source.trigger == trigger) then
+		if source.name == name and (not trigger or not source.trigger or source.trigger == trigger)
+			and (not location or not source.location or source.location == location) then
 			source.trigger = trigger or source.trigger
 			source.condition = condition or source.condition
-			return
+			source.location = location or source.location
+			source.detail = detail or source.detail
+			return source
 		end
 	end
-	t_insert(row.sources, { name = name, trigger = trigger, condition = condition })
+	local source = { name = name, trigger = trigger, condition = condition, location = location, detail = detail }
+	t_insert(row.sources, source)
+	return source
+end
+
+-- Match the modifier that supplied this stat, never just a word in the
+-- item's description. Config-only modifiers cannot establish a source.
+local function sourceIndex(env, lines, customLines)
+	local mods, skills = { }, { }
+	local function index(line)
+		for _, mod in ipairs(line.mods or { }) do
+			if mod.source then
+				local stats = mods[mod.source] or { }
+				mods[mod.source] = stats
+				local nested = mod.name == "EnemyModifier" and type(mod.value) == "table" and mod.value.mod
+				stats[nested and nested.name or mod.name] = line
+			end
+		end
+	end
+	for _, line in ipairs(lines) do index(line) end
+	for _, line in ipairs(customLines or { }) do index(line) end
+	for _, skill in ipairs(model.ActiveSkills(env)) do
+		local effect = skill.activeEffect.grantedEffect
+		skills[effect.name], skills[effect.id] = skill, skill
+	end
+	return mods, skills
+end
+
+-- Reuse the artwork of the allocated passive, and the same slot icons
+-- as Items and Skills. No item or skill data is fetched on hover.
+local function identify(build, source, mods, skills)
+	local id = source.id or ""
+	local line = mods[id] and mods[id][source.stat]
+	if line then
+		source.location, source.detail = line.location, line.text
+		if source.stat == "Condition:CanBeElusive" then
+			local text = model.NormalizeLine(line.text)
+			if text:match("gain elusive on kill$") then
+				source.trigger, source.condition = "After a kill", "KilledRecently"
+			elseif text:match("gain elusive on critical strike$") then
+				source.trigger = "On critical strike"
+			end
+		end
+	end
+	local item = build.itemsTab.items[source.itemId or tonumber(id:match("^Item:(%d+)"))]
+	local node = build.spec.nodes[source.nodeId or tonumber(id:match("^Tree:(%d+)"))]
+	local skill = skills[source.name] or skills[(source.name:gsub(" minion$", ""))]
+	if item then
+		source.icon, source.colour = build.itemsTab:GetItemIcon(item), colorCodes[item.rarity]
+		-- The Wickerman's Body slot is separate from equipped Body Armour.
+		-- https://poedb.tw/us/Gladiators_Heart
+		if item.type == "Viscera" then
+			source.viscera, source.colour = true, colorCodes.VISCERA
+			source.location = "Wickerman  " .. (source.location == "Body" and "Torso" or source.location or "")
+		end
+	elseif node then
+		source.location = node.type
+		source.sprite = node.sprites and node.sprites[node.type:lower() .. "Active"]
+	elseif id == "Custom" or id:match("^Custom:") then
+		source.name, source.location, source.custom = "Custom modifier", id:match("^Custom:(.+)"), true
+	elseif skill and not source.location then
+		local group, level = skill.socketGroup, skill.activeEffect.level
+		local effect = skill.activeEffect.grantedEffect
+		if source.name == effect.id then source.name = effect.name end
+		local slot = group and group.slot
+		source.colour = colorCodes.GEM
+		source.location = (slot and slot ~= "" and slot .. "  " or "") .. (level and ("Level " .. level) or "")
+		if group then source.icon = build.skillsTab.controls.groupList:GetRowIcon(1, nil, group) end
+	end
 end
 
 local function modifierSources(build, row, db, stat, trigger)
@@ -45,25 +116,36 @@ local function modifierSources(build, row, db, stat, trigger)
 				break
 			end
 		end
-		add(row, sourceName(build, mod.source), when or trigger, condition)
+		-- A Nightblade link is shown next to its supported skill below.
+		local name = mod.source ~= "Skill:SupportNightblade" and sourceName(build, mod.source)
+		local source = add(row, name, when or trigger, condition, mod.sourceSlot)
+		if source then
+			source.id, source.stat = mod.source, stat
+			if stat == row.name .. "Override" and mod.type == "BASE" and type(mod.value) == "number" then
+				source.detail = string.format("Applies %g%% %s.", mod.value, row.name)
+			end
+		end
 	end
 end
 
 -- Read the same modifiers as the scan, including grants excluded by this
 -- encounter. A higher maximum is useful context but cannot grant a charge.
 -- https://poedb.tw/us/Swagger  https://poedb.tw/us/Savagery  https://poedb.tw/us/Rage
-local function stackSources(build, env, rows)
+local function stackSources(build, env, rows, lines)
 	local db, output = env.player.modDB, env.player.output
 	local rage = rows.multiplierRage
-	for _, line in ipairs(scan.SourceLines(env)) do
+	for _, line in ipairs(lines) do
 		local text = model.NormalizeLine(line.text)
 		local kind, chance, trigger = mechanics.ChargeSource(text)
 		local amount, qualifier = mechanics.RageSource(text)
+		local source
 		if kind then
-			add(rows["use" .. kind .. "Charges"], line.name, (chance < 100 and chance .. "% chance " or "") .. trigger)
+			source = add(rows["use" .. kind .. "Charges"], line.name, (chance < 100 and chance .. "% chance " or "") .. trigger,
+				trigger == "on kill" and "KilledRecently" or nil, line.location, line.text)
 		elseif amount then
-			add(rage, line.name, "+" .. amount .. " on " .. qualifier)
+			source = add(rage, line.name, "+" .. amount .. " on " .. qualifier, nil, line.location, line.text)
 		end
+		if source then source.nodeId, source.itemId = line.nodeId, line.itemId end
 	end
 	if #rage.sources == 0 then modifierSources(build, rage, db, "Condition:CanGainRage") end
 	modifierSources(build, rage, db, "RageRegen", "Regeneration")
@@ -77,6 +159,8 @@ local function stackSources(build, env, rows)
 			local name = sourceName(build, mod.source)
 			if name and mod.type == "BASE" and type(mod.value) == "number" and mod.value > 0 then
 				row.limitSource = name
+				row.limit = { name = name, id = mod.source, location = mod.sourceSlot, stat = mod.name,
+					detail = string.format("+%g to the maximum only.", mod.value) }
 				break
 			end
 		end
@@ -88,16 +172,24 @@ local function skillSources(env, rows)
 		local effect = skill.activeEffect.grantedEffect
 		if model.Personal(skill) then
 			if effect.id == "Frenzy" then add(rows.useFrenzyCharges, effect.name, "On hit") end
+			-- https://poedb.tw/us/Enduring_Cry
+			if effect.id == "EnduringCry" then add(rows.useEnduranceCharges, effect.name, "From Warcry Power") end
 			for _, link in ipairs(skill.effectList) do
 				local id = link.grantedEffect.id
 				if id == "SupportFortify" then
 					-- The link identifies a source even when uptime is unknown.
 					-- https://poedb.tw/us/Fortify_Support
-					add(rows.buffFortification, effect.name, "Linked to Fortify Support")
+					add(rows.buffFortification, effect.name, "Linked to Fortify Support", nil, nil,
+						"Linked to Fortify Support" .. (link.level and " (level " .. link.level .. ")" or ""))
 				elseif id == "SupportPowerChargeOnCritical" then
 					add(rows.usePowerCharges, effect.name, "Power Charge on Critical")
-				elseif id == "SupportArcaneSurge" then
-					add(rows.buffArcaneSurge, effect.name, "Linked to Arcane Surge")
+				elseif id == "SupportArcaneSurge" or id == "SupportLifetap" then
+					-- https://poedb.tw/us/Arcane_Surge_Support  https://poedb.tw/us/Lifetap_Support
+					local row = id == "SupportArcaneSurge" and rows.buffArcaneSurge or rows.buffLifetap
+					add(row, effect.name, "Linked to " .. row.name, nil, nil,
+						"Linked to " .. row.name .. " Support" .. (link.level and " (level " .. link.level .. ")" or ""))
+				elseif id == "SupportNightblade" then
+					add(rows.buffElusive, effect.name, "Linked to Nightblade Support")
 				end
 			end
 		end
@@ -157,7 +249,9 @@ function M.Collect(config, edited)
 	effect("multiplierRage", "Rage", (out.Rage or 0) > 0, out.Rage or 0, out.MaximumRage, "multiplierRage")
 	effect("buffFortification", "Fortification", db:GetCondition("Fortified"), out.FortificationStacks or 0,
 		out.MaximumFortification or db:Override(nil, "MaximumFortification") or db:Sum("BASE", nil, "MaximumFortification"), "overrideFortification")
-	stackSources(build, env, rows)
+	local lines = scan.SourceLines(env)
+	local mods, skills = sourceIndex(env, lines, config.customModLines)
+	stackSources(build, env, rows, lines)
 	ailmentSources(build, env, effect)
 	local skill = env.player.mainSkill
 	local mainName = model.SkillEnabled(skill) and skill.activeEffect.grantedEffect.name
@@ -165,6 +259,14 @@ function M.Collect(config, edited)
 		local stat = element .. "Exposure"
 		local row = effect("conditionEnemy" .. stat, element .. " Exposure", enemy:GetCondition("Has" .. stat))
 		row.exposure = env.enemy.output[stat]
+		if row.exposure then
+			for _, entry in ipairs(enemy:Tabulate("BASE", nil, stat)) do
+				if entry.mod.source == "Config" then row.configExposure = entry.value end
+				if entry.mod.source == env.enemy.output[stat .. "Source"] then
+					row.baseExposure = math.min(row.baseExposure or math.huge, entry.value)
+				end
+			end
+		end
 		add(row, sourceName(build, env.enemy.output[stat .. "Source"]))
 		modifierSources(build, row, enemy, stat)
 		modifierSources(build, row, db, stat .. "Chance", "On hit")
@@ -178,6 +280,22 @@ function M.Collect(config, edited)
 			local name = prefix .. words(condition)
 			local row = rows[var] or effect(var, name, actorDB:GetCondition(condition))
 			modifierSources(build, row, actorDB, spec.flag)
+		end
+	end
+	local lifetap = effect("buffLifetap", "Lifetap", db:GetCondition("Lifetap"))
+	modifierSources(build, lifetap, db, "Condition:Lifetap")
+	-- An available Elusive trigger is distinct from the active buff.
+	-- https://poedb.tw/us/Elusive
+	modifierSources(build, rows.buffElusive, db, "Condition:CanBeElusive")
+	-- CalcOffence sets these enemy conditions when evaluating Elemental Equilibrium.
+	-- https://poedb.tw/us/Elemental_Equilibrium
+	if mainName and not env.configInput.EEIgnoreHitDamage and skill.skillModList:Flag(skill.skillCfg, "ElementalEquilibrium") then
+		for _, element in ipairs({ "Fire", "Cold", "Lightning" }) do
+			local row = rows["enemyConditionHitBy" .. element .. "Damage"]
+			if row.active and (out[element .. "HitAverage"] or 0) > 0 then
+				add(row, mainName, "Hits with " .. element .. " damage")
+				modifierSources(build, row, db, "ElementalEquilibrium")
+			end
 		end
 	end
 	-- CalcPerform sets these conditions directly rather than adding a
@@ -201,12 +319,30 @@ function M.Collect(config, edited)
 		add(rows.conditionEnemyCursed, curse.name, curse.isMark and "Active mark" or "Active curse")
 	end
 	skillSources(env, rows)
+	local set = config.configSets[config.activeConfigSetId]
+	local base = config.configSets[set.autoBaseId]
 	local list = { }
 	for _, row in ipairs(order) do
 		local var = row.var
 		row.configured = not not (config.input[var] and config.input[var] ~= 0)
 		row.edited = edited and (edited(var) or edited(row.amountVar))
-		if row.active or row.configured or row.edited or #row.sources > 0 then
+		row.requested = row.configured and config.input[row.amountVar] or nil
+		if row.requested == 0 then row.requested = nil end
+		-- A manual checkbox can be the only trace of a claim. Keep it
+		-- visible after setup removes it, even with no detected provider.
+		if base and not base.autoActivity and base.input[var] and base.input[var] ~= 0 then
+			local amount = base.input[row.amountVar]
+			row.previous = amount and amount ~= 0 and amount or base.input[var]
+		end
+		if row.active or row.configured or row.edited or row.previous or #row.sources > 0 then
+			for _, source in ipairs(row.sources) do
+				identify(build, source, mods, skills)
+				if source.custom then row.custom = true end
+			end
+			if row.limit then
+				identify(build, row.limit, mods, skills)
+				row.limit.location = (row.limit.location or "") .. "  Maximum only"
+			end
 			if row.exposure then
 				row.value = string.format("%g%%", row.exposure)
 			elseif row.percent then

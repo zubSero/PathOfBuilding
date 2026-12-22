@@ -1,0 +1,312 @@
+-- Path of Building
+--
+-- Explain the current result separately from what a manual setting requests.
+-- Read the last scan's inputs only when they still describe the current setup.
+local M = { }
+local fmt = string.format
+local gold, teal, amber, muted = "^xE9C686", "^x87DAC2", "^xFFC979", "^xB3BABF"
+local function number(n)
+	return tostring(formatRound(n, 2))
+end
+
+local function requested(row, value)
+	if type(value) == "number" then return number(value) .. (row.percent and "%" or "") end
+	if row.amountVar and not row.percent and row.maximum then return "max" end
+	return "On"
+end
+
+local function omission(row)
+	local info, calc, events = row.info, row.calculation, row.events
+	if row.edited and not row.configured then return "Turned off by edit", "An edit turns this off. Use automatic to check it again." end
+	if row.configured then return "Inactive setting", "The setting is on, but PoB applies no effect. Check its requirements in All settings." end
+	if row.saved then return "Saved setup", "The saved setup leaves this out. Update setup checks it against the current build." end
+	if row.noKills then return "Needs a kill", "Boss fight assumes no kills, so this on-kill effect is off." end
+	if info and info.ask then return "Needs confirmation", "Your scan preferences require confirmation before using estimates." end
+	if row.var == "buffFortification" and row.sources[1] and row.sources[1].trigger == "Linked to Fortify Support" then
+		return "Uptime unknown", "The link can grant Fortification. PoB cannot tell how many stacks you keep between hits."
+	end
+	if calc and calc.resource then
+		if calc.paidByShield then return "Mana cost uncertain", "Energy Shield can pay this cost, so the mana spent is uncertain." end
+		if not calc.amount then return "Usage unknown", "PoB cannot tell how often you use this secondary skill." end
+		if calc.amount < calc.threshold then return "Cost too low", "The estimated spending falls short of the support's threshold." end
+	end
+	if calc and calc.cooldown and calc.window and calc.cooldown > calc.window then
+		return "Long cooldown", fmt("The %ss cooldown exceeds the %gs window for regular use.", number(calc.cooldown), calc.window)
+	end
+	if calc and calc.consumes then return "Charges can be spent", "Your build can spend or lose these charges. Confirm the number you keep." end
+	if calc and calc.spending then return "Rage can be spent", "Your build can spend Rage. Confirm the amount you keep." end
+	if calc and calc.frequent == false then return "Rage can decay", "Gains are too far apart to assume that Rage stays up." end
+	if calc and calc.critOnly then return "Critical hits only", "The estimate depends on critical hits. Confirm the effect you maintain." end
+	if events and events.expected < events.threshold then
+		return "Too infrequent", fmt("Auto-configure requires %g expected %s.", events.threshold, calc and (calc.retained or calc.crits) and "gains" or "applications")
+	end
+	if row.activity and row.var == "conditionFullLife" and #row.sources == 0 then
+		return "Full Life uncertain", "PoB cannot tell whether you stay at full Life during combat."
+	end
+	if row.activity and row.var == "conditionLeeching" and #row.sources == 0 then
+		return "Leech uptime unknown", "A source of leech alone cannot establish that you are still leeching at full recovery."
+	end
+	if #row.sources == 0 and not calc then
+		return "No source found", "PoB found no matching source in this build. Check the equipped items, allocated passives and enabled skills."
+	end
+	if info and info.missing then return "Unverified", "A possible source exists, but PoB could not verify it for this build." end
+	if row.activity then return "Uptime unknown", "PoB could not establish reliable uptime for this activity." end
+	return "Off in manual", "This effect is off in the manual setup. Choose an activity to check it."
+end
+
+function M.Describe(row, set, summary)
+	local info = summary[row.var] or summary[row.amountVar]
+	row.info = info
+	row.events = info and info.events
+	row.calculation = info and info.calculation
+	row.activity = set.autoActivity == "maps" and "Mapping" or set.autoActivity == "boss" and "Boss fight" or nil
+	row.estimated = info and info.status == "Estimated" and row.configured
+	local first = row.sources[1]
+	if first and first.condition == "KilledRecently" then
+		row.noKills = not row.active and set.autoActivity == "boss"
+		for _, source in ipairs(row.sources) do
+			if source.condition ~= "KilledRecently" then row.noKills = false break end
+		end
+		row.killed = set.input.conditionKilledRecently
+		row.kills = summary.conditionKilledRecently and summary.conditionKilledRecently.events
+	end
+	local previous = row.previous and requested(row, row.previous)
+	if previous and (not row.active or type(row.previous) == "number" and row.previous ~= row.amount
+		or previous == "max" and row.amount ~= row.maximum) then
+		row.comparison = previous
+	end
+	row.overCap = row.maximum and ((row.requested or 0) > row.maximum or (row.amount or 0) > row.maximum)
+	row.unknown = row.configured and #row.sources == 0 and not row.calculation and (row.amountVar or row.var:match("^buff") or info and info.missing)
+	if not row.active then
+		local reason, why = omission(row)
+		row.why = why
+		if row.activity or row.configured then row.trigger = reason end
+	end
+	row.badge = row.overCap and "Above cap" or row.custom and "Custom" or row.unknown and "Check source"
+		or row.edited and "Edited" or row.comparison and "Manual " .. row.comparison
+		or row.estimated and "Estimated" or row.manual and "Manual" or ""
+	row.attention = row.overCap or row.custom or row.unknown or row.edited or row.comparison
+end
+
+local function explainEstimate(row, line)
+	local calc, events = row.calculation, row.events
+	if not calc then
+		if events and not row.active then
+			line(fmt("About %s applications in %gs.", number(events.expected), events.seconds))
+		end
+		return
+	end
+	if calc.crits and events then
+		line(fmt("%s crits in %gs x %g%% = %s expected gains.", number(calc.crits), events.seconds, calc.chance, number(events.expected)))
+	elseif calc.resource then
+		if calc.amount then
+			line(fmt("About %s %s spent in %gs. Needs %g.", number(calc.amount), calc.resource, calc.window, calc.threshold))
+		else
+			line(fmt("Spend %g %s on %s to gain the buff.", calc.threshold, calc.resource, calc.skill))
+		end
+	elseif row.var == "multiplierRage" then
+		if calc.perHit > 0 then
+			line(fmt("%s eligible hits/s, up to one gain every %gs.", number(calc.hits), calc.interval))
+		end
+		if calc.regen > 0 then line(fmt("Includes %s Rage/s from regeneration.", number(calc.regen))) end
+		local total = calc.minimum + calc.rate * calc.seconds
+		local start = calc.minimum > 0 and (number(calc.minimum) .. " + ") or ""
+		if calc.regen == 0 and calc.perHit > 0 then
+			line(fmt("%s%s Rage x %s gains/s x %gs = %s Rage.", start, number(calc.perHit), number(math.min(calc.hits, 1 / calc.interval)), calc.seconds, number(total)))
+		else
+			line(fmt("%s%s Rage/s x %gs = %s Rage.", start, number(calc.rate), calc.seconds, number(total)))
+		end
+		if row.maximum and total > row.maximum then
+			line(fmt("Capped at %g Rage.", row.maximum))
+		elseif total % 1 ~= 0 and total >= 1 then
+			line(fmt("Rounded down to %g Rage.", math.floor(total + 1e-8)))
+		end
+	elseif calc.retained then
+		if calc.onBlock and calc.blocks and calc.rate == calc.blocks * calc.onBlock then
+			line(fmt("%s blocks in %gs x %g%% = %s expected gains.", number(calc.blocks * calc.seconds), calc.seconds, calc.onBlock * 100, number(calc.rate * calc.seconds)))
+		elseif calc.rate > 0 then
+			line(fmt("About %s gains in %gs. Charges last %gs.", number(calc.rate * calc.seconds), calc.seconds, calc.duration))
+		end
+		if calc.burst then line(fmt("The warcry grants %g per use.", calc.burst)) end
+		if calc.loseAtMax then line("Reaching the maximum removes these charges.") end
+		if row.active and row.estimated and not row.edited then line(fmt("PoB expects to keep %g charges.", calc.retained)) end
+	elseif calc.effect then
+		if calc.damage and calc.threshold then
+			line(fmt("%s damage against an ailment threshold of %s.", formatNumSep(fmt("%.0f", calc.damage)), formatNumSep(fmt("%.0f", calc.threshold))))
+		end
+		local raw = calc.unclamped
+		if row.maximum and raw and raw > row.maximum and calc.effect == row.maximum then
+			line(fmt("%s%% %s effect, capped at %g%%.", number(raw), row.name, calc.effect))
+		elseif raw and raw > calc.effect and number(raw) ~= number(calc.effect) then
+			line(fmt("%s%% %s effect, rounded down to %g%%.", number(raw), row.name, calc.effect))
+		elseif raw and raw < calc.effect then
+			line(fmt("The minimum raises %s to %g%%.", row.name, calc.effect))
+		else
+			line(fmt("Estimated %s effect is %g%%.", row.name, calc.effect))
+		end
+		if events then line(fmt("About %s applications in %gs.", number(events.expected), events.seconds)) end
+	end
+end
+
+local function explainResult(row, line)
+	local first = row.sources[1]
+	if row.exposure then
+		if row.configExposure and row.baseExposure and row.baseExposure < row.configExposure then
+			line(fmt("The strongest Exposure wins. The configured %g%% does not stack with %g%%.", row.configExposure, row.baseExposure))
+		end
+		line(fmt("PoB applies %s to the enemy's %s.", row.value, row.name:gsub(" Exposure$", " Resistance")))
+	elseif row.active and first and first.condition == "KilledRecently" and row.killed and not row.amountVar and not row.configured then
+		if row.kills then
+			line(fmt("Mapping assumes %s kills in %gs.", number(row.kills.expected), row.kills.seconds))
+		end
+		line("Killed Recently activates this effect in PoB.")
+		if row.events and row.events.expected < row.events.threshold then
+			line(fmt("About %s activations in %gs. Uptime can vary.", number(row.events.expected), row.events.seconds), amber)
+		end
+	elseif row.active and not row.configured then
+		line("PoB counts this directly, even with its setting off.")
+	elseif row.active and row.percent and (row.manual or row.edited) and row.requested then
+		line(fmt("The configured effect is %g%%.", row.requested))
+		if first and first.trigger and first.trigger:find("chance on hit", 1, true) then
+			line("The chance on hit controls how often it applies.")
+		end
+	end
+	if row.custom then
+		line("Check the custom group before comparing builds.", amber)
+	elseif row.active and row.unknown then
+		line("The setting is on. PoB found no matching source in this build.", amber)
+	elseif row.active and (row.manual or row.edited) and row.amountVar and not row.requested then
+		line(row.percent and "PoB uses the configured default effect." or "With no amount entered, PoB uses the maximum.")
+	end
+	if row.why then line(row.why, amber) end
+end
+
+-- Use the same source artwork for the small label and the expanded tip.
+local visceraLeft, visceraRight
+function M.DrawIcon(source, x, y, size)
+	SetDrawColor(1, 1, 1)
+	if source.sprite then
+		DrawImage(source.sprite.handle, x, y, size, size, unpack(source.sprite))
+	elseif source.icon then
+		DrawImage(source.icon, x, y, size, size)
+	elseif source.viscera then
+		-- Viscera have no slot silhouette. Use both ends of PoB's Viscera frame.
+		if not visceraLeft then
+			visceraLeft, visceraRight = NewImageHandle(), NewImageHandle()
+			visceraLeft:Load("Assets/itemsheadervisceraleft.png")
+			visceraRight:Load("Assets/itemsheadervisceraright.png")
+		end
+		DrawImage(visceraLeft, x, y, size / 2, size, 0, 0, 0.5, 1)
+		DrawImage(visceraRight, x + size / 2, y, size / 2, size, 0.5, 0, 1, 1)
+	else
+		return false
+	end
+	return true
+end
+
+local function addSource(tooltip, source, width)
+	-- Reserve two lines alongside the icon, using the native tooltip's
+	-- measured line bounds for the final position after wrapping.
+	local icon = source.sprite or source.icon or source.viscera
+	local prefix = icon and string.rep(" ", math.ceil(40 / math.max(1, DrawStringWidth(15, "VAR", " ")))) or ""
+	local textWidth = width - DrawStringWidth(15, "VAR", prefix)
+	local function field(text, colour)
+		for _, part in ipairs(main:WrapString(text, 15, textWidth)) do
+			-- A group title or item name can contain a single very long word.
+			if DrawStringWidth(15, "VAR", part) > textWidth then
+				local last = DrawStringCursorIndex(15, "VAR", part, textWidth - DrawStringWidth(15, "VAR", "..."), 0)
+				part = part:sub(1, last - 1) .. "..."
+			end
+			tooltip:AddLine(15, prefix .. colour .. part)
+		end
+	end
+	local first = #tooltip.lines + 1
+	local name = StripEscapes(source.name):gsub("%s+", " ")
+	local location = source.location and StripEscapes(source.location):gsub("%s+", " ")
+	local detail = source.detail or source.trigger
+	if detail and location then name = name .. "    " .. muted .. location end
+	field(name, source.colour or gold)
+	if detail or location then field(StripEscapes(detail or location), detail and "^xC7D5E4" or muted) end
+	if icon then
+		local data = tooltip.lines[first]
+		if #tooltip.lines == first then tooltip:AddLine(15, " ") end
+		data.source = source
+	end
+end
+
+function M.Fill(tooltip, row, width)
+	if not tooltip:CheckForUpdate(row, width) then return end
+	local function line(text, colour)
+		for _, part in ipairs(main:WrapString(text, 15, width)) do tooltip:AddLine(15, (colour or "^7") .. part) end
+	end
+	local basis = row.edited and "Edited" or row.manual and "Manual" or row.saved and "Saved"
+		or not row.active and "Not counted" or row.estimated and "Estimated" or "Calculated by PoB"
+	line(row.name .. "   " .. (row.active and teal or amber) .. row.value .. (row.percent and " effect" or "") .. "    " .. muted .. basis, gold)
+	if row.comparison then
+		local old = row.comparison == "max" and ("maximum (" .. row.maximum .. ")") or row.comparison
+		line("Manual   " .. old .. "      " .. row.activity .. "   " .. row.value, amber)
+	end
+	if row.maximum then
+		local suffix = row.percent and "%" or ""
+		if row.comparison and type(row.previous) == "number" and row.previous > row.maximum then
+			line(fmt("Manual requests %g%s, above the current maximum of %g%s.", row.previous, suffix, row.maximum, suffix), amber)
+		elseif row.overCap then
+			line(fmt("The configured %g%s exceeds the maximum of %g%s.", row.requested or row.amount, suffix, row.maximum, suffix), amber)
+		end
+	end
+	if #row.sources > 0 or row.limit then
+		for i, source in ipairs(row.sources) do
+			if i > 3 then
+				line(fmt("Click to see all %d sources.", #row.sources), muted)
+				break
+			end
+			tooltip:AddSeparator(7)
+			addSource(tooltip, source, width)
+		end
+		if row.limit then
+			tooltip:AddSeparator(7)
+			addSource(tooltip, row.limit, width)
+		end
+		if row.minimum then line(fmt("This build has a minimum of %g.", row.minimum), muted) end
+	end
+	tooltip:AddSeparator(7)
+	if row.edited and row.calculation then line("Automatic estimate", muted) end
+	explainEstimate(row, line)
+	explainResult(row, line)
+	if row.edited then
+		line("Your edit stays in this setup. Click to restore the estimate.", muted)
+	elseif row.saved and row.active then
+		line("Update setup to check the saved value against this build.", muted)
+	elseif row.manual and row.active and row.var == "buffFortification" then
+		line("Check how many stacks you keep in combat.", muted)
+	elseif row.previous and not row.active and #row.sources == 0 then
+		line("Choose Use manual to restore your original settings.", muted)
+	elseif not row.active and not row.configured and not row.saved then
+		line(row.amountVar and "Click to enter the amount you can maintain." or "Click to change this assumption.", muted)
+	end
+end
+
+function M.Draw(tooltip, row, x, y, vp)
+	M.Fill(tooltip, row, math.min(418, vp.width - 26))
+	local width, height = tooltip:GetSize()
+	local right, bottom = vp.x + vp.width, vp.y + vp.height
+	local tx, ty = x + row.width + 6, y
+	if tx + width > right then tx = x - width - 6 end
+	-- Prefer the adjacent column. In one column leave the hovered
+	-- card visible by placing the tip above or below it.
+	if tx < vp.x then
+		tx = math.max(vp.x, math.min(right - width, x))
+		ty = y + row.height + 5 + height <= bottom and y + row.height + 5 or y - height - 5
+	end
+	ty = math.max(vp.y, math.min(bottom - height, ty))
+	SetDrawColor(0.06, 0.06, 0.06)
+	DrawImage(nil, tx, ty, width, height)
+	tooltip:Draw(tx, ty, nil, nil, vp)
+	for _, data in ipairs(tooltip.lines) do
+		if data.source and data.bounds then
+			M.DrawIcon(data.source, data.bounds.x, data.bounds.y + 1, 32)
+		end
+	end
+end
+
+return M

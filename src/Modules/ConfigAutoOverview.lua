@@ -3,6 +3,7 @@
 -- Configuration opens on the effects of the current build. The complete
 -- form keeps its own focus, input handling, search text and scroll position.
 local sources = require("Modules.ConfigAutoSources")
+local effectTooltip = require("Modules.ConfigEffectTooltip")
 local model = require("Modules.ConfigAutoModel")
 local M = { }
 local gold = "^xE9C686"
@@ -11,9 +12,10 @@ local muted = "^xB3B3B3"
 local function sourceText(row)
 	local first = row.sources[1]
 	if first then
-		return first.name .. (#row.sources > 1 and (" +" .. (#row.sources - 1)) or "")
+		return StripEscapes(first.name):gsub("%s+", " ") .. (#row.sources > 1 and (" +" .. (#row.sources - 1)) or "")
 	end
-	return row.configured and "No source identified" or "Build"
+	if row.previous and not row.active then return "Manual setting" end
+	return row.configured and "Configuration" or "Build"
 end
 
 local function explanation(row)
@@ -23,20 +25,16 @@ local function explanation(row)
 	end
 	if row.limitSource then table.insert(lines, "Maximum raised by " .. row.limitSource .. ".") end
 	if row.minimum then table.insert(lines, "This build has a minimum of " .. row.minimum .. ".") end
-	if row.gains and not row.active and not row.edited then
-		table.insert(lines, string.format("PoB expects %.1f charge gains in %gs.", row.gains.expected, row.gains.seconds))
+	if row.events and not row.active and not row.edited and row.calculation and row.calculation.retained then
+		table.insert(lines, string.format("PoB expects %.2f charge gains in %gs.", row.events.expected, row.events.seconds))
 	end
 	if row.exposure then table.insert(lines, row.value .. " to the enemy's " .. row.name:gsub(" Exposure$", " Resistance.")) end
 	if row.edited and row.active and not row.configured then
 		table.insert(lines, "PoB still includes the effect with this setting off.")
 	elseif row.edited then
 		table.insert(lines, "Update setup keeps your edit.")
-	elseif row.saved and not row.active then
-		table.insert(lines, "This saved setup leaves it out. Update to check your build.")
-	elseif row.var == "buffFortification" and not row.active then
-		table.insert(lines, "Enter the number of stacks you can maintain.")
-	elseif row.noKills then
-		table.insert(lines, "Boss fights assume no kills.")
+	elseif row.why then
+		table.insert(lines, row.why)
 	elseif row.percent and row.estimated then
 		table.insert(lines, row.value .. " is the estimated strength of " .. row.name .. " on this enemy.")
 	elseif row.active and not row.configured then
@@ -46,10 +44,6 @@ local function explanation(row)
 		else
 			table.insert(lines, "PoB includes this without a manual setting.")
 		end
-	elseif row.configured and not row.active then
-		table.insert(lines, "The setting is on, but the calculation does not include it.")
-	elseif not row.active then
-		table.insert(lines, "Only include it if you can keep it up.")
 	end
 	if #lines == 0 then table.insert(lines, "This effect is set in Configuration.") end
 	return table.concat(lines, "\n")
@@ -126,7 +120,8 @@ local function setRows(view, config)
 	local build, set = config.build, config.configSets[config.activeConfigSetId]
 	local state = config.autoSetupCache[set]
 	if build.buildFlag then return end
-	if view.revision == build.outputRevision and view.set == set and view.state == state and view.summary == (state and state.summary) then return end
+	local current = state and not state.outdated and not state.failed and not config.autoSetupPending and state.summary
+	if view.revision == build.outputRevision and view.set == set and view.state == state and view.summary == current then return end
 	local selection = list.list[list.selIndex] and list.list[list.selIndex].var
 	local baseline = state and state.baseline
 	local function edited(var)
@@ -135,24 +130,22 @@ local function setRows(view, config)
 		return set.autoOverrides and set.autoOverrides[var] ~= nil
 	end
 	local summary = { }
-	for _, entry in ipairs(state and not state.outdated and state.summary or { }) do summary[entry.var] = entry end
+	for _, entry in ipairs(current or { }) do summary[entry.var] = entry end
+	view.custom = config.customModLines
 	list.list = sources.Collect(config, edited)
 	list.selIndex = nil
 	for index, row in ipairs(list.list) do
-		local info = summary[row.var] or summary[row.amountVar]
-		row.estimated = info and info.status == "Estimated" and row.configured
-		row.gains = info and info.gains
-		row.saved = state and state.loaded and not state.summary
+		row.saved = set.autoActivity and not current
 		row.manual = row.configured and not set.autoActivity
 		row.source = sourceText(row)
 		local first = row.sources[1]
-		row.noKills = not row.active and set.autoActivity == "boss" and #row.sources == 1 and first.condition == "KilledRecently"
-		row.trigger = row.noKills and "Needs a kill" or first and first.trigger or row.active and not row.configured and "Calculated by PoB"
+		row.trigger = first and first.trigger or row.active and not row.configured and "Calculated by PoB"
 			or row.configured and "Set in Configuration" or "Conditional"
+		effectTooltip.Describe(row, set, summary)
 		if selection == row.var then list.selIndex = index end
 	end
 	if view.set ~= set then list.scrollBar:SetOffset(0) end
-	view.revision, view.set, view.state, view.summary = build.outputRevision, set, state, state and state.summary
+	view.revision, view.set, view.state, view.summary = build.outputRevision, set, state, current
 end
 
 function M.New(config, ui)
@@ -181,6 +174,25 @@ function M.New(config, ui)
 		view:ShowSettings()
 	end)
 	controls.settings.tooltipText = "Open all settings for this config set. Ctrl+F searches them."
+	controls.custom = new("ButtonControl"):ButtonControl(anchor, { 0, 0, 176, 24 }, function()
+		return gold .. "Custom modifiers (" .. #(view.custom or { }) .. ")"
+	end, function()
+		view:ShowSettings()
+		config.customSection.collapsed = false
+		view.focusCustom = true
+	end)
+	controls.custom.shown = function() return view.custom ~= nil end
+	controls.custom.tooltipFunc = function(tooltip)
+		if not tooltip:CheckForUpdate(view.custom, config.width) then return end
+		local width = math.min(418, config.width - 26)
+		tooltip:AddLine(16, gold .. "Custom modifiers")
+		ui.AddWrappedTooltip(tooltip, "Auto-configure keeps these entries. Check them when comparing builds.", 15, width)
+		tooltip:AddSeparator(7)
+		for i, line in ipairs(view.custom) do
+			if i > 3 then tooltip:AddLine(15, muted .. "Click to review all entries.") break end
+			ui.AddWrappedTooltip(tooltip, line.text, 15, width)
+		end
+	end
 	local function selectActivity(key)
 		local set = ui.Active(config)
 		local update = set and set.autoActivity == key
@@ -217,11 +229,6 @@ function M.New(config, ui)
 		if not config.build.buildFlag and not config.autoSetupPending then M.OpenEffect(config, ui, row) end
 	end)
 	controls.effects, controls.scrollBar = list, list.scrollBar
-	list.tooltipFunc = function(tooltip, row)
-		tooltip:Clear()
-		tooltip:AddLine(16, gold .. row.name .. "   " .. row.value)
-		ui.AddWrappedTooltip(tooltip, explanation(row), 14, 380)
-	end
 
 	-- Only the effect list scrolls. In All settings, reserve a separate strip
 	-- for the way back so a scrolled form cannot intercept its clicks.
@@ -246,13 +253,17 @@ function M.New(config, ui)
 		local x = vp.x + math.floor((vp.width - width) / 2)
 		local y = vp.y + (short and 12 or 28)
 		panel.x, panel.y, panel.width = x, y, width
+		setRows(self, config)
 		controls.settings.x = width - controls.settings.width
+		local extra = self.custom and width < 482 and 30 or 0
+		controls.custom.x, controls.custom.y = extra > 0 and 0 or width - 314, extra > 0 and 56 or 0
+		controls.maps.y, controls.boss.y = 58 + extra, 58 + extra
 		local choiceWidth = math.floor((width - 12) / 2)
 		local choiceHeight = short and 60 or 74
 		controls.maps.width, controls.boss.width = choiceWidth, choiceWidth
 		controls.maps.height, controls.boss.height = choiceHeight, choiceHeight
 		controls.boss.x = choiceWidth + 12
-		local barY = choiceHeight + (short and 66 or 78)
+		local barY = choiceHeight + (short and 66 or 78) + extra
 		controls.details.x, controls.details.y = width - 90, barY
 		controls.update.x, controls.update.y = width - 232, barY
 		controls.manual.x, controls.manual.y = width - 352, barY
@@ -264,7 +275,6 @@ function M.New(config, ui)
 		end
 		controls.manual.label = width < 356 and "Manual" or "Use manual"
 		list.y = barY + (short and 30 or 42)
-		setRows(self, config)
 		list.shown = #list.list > 0
 		list:Layout(width, math.max(48, vp.y + vp.height - y - list.y - 10))
 		self:ProcessControlsInput(events, vp)

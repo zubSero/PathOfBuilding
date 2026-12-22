@@ -750,9 +750,20 @@ function M.OpenDetails(config)
 		t_insert(rows, { var = "customModsList", label = "Custom modifiers", status = "Edited", value = "Local",
 			reason = "Update setup keeps the modifier groups you edited in this setup." })
 	end
-	local order = { Outdated = 1, Edited = 2, Activity = 3, Estimated = 4, Calculated = 5, ["Left out"] = 7 }
+	-- Compare the two sets, including settings without an effect card.
+	-- A calculated effect can still be active with its checkbox cleared.
+	for _, row in ipairs(rows) do
+		if optionsByName[row.var] then
+			row.manual = scanner.SetupValueLabel(row.var, base.input, base.placeholder)
+			row.changed = base.input[row.var] ~= nil and row.manual ~= row.value
+				and row.status ~= "Calculated" and row.var ~= "enemyIsBoss"
+		end
+	end
+	local order = { Outdated = 1, Edited = 2, Activity = 3, Estimated = 5, Calculated = 6, ["Left out"] = 8 }
 	table.sort(rows, function(a, b)
-		local first, second = order[a.status] or 6, order[b.status] or 6
+		local first, second = order[a.status] or 7, order[b.status] or 7
+		if a.changed then first = math.min(first, 4) end
+		if b.changed then second = math.min(second, 4) end
 		if first ~= second then return first < second end
 		return a.label < b.label
 	end)
@@ -764,26 +775,34 @@ function M.OpenDetails(config)
 	controls.intro = new("LabelControl"):LabelControl(anchor, { 12, 14, 0, 16 }, not set and "Choose Mapping or Boss fight to create a separate setup."
 		or not (state and state.summary) and colorCodes.WARNING .. "Scan failed. Your saved setup is unchanged. Try Update setup."
 		or state and state.outdated and colorCodes.WARNING .. "A fresh scan found changes. Use Update setup to keep your edits."
-		or #rows > 0 and "Hover a setting to see why."
+		or #rows > 0 and "Compare with your manual setup. Hover a setting to see why it changed."
 		or "PoB used the standard settings.")
 	controls.list = new("ListControl"):ListControl(anchor, { 12, 42, 576, listHeight }, 22, "VERTICAL", false, rows)
-	controls.list.colList = { { width = 342, label = "Setting" }, { width = 120, label = "Value" }, { width = 94, label = "Basis" } }
+	controls.list.colList = { { width = 258, label = "Setting" }, { width = 102, label = "Manual input" },
+		{ width = 102, label = "Now" }, { width = 94, label = "Basis" } }
 	controls.list.colLabels = true
 	controls.list.showRowSeparators = true
 	controls.list.OnAnyKeyDown = closeListOnEscape
 	function controls.list:GetRowValue(column, _, row)
 		if column == 1 then return row.label end
-		if column == 2 then
+		if column == 2 or column == 3 then
+			local value = column == 2 and (row.manual or "") or row.value
 			if row.var == "enemyIsBoss" then
-				return ({ None = "Regular", Pinnacle = "Pinnacle", Uber = "Uber Pinnacle" })[set.input.enemyIsBoss] or row.value
+				local target = (column == 2 and base or set).input.enemyIsBoss
+				return ({ None = "Regular", Pinnacle = "Pinnacle", Uber = "Uber Pinnacle" })[target] or value
 			end
-			return row.value
+			return column == 2 and row.changed and "^xEDBE74" .. value or value
 		end
 		return row.status == "Estimated" and colorCodes.WARNING .. row.status or row.status == "Left out" and "^8" .. row.status
 			or row.status == "Outdated" and colorCodes.NEGATIVE .. row.status or colorCodes.SHAPER .. row.status
 	end
 	function controls.list:AddValueTooltip(tooltip, _, row)
 		tooltip:Clear()
+		M.AddWrappedTooltip(tooltip, row.label, 16, 480)
+		if row.manual and row.manual ~= row.value then
+			M.AddWrappedTooltip(tooltip, "Manual input   " .. row.manual .. "      Now   " .. row.value, 14, 480)
+		end
+		tooltip:AddSeparator(6)
 		M.AddWrappedTooltip(tooltip, row.reason, 14, 480)
 	end
 	controls.list.shown = #rows > 0

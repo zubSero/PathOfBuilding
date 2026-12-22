@@ -1218,6 +1218,10 @@ function ConfigTabClass:Draw(viewPort, inputEvents)
 
 	self.controls.scrollBar.height = viewPort.height
 	self.controls.scrollBar:SetContentDimension(maxColY + 58, viewPort.height)
+	if self.setupView.focusCustom then
+		self.setupView.focusCustom = nil
+		self.controls.scrollBar:SetOffset(self.customSection.y + 4)
+	end
 	self.controls.sectionAnchor.y = 20 - self.controls.scrollBar.offset
 
 	-- Marker statuses are shared by everything drawn in this pass only
@@ -1271,46 +1275,31 @@ function ConfigTabClass:BuildModList()
 		end
 	end
 
-	-- Apply Custom Modifier groups
-	local customModsList = self.configSets[self.activeConfigSetId].customModsList
-	local hasBlockText = false
-	if customModsList then
-		for _, block in ipairs(customModsList) do
-			if block.enabled ~= false and block.text and #block.text > 0 then
-				hasBlockText = true
-				for line in block.text:gmatch("([^\n]*)\n?") do
-					local strippedLine = StripEscapes(line):match("^%s*(.-)%s*$")
-					local mods, extra = modLib.parseMod(strippedLine)
-					if mods and not extra then
-						local source = "Custom:" .. (block.title or "Default")
-						for i = 1, #mods do
-							local mod = mods[i]
-							if mod then
-								mod = modLib.setSource(mod, source)
-								modList:AddMod(mod)
-							end
-						end
-					end
+	-- Keep the accepted lines with their real sources for the setup overview.
+	-- The same parser handles grouped and legacy custom modifiers.
+	self.customModLines = nil
+	local function applyCustomMods(text, source)
+		for line in text:gmatch("([^\n]*)\n?") do
+			local strippedLine = StripEscapes(line):match("^%s*(.-)%s*$")
+			local mods, extra = modLib.parseMod(strippedLine)
+			if mods and not extra and #mods > 0 then
+				for i = 1, #mods do
+					if mods[i] then modList:AddMod(modLib.setSource(mods[i], source)) end
 				end
+				self.customModLines = self.customModLines or { }
+				t_insert(self.customModLines, { text = strippedLine, mods = mods })
 			end
 		end
 	end
-	-- Fallback for tests/headless
-	if not hasBlockText and input.customMods and #input.customMods > 0 then
-		for line in input.customMods:gmatch("([^\n]*)\n?") do
-			local strippedLine = StripEscapes(line):match("^%s*(.-)%s*$")
-			local mods, extra = modLib.parseMod(strippedLine)
-			if mods and not extra then
-				local source = "Custom"
-				for i = 1, #mods do
-					local mod = mods[i]
-					if mod then
-						mod = modLib.setSource(mod, source)
-						modList:AddMod(mod)
-					end
-				end
-			end
+	local hasBlockText = false
+	for _, block in ipairs(self.configSets[self.activeConfigSetId].customModsList or { }) do
+		if block.enabled ~= false and block.text and #block.text > 0 then
+			hasBlockText = true
+			applyCustomMods(block.text, "Custom:" .. (block.title or "Default"))
 		end
+	end
+	if not hasBlockText and input.customMods and #input.customMods > 0 then
+		applyCustomMods(input.customMods, "Custom")
 	end
 end
 

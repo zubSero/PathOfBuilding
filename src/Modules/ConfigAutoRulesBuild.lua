@@ -262,6 +262,15 @@ function Advanced.Detect(context)
 					reason = reason .. " Its source is the travel skill " .. travelName .. ", reused before its area expires."
 				end
 				if usesEstimate then
+					-- The combined estimate uses the best hand. Read its hit and
+					-- threshold together instead of combining the inputs separately.
+					local key = ailment .. "HitEffectEstimate"
+					local hand = output.MainHand and output.MainHand[key] == estimate and output.MainHand
+						or output.OffHand and output.OffHand[key] == estimate and output.OffHand or output
+					assumption.calculation = {
+						damage = hand[ailment .. "EstimateDamage"], threshold = hand[ailment .. "EstimateThreshold"],
+						unclamped = hand[ailment .. "EstimateBeforeLimits"], effect = estimate, critOnly = critOnly,
+					}
 					reason = reason .. (guaranteed > 0 and "\n" or "") .. "Main damage source: " .. name .. ". PoB estimates " .. estimate .. "% "
 						.. ailment:lower()
 						.. " from your damage and its threshold."

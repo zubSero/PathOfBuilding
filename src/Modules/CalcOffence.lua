@@ -5500,6 +5500,11 @@ function calcs.offence(env, actor, activeSkill)
 						-- Auto-configure scans read the existing threshold calculation as an estimate,
 						-- independently of the manual enemy-ailment checkboxes.
 						local estimate = enemyThreshold > 0 and val.effect(damage, output[ailment.."EffectMod"]) or 0
+						-- Keep the inputs with this hit. The overview must explain the same
+						-- hand as the winning estimate, even when the other hand hits harder.
+						output[ailment.."EstimateDamage"] = damage
+						output[ailment.."EstimateThreshold"] = enemyThreshold
+						output[ailment.."EstimateBeforeLimits"] = estimate
 						estimate = m_max(estimate, skillModList:Sum("BASE", cfg, ailment.."Minimum") * output[ailment.."EffectMod"])
 						local maximumEffect = globalOutput["Maximum"..ailment] or ailmentData[ailment].max
 						local precisionScale = 10 ^ ailmentData[ailment].precision

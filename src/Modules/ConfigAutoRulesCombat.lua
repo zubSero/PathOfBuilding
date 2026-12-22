@@ -424,8 +424,9 @@ function Mechanics.ChargeGeneration(context)
 	for name, rate in pairs(rates) do
 		rates[name] = math.min(rate, hits) + (onKill[name] or 0) * policy.KillRate(context, "player")
 	end
+	local blocks
 	if next(onBlock) then
-		local blocks = policy.Incoming(context.settings, out, context.env.configInput.enemyDamageType).blockRate
+		blocks = policy.Incoming(context.settings, out, context.env.configInput.enemyDamageType).blockRate
 		for name, chance in pairs(onBlock) do
 			add(name, blocks * chance, string.format("%.2f blocks/s with %.1f%% chance per block.", blocks, chance * 100))
 		end
@@ -449,7 +450,7 @@ function Mechanics.ChargeGeneration(context)
 			end
 		end
 	end
-	return rates, reasons, losses, lossesAtMaximum, bursts
+	return rates, reasons, losses, lossesAtMaximum, bursts, blocks, onBlock
 end
 
 function Mechanics.Detect(context)
@@ -470,15 +471,16 @@ function Mechanics.Detect(context)
 		return used
 	end
 	local active = model.ActiveSkills(env)
-	local function stacks(var, amount, reason, review, requires)
+	local function stacks(var, amount, reason, review, requires, calculation)
 		if amount <= 0 or not context.options[var] then return end
 		local belowOne
 		amount, review, belowOne = model.Count(amount, review)
 		if belowOne then reason = reason .. "\nLess than one stack is expected; confirm it." end
-		emit(var, reason, review, countLabel(context, var, amount),
-			amount, requires, policy.Scenario("The source keeps applying during the fight."))
+		local assumption = policy.Scenario("The source keeps applying during the fight.")
+		assumption.calculation = calculation
+		emit(var, reason, review, countLabel(context, var, amount), amount, requires, assumption)
 	end
-	local chargeRates, chargeReasons, losses, lossesAtMaximum, chargeBursts = Mechanics.ChargeGeneration(context)
+	local chargeRates, chargeReasons, losses, lossesAtMaximum, chargeBursts, blocks, onBlock = Mechanics.ChargeGeneration(context)
 	local rageHitAmount, rageCritAmount, rageHitInterval, corrosionChance = 0, 0, 0.5, 0
 	local rageReasons = { }
 	for _, line in ipairs(context.lines) do
@@ -538,6 +540,12 @@ function Mechanics.Detect(context)
 			end
 			assumption.applyTogether = { "override" .. charge .. "Charges" }
 			assumption.chargeCount = { kind = charge, value = amount }
+			assumption.calculation = {
+				seconds = seconds, rate = rate, minimum = minimum, retained = math.min(retainedCap, minimum + generated),
+				blocks = blocks, onBlock = onBlock[charge], consumes = consumes, burst = burst and burst.perEvent,
+				loseAtMax = lossesAtMaximum[charge], duration = duration,
+				cooldown = assumption.rule == "skill-use" and assumption.cooldown or nil, window = assumption.window,
+			}
 			local label = string.format("Use %g %s Charge%s", amount, charge, amount == 1 and "" or "s")
 			emit("use" .. charge .. "Charges", reason, review, label, nil, nil, assumption)
 			emit("override" .. charge .. "Charges", reason, review, charge .. " Charges: " .. amount, amount, { "use" .. charge .. "Charges" }, assumption)
@@ -573,7 +581,10 @@ function Mechanics.Detect(context)
 		stacks("multiplierRage", amount,
 			table.concat(rageReasons, "\n")
 				.. string.format("\nGeneration %.2f Rage/s for %gs; minimum %g, maximum %g; once per %.2fs on hit.", rageRate, seconds,
-					rageMinimum, rageCap, rageHitInterval), review)
+					rageMinimum, rageCap, rageHitInterval), review, nil, {
+				seconds = seconds, rate = rageRate, minimum = rageMinimum, interval = rageHitInterval,
+				hits = rageHitRate, perHit = ragePerHit, regen = rageRegen, spending = spendingRage, frequent = frequent,
+			})
 	end
 
 	if ownHit then

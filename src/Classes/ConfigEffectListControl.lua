@@ -3,6 +3,7 @@
 -- Configuration effect groups. The grid scrolls independently of the
 -- activity buttons. A tile opens its explanation and any native edit.
 local m_floor, m_max, m_min = math.floor, math.max, math.min
+local effectTooltip = require("Modules.ConfigEffectTooltip")
 local EffectList = newClass("ConfigEffectListControl", "Control", "TooltipHost")
 
 -- Use locally loaded tree art as category symbols. The name underneath
@@ -52,15 +53,19 @@ local function drawEffect(tree, x, y, w, h, row, hover)
 	art(tree, icons[row.var] or "ElementalDominion2", ix, iy, icon)
 	local left, right = ix + icon + 12, x + w - 14
 	local width = right - left
-	local valueWidth = DrawStringWidth(18, "VAR", row.value)
+	local value = row.value .. (row.percent and " effect" or "")
+	local valueWidth = DrawStringWidth(18, "VAR", value)
 	text(left, top + 8, 18, "^7" .. row.name, width - valueWidth - 10)
-	DrawString(right, top + 8, "RIGHT_X", 18, "VAR", tint .. row.value)
-	local label = row.edited and "Edited" or row.estimated and "Estimated" or row.manual and "Manual" or ""
+	DrawString(right, top + 8, "RIGHT_X", 18, "VAR", tint .. value)
+	local label = row.badge
 	local labelWidth = DrawStringWidth(14, "VAR", label)
 	local meter = row.amount and row.maximum and row.maximum > 0 and not row.percent
-	text(left, top + 30, 16, "^xD7C8B3" .. row.source, width - (meter and 76 or 0))
+	local sourceWidth = width - (meter and 76 or 0)
+	local icon = sourceWidth >= 148 and row.sources[1] and effectTooltip.DrawIcon(row.sources[1], left, top + 30, 16)
+	local offset = icon and 21 or 0
+	text(left + offset, top + 30, 16, "^xD7C8B3" .. row.source, sourceWidth - offset)
 	text(left, top + 50, 14, "^xAAAFB3" .. row.trigger, width - labelWidth - 8)
-	DrawString(right, top + 50, "RIGHT_X", 14, "VAR", (row.edited and "^xEDBE74" or "^xB6C5CE") .. label)
+	DrawString(right, top + 50, "RIGHT_X", 14, "VAR", (row.attention and "^xEDBE74" or "^xB6C5CE") .. label)
 	if meter then
 		local steps = row.maximum <= 10 and row.maximum or 1
 		local size = m_floor(64 / steps)
@@ -93,7 +98,7 @@ function EffectList:Layout(width, height)
 	for _, row in ipairs(self.list) do
 		if not group or group.active ~= row.active then
 			if group then y = y + 12 end
-			group = { active = row.active, y = y, size = 0 }
+			group = { active = row.active, y = y, size = 0, manual = 0 }
 			table.insert(self.groups, group)
 			y = y + 32
 		end
@@ -101,6 +106,7 @@ function EffectList:Layout(width, height)
 		if row.column == 0 then y = y + cardHeight + gap end
 		row.y, row.height = y - cardHeight - gap, cardHeight
 		group.size = group.size + 1
+		if row.previous then group.manual = group.manual + 1 end
 	end
 	local bar = self.scrollBar
 	bar.height = height
@@ -136,9 +142,10 @@ function EffectList:Draw(viewPort, noTooltip)
 		local w = DrawStringWidth(18, "VAR", label)
 		text(0, group.y - top + 3, 18, (group.active and "^x87DAC2" or "^xE9C686") .. label, self.contentWidth)
 		local right = self.contentWidth
-		if group == self.groups[1] and right > 404 then
-			local hint = "Click an effect to inspect or change it"
-			DrawString(right, group.y - top + 5, "RIGHT_X", 14, "VAR", "^xB3B3B3" .. hint)
+		local hint = not group.active and group.manual > 0 and group.manual .. " enabled in manual"
+			or group == self.groups[1] and "Hover for details. Click to inspect or edit."
+		if hint and right > w + DrawStringWidth(14, "VAR", hint) + 32 then
+			DrawString(right, group.y - top + 5, "RIGHT_X", 14, "VAR", (group.active and "^xB3B3B3" or "^xEDBE74") .. hint)
 			right = right - DrawStringWidth(14, "VAR", hint) - 12
 		end
 		SetDrawColor(0.27, 0.26, 0.23)
@@ -151,9 +158,9 @@ function EffectList:Draw(viewPort, noTooltip)
 	end
 	SetViewport()
 	local row = self.list[hover]
-	if row and not noTooltip and not self.scrollBar.dragging and (row.limitSource or #row.sources > 1 or row.width < 380) then
+	if row and not noTooltip and not self.scrollBar.dragging and not self.pressed and not main.popups[1] then
 		SetDrawLayer(nil, 100)
-		self:DrawTooltip(x + row.x, y + row.y - top, row.width, row.height, viewPort, row)
+		effectTooltip.Draw(self.tooltip, row, x + row.x, y + row.y - top, viewPort)
 		SetDrawLayer(nil, 0)
 	end
 end
