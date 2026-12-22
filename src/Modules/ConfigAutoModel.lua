@@ -258,14 +258,65 @@ function Policy.EffectiveCharges(env, charge)
 	return env.player.output[resolved .. "Charges"], resolved
 end
 
+-- Boss life = monster life x PoB's boss multiplier for that level x 8.4 x the
+-- boss's own multiplier. This matches PoeDb for each boss below, averaged here:
+-- https://poedb.tw/us/Massier 4.0  https://poedb.tw/us/Master_of_the_Blade 2.8
+-- https://poedb.tw/us/The_Shaper 25.6  https://poedb.tw/us/The_Maven 17.55
+-- https://poedb.tw/us/The_Eater_of_Worlds 14  https://poedb.tw/us/The_Searing_Exarch 14.3
+-- https://poedb.tw/us/Guardian_of_the_Phoenix 13
+-- PoB already includes the reduced damage taken of Uber bosses in your damage.
+local bossLife = { Boss = 3.4, Pinnacle = 16.9, Uber = 16.9 }
+-- Share of the hits of PoB's boss skills which cannot be blocked or suppressed.
+local function unblockableShare(tier)
+	local total, unblockable = 0, 0
+	for _, skill in pairs(tier == "Boss" and { } or data.bossSkills) do
+		if skill.speed and skill.DamageType ~= "DamageOverTime" then
+			local uber, stats = tier == "Uber", skill.additionalStats or { }
+			local rate = 1000 / (uber and skill.UberSpeed or skill.speed)
+			local flags = uber and stats.uber or stats.base or { }
+			total = total + rate
+			if flags.CannotBeBlocked and flags.CannotBeSuppressed then unblockable = unblockable + rate end
+		end
+	end
+	return total > 0 and unblockable / total or 0
+end
+-- Seconds per fight in which you cannot attack: phases, dodging and moving.
+-- Rough estimates of ordinary play, not game data.
+local bossPhases = { Boss = 0, Pinnacle = 20, Uber = 40 }
+local function bossPace(settings, env)
+	local tier, level = env.configInput.enemyIsBoss, env.enemyLevel
+	local pace = { killRate = 0, fighting = 1, incoming = settings.bossHitRate, unblockable = unblockableShare(tier) }
+	if bossLife[tier] then
+		pace.tier, pace.enemyLevel = tier, level
+		pace.life = data.monsterLifeTable[level] * data.mapLevelBossLifeMult[level] * 8.4 * bossLife[tier]
+		pace.phases = bossPhases[tier]
+		local time = Policy.BossTime(pace, env)
+		-- You reach a map boss with the charges from the map. Other fights start without.
+		if time and pace.phases > 0 then
+			pace.length = time + pace.phases
+			pace.fighting = time / pace.length
+		end
+	end
+	return pace
+end
+-- The attacking actor's output and how many of them attack at once.
+local function attackers(env)
+	local out = env.player.output
+	local source = env.minion and not env.minion.hostile and env.minion.output or out
+	return source, m_max(1, source ~= out and out.ActiveMinionLimit or env.player.mainSkill.skillFlags.totem and out.TotemsSummoned or 1)
+end
+-- Time to kill the boss with the finished setup, including its charges.
+function Policy.BossTime(pace, env)
+	local source, count = attackers(env)
+	local dps = (source.CombinedDPS or 0) * count
+	return dps > 0 and pace.life / dps or nil, dps
+end
 -- Mapping alternates between killing one pack and travelling to the next.
 -- A monster needs at least one action, and as many as its life takes.
 function Policy.Pace(context)
 	local settings, env = context.settings, context.env
-	if not context.mapping then return { killRate = 0, fighting = 1, incoming = settings.bossHitRate } end
-	local out = env.player.output
-	local source = env.minion and not env.minion.hostile and env.minion.output or out
-	local count = m_max(1, source ~= out and out.ActiveMinionLimit or env.player.mainSkill.skillFlags.totem and out.TotemsSummoned or 1)
+	if not context.mapping then return bossPace(settings, env) end
+	local source, count = attackers(env)
 	local activity = settings.mainSkillActivity / 100
 	local speed, dps = Policy.RawHitRate(source) * activity, (source.CombinedDPS or 0) * activity
 	local pace = {
@@ -323,12 +374,26 @@ end
 -- Gaining a charge refreshes every charge of that type, so a stack is lost only
 -- when no gain arrives within one duration. With gains at random moments,
 -- at least n charges are up for (1 - e^(-rate * duration))^n of the fight.
+-- A boss fight with a limited length starts without charges, so at time t you
+-- also need at least n gains by then. Average that over the fight.
 -- PoB needs a whole number, so use the average rounded to the nearest charge.
-function Policy.Charges(rate, duration, cap)
-	local kept, average, shares = 1 - math.exp(-rate * duration), 0, { }
+function Policy.Charges(rate, duration, cap, length)
+	local kept, average, shares, up = 1 - math.exp(-rate * duration), 0, { }, { [0] = 1 }
+	for n = 1, cap do up[n] = length and 0 or kept ^ n end
+	local steps = length and 50 or 0
+	for step = 1, steps do
+		local gains = rate * length * (step - 0.5) / steps
+		-- Chance of exactly n - 1 gains, then of at least n
+		local exact, atLeast = math.exp(-gains), 1
+		for n = 1, cap do
+			atLeast = atLeast - exact
+			exact = exact * gains / n
+			up[n] = up[n] + m_max(0, m_min(kept ^ n, atLeast)) / steps
+		end
+	end
 	for n = 0, cap do
-		if n > 0 then average = average + kept ^ n end
-		t_insert(shares, n < cap and kept ^ n - kept ^ (n + 1) or kept ^ n)
+		if n > 0 then average = average + up[n] end
+		t_insert(shares, up[n] - (up[n + 1] or 0))
 	end
 	local amount = math.floor(average + 0.5)
 	return amount, {
@@ -363,6 +428,7 @@ function Policy.Incoming(settings, output, category)
 	local result = { category = category, categories = {}, blockRate = 0, attackBlockRate = 0, spellBlockRate = 0, suppressionRate = 0,
 		attackBlockChance = 0, spellBlockChance = 0 }
 	local types = category == "Average" and { "Melee", "Projectile", "Spell", "SpellProjectile" } or { category }
+	local stoppable = 1 - (settings.incomingUnblockable or 0)
 	for _, kind in ipairs(types) do
 		if kind == "Untyped" then
 			t_insert(result.categories, { kind = kind, rate = settings.incomingHitRate * m_max(0, 1 - (output.UntypedNotHitChance or 0) / 100),
@@ -373,7 +439,7 @@ function Policy.Incoming(settings, output, category)
 			local rate = settings.incomingHitRate * share * m_max(0, 1 - (output[kind .. "NotHitChance"] or 0) / 100)
 			local key = kind == "Melee" and "BlockChance" or kind .. "BlockChance"
 			local chance = m_max(0, m_min(100, output["Effective" .. key] or output[key] or 0))
-			local blocked = rate * chance / 100
+			local blocked = rate * chance / 100 * stoppable
 			t_insert(result.categories, { kind = kind, rate = rate, blockChance = chance })
 			result.blockRate = result.blockRate + blocked
 			local prefix = attack and "attack" or "spell"
@@ -381,7 +447,7 @@ function Policy.Incoming(settings, output, category)
 			if rate > 0 then result[prefix .. "BlockChance"] = m_max(result[prefix .. "BlockChance"], chance) end
 			if not attack then
 				local suppression = m_max(0, m_min(100, output.EffectiveSpellSuppressionChance or output.SpellSuppressionChance or 0))
-				result.suppressionRate = result.suppressionRate + rate * suppression / 100
+				result.suppressionRate = result.suppressionRate + rate * suppression / 100 * stoppable
 			end
 		end
 	end

@@ -333,6 +333,26 @@ function M.New(config, ui)
 	controls.update.tooltipText = "Check your build again and keep your edits."
 	controls.details = new("ButtonControl"):ButtonControl(anchor, { 0, 70, 90, 22 }, "Details...", function() ui.OpenDetails(config) end)
 	controls.details.tooltipText = "See all setup changes and advanced options."
+	-- The same boss types as in All settings. The choice stays with this setup.
+	local bosses = { }
+	for _, option in ipairs(require("Modules.ConfigOptions")) do
+		if option.var == "enemyIsBoss" then
+			for _, boss in ipairs(option.list) do
+				if boss.val ~= "None" then table.insert(bosses, { label = boss.label, val = boss.val }) end
+			end
+		end
+	end
+	controls.tier = new("DropDownControl"):DropDownControl(anchor, { 0, 70, 180, 22 }, bosses, function(_, boss)
+		local set = ui.Active(config)
+		if not set or set.input.enemyIsBoss == boss.val then return end
+		set.input.enemyIsBoss = boss.val
+		ui.Select(config, set.autoActivity, false, true)
+	end)
+	controls.tier.shown = function()
+		local set = ui.Active(config)
+		return set ~= nil and set.autoActivity == "boss"
+	end
+	controls.tier.tooltipText = "Check your build against this type of boss.\nYour manual setup keeps its own boss."
 	local list = new("ConfigEffectListControl"):ConfigEffectListControl(anchor, function(row, action)
 		if not config.build.buildFlag and not config.autoSetupPending then M.OpenEffect(config, ui, row, action) end
 	end)
@@ -376,6 +396,10 @@ function M.New(config, ui)
 		local barY = choiceHeight + (short and 66 or 78) + extra
 		controls.details.x, controls.details.y = width - 90, barY
 		controls.update.x, controls.update.y = width - 232, barY
+		local right = controls.update:IsShown() and 244 or 100
+		controls.tier.width = math.min(180, width - right)
+		controls.tier.x, controls.tier.y = width - right - controls.tier.width, barY
+		if controls.tier:IsShown() and not controls.tier.dropped then controls.tier:SelByValue(ui.Active(config).input.enemyIsBoss, "val") end
 		list.y = barY + (short and 30 or 42)
 		list.shown = #list.list > 0
 		list:Layout(width, math.max(48, vp.y + vp.height - y - list.y - 10))
@@ -387,7 +411,7 @@ function M.New(config, ui)
 		local env = config.build.calcsTab.mainEnv
 		local skill = env and env.player.mainSkill
 		local title = skill and skill.activeEffect.grantedEffect.name or "Effects"
-		local space = width - (controls.update:IsShown() and 244 or 100)
+		local space = width - right - (controls.tier:IsShown() and controls.tier.width + 12 or 0)
 		if space > 130 then caption(x, y + barY + 1, 18, title, space) end
 		if not list.shown then
 			caption(x, y + list.y + 14, 16, muted .. "No combat effects found for this build yet.", width)

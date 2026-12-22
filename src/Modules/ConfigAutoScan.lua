@@ -632,7 +632,7 @@ local function newScanContext(build, mapping, seconds, planned, settings)
 	function ctx.probeSkill(skill) return probeSkill(ctx, skill) end
 	function ctx.probeConfig(overrides) return probeConfig(ctx, overrides) end
 	ctx.pace = policy.Pace(ctx)
-	settings.incomingHitRate = ctx.pace.incoming
+	settings.incomingHitRate, settings.incomingUnblockable = ctx.pace.incoming, ctx.pace.unblockable
 	ctx.facts = model.Facts(ctx)
 	return ctx
 end

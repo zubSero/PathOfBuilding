@@ -27,10 +27,10 @@ local function count(value)
 end
 
 -- `pace` and `charges` come from the setup summary of the scan.
-function PaceControl:ConfigPaceControl(anchor, rect, pace, charges)
+function PaceControl:ConfigPaceControl(anchor, rect, pace, charges, target)
 	self:Control(anchor, rect)
 	self:TooltipHost()
-	self.pace, self.charges = pace, charges
+	self.pace, self.charges, self.target = pace, charges, target
 	return self
 end
 
@@ -144,7 +144,15 @@ function PaceControl:DrawNumbers(x, y, w)
 	local pace = self.pace
 	text(x, y, 16, title .. "Numbers used")
 	local rows = { { "Enemy hits at you", fmt("%.1f/s", pace.incoming), "Combat pace" } }
-	if pace.killTime then
+	if pace.tier then
+		rows = {
+			{ "Average boss life (level " .. pace.enemyLevel .. ")", count(pace.life), "Estimate" },
+			{ "Your damage per second", count(pace.dps), "PoB" },
+			{ "Phases and dodging", pace.phases .. "s", "Estimate" },
+			{ "Enemy hits at you", fmt("%.1f/s", pace.incoming), "Combat pace" },
+			{ "Cannot be blocked", fmt("%.0f%%", pace.unblockable * 100), "Boss skills" },
+		}
+	elseif pace.killTime then
 		rows = {
 			{ "Monster life (level " .. pace.enemyLevel .. ")", count(pace.life), "Game data" },
 			{ "Your damage before effects", count(pace.dps), "PoB" },
@@ -164,6 +172,9 @@ function PaceControl:DrawNumbers(x, y, w)
 	if pace.killTime then
 		self:Zone(x, y + 6 + 7 * 18, w, 18, fmt("%.1f enemy hits per second on average", pace.incoming),
 			"Enemies attack while you fight and during the last half of each trip.")
+	elseif pace.tier then
+		self:Zone(x, y + 6 + 18, w, 18, "Average life of a few bosses of this type", "PoB already includes the 70% less damage taken of Uber bosses in your damage.")
+		self:Zone(x, y + 6 + 5 * 18, w, 18, "Hits you cannot block or suppress", "Share among PoB's boss skills, by how often each is used.")
 	end
 end
 
@@ -181,8 +192,10 @@ function PaceControl:Draw(viewPort)
 		self:DrawLimit(x + half + 30, y + 142, half)
 		y = y + 312
 	else
-		text(x, y, 24, "^7No kills assumed")
-		text(x, y + 28, 14, muted .. fmt("Enemies try to hit you %.1f times per second.", pace.incoming))
+		text(x, y, 24, "^7" .. (pace.bossTime and fmt("%s: about %s", self.target, seconds(pace.bossTime + pace.phases)) or self.target))
+		local parts = pace.bossTime and fmt("%s of attacking", seconds(pace.bossTime)) .. (pace.phases > 0 and fmt(" and %ds of phases and dodging. You start without charges.", pace.phases)
+			or ". You arrive with the charges from the map.") or "This setup deals no damage."
+		text(x, y + 28, 14, muted .. parts)
 		y = y + 58
 	end
 	self:DrawCharges(x, y, half, 152)
