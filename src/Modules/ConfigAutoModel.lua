@@ -110,7 +110,7 @@ Preferences.fields = {
 		help = "Average for your main skill, minions or totems." },
 	{ key = "mappingPackDistance", group = "pace", label = "Distance between packs", unit = "metres", default = 30, min = 0, max = 1000,
 		help = "You cover it on foot or with your travel skills." },
-	{ key = "bossHitRate", group = "pace", label = "Enemy hits at you in boss fights", unit = "/ second", default = 2, min = 0, max = 100,
+	{ key = "bossHitsPerSecond", group = "pace", label = "Enemy hits at you in boss fights", unit = "/ second", default = 2, min = 0, max = 100,
 		help = "Attacks and spells from the boss." },
 	{ key = "incomingAttackShare", group = "pace", label = "Attacks among incoming hits (Average)", unit = "%", default = 50, min = 0, max = 100,
 		help = "The rest are spell hits." },
@@ -285,7 +285,7 @@ end
 local bossPhases, phaseTime = { Boss = 0, Pinnacle = 2, Uber = 3 }, 4
 local function bossPace(settings, env)
 	local tier, level = env.configInput.enemyIsBoss, env.enemyLevel
-	local pace = { killRate = 0, fighting = 1, incoming = settings.bossHitRate, unblockable = unblockableShare(tier) }
+	local pace = { killRate = 0, fighting = 1, incoming = settings.bossHitsPerSecond, unblockable = unblockableShare(tier) }
 	if bossLife[tier] then
 		pace.tier, pace.enemyLevel = tier, level
 		pace.life = data.monsterLifeTable[level] * data.mapLevelBossLifeMult[level] * 8.4 * bossLife[tier]

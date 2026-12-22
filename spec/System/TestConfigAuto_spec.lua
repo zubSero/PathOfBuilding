@@ -159,7 +159,7 @@ describe("TestConfigAuto", function()
 		equip("25% chance to gain a Frenzy Charge when you Block")
 		mods("+50% Chance to Block Attack Damage")
 		local function estimate(rate)
-			local entries = auto.Detect(build, false, 4, nil, { bossHitRate = rate, incomingAttackShare = 100 })
+			local entries = auto.Detect(build, false, 4, nil, { bossHitsPerSecond = rate, incomingAttackShare = 100 })
 			local byVar = { }
 			for _, entry in ipairs(entries) do byVar[entry.var] = entry end
 			return byVar
