@@ -115,7 +115,7 @@ end
 
 -- Share of the fight spent at each number of charges.
 function PaceControl:DrawCharges(x, y, w, h)
-	text(x, y, 16, title .. "Charges you keep" .. muted .. "  (% of the time)")
+	text(x, y, 16, title .. "Charges you keep" .. muted .. (self.pace.tier and "  (% of the time you attack)" or "  (% of the time)"))
 	if #self.charges == 0 then
 		text(x, y + 28, 14, muted .. "No charges depend on this estimate.")
 		return
@@ -148,7 +148,7 @@ function PaceControl:DrawNumbers(x, y, w)
 		rows = {
 			{ "Average boss life (level " .. pace.enemyLevel .. ")", count(pace.life), "Estimate" },
 			{ "Your damage per second", count(pace.dps), "PoB" },
-			{ "Phases and dodging", pace.phases .. "s", "Estimate" },
+			{ "Waiting during phases", pace.phases .. " x " .. pace.phaseTime .. "s", "Estimate" },
 			{ "Enemy hits at you", fmt("%.1f/s", pace.incoming), "Combat pace" },
 			{ "Cannot be blocked", fmt("%.0f%%", pace.unblockable * 100), "Boss skills" },
 		}
@@ -192,9 +192,8 @@ function PaceControl:Draw(viewPort)
 		self:DrawLimit(x + half + 30, y + 142, half)
 		y = y + 312
 	else
-		text(x, y, 24, "^7" .. (pace.bossTime and fmt("%s: about %s", self.target, seconds(pace.bossTime + pace.phases)) or self.target))
-		local parts = pace.bossTime and fmt("%s of attacking", seconds(pace.bossTime)) .. (pace.phases > 0 and fmt(" and %ds of phases and dodging. You start without charges.", pace.phases)
-			or ". You arrive with the charges from the map.") or "This setup deals no damage."
+		text(x, y, 24, "^7" .. (pace.bossTime and fmt("%s: about %s", self.target, seconds(pace.bossTime + pace.phases * pace.phaseTime)) or self.target))
+		local parts = pace.bossTime and fmt("%s of attacking", seconds(pace.bossTime)) .. (pace.phases > 0 and fmt(" and %d phases of %ds.", pace.phases, pace.phaseTime) or ".") or "This setup deals no damage."
 		text(x, y + 28, 14, muted .. parts)
 		y = y + 58
 	end

@@ -110,7 +110,7 @@ Preferences.fields = {
 		help = "Average for your main skill, minions or totems." },
 	{ key = "mappingPackDistance", group = "pace", label = "Distance between packs", unit = "metres", default = 30, min = 0, max = 1000,
 		help = "You cover it on foot or with your travel skills." },
-	{ key = "bossHitRate", group = "pace", label = "Enemy hits at you in boss fights", unit = "/ second", default = 5, min = 0, max = 100,
+	{ key = "bossHitRate", group = "pace", label = "Enemy hits at you in boss fights", unit = "/ second", default = 2, min = 0, max = 100,
 		help = "Attacks and spells from the boss." },
 	{ key = "incomingAttackShare", group = "pace", label = "Attacks among incoming hits (Average)", unit = "%", default = 50, min = 0, max = 100,
 		help = "The rest are spell hits." },
@@ -280,22 +280,17 @@ local function unblockableShare(tier)
 	end
 	return total > 0 and unblockable / total or 0
 end
--- Seconds per fight in which you cannot attack: phases, dodging and moving.
--- Rough estimates of ordinary play, not game data.
-local bossPhases = { Boss = 0, Pinnacle = 20, Uber = 40 }
+-- Phases per fight in which you wait before you can attack again, and the
+-- seconds of each wait. Rough estimates of ordinary play, not game data.
+local bossPhases, phaseTime = { Boss = 0, Pinnacle = 2, Uber = 3 }, 4
 local function bossPace(settings, env)
 	local tier, level = env.configInput.enemyIsBoss, env.enemyLevel
 	local pace = { killRate = 0, fighting = 1, incoming = settings.bossHitRate, unblockable = unblockableShare(tier) }
 	if bossLife[tier] then
 		pace.tier, pace.enemyLevel = tier, level
 		pace.life = data.monsterLifeTable[level] * data.mapLevelBossLifeMult[level] * 8.4 * bossLife[tier]
-		pace.phases = bossPhases[tier]
-		local time = Policy.BossTime(pace, env)
-		-- You reach a map boss with the charges from the map. Other fights start without.
-		if time and pace.phases > 0 then
-			pace.length = time + pace.phases
-			pace.fighting = time / pace.length
-		end
+		pace.phases, pace.phaseTime = bossPhases[tier], phaseTime
+		pace.wait = pace.phases > 0 and phaseTime or 0
 	end
 	return pace
 end
@@ -374,26 +369,14 @@ end
 -- Gaining a charge refreshes every charge of that type, so a stack is lost only
 -- when no gain arrives within one duration. With gains at random moments,
 -- at least n charges are up for (1 - e^(-rate * duration))^n of the fight.
--- A boss fight with a limited length starts without charges, so at time t you
--- also need at least n gains by then. Average that over the fight.
+-- PoB shows your damage while you attack, so for a boss count the charges at that
+-- time. A phase without gains takes `wait` seconds off how long they last.
 -- PoB needs a whole number, so use the average rounded to the nearest charge.
-function Policy.Charges(rate, duration, cap, length)
-	local kept, average, shares, up = 1 - math.exp(-rate * duration), 0, { }, { [0] = 1 }
-	for n = 1, cap do up[n] = length and 0 or kept ^ n end
-	local steps = length and 50 or 0
-	for step = 1, steps do
-		local gains = rate * length * (step - 0.5) / steps
-		-- Chance of exactly n - 1 gains, then of at least n
-		local exact, atLeast = math.exp(-gains), 1
-		for n = 1, cap do
-			atLeast = atLeast - exact
-			exact = exact * gains / n
-			up[n] = up[n] + m_max(0, m_min(kept ^ n, atLeast)) / steps
-		end
-	end
+function Policy.Charges(rate, duration, cap, wait)
+	local kept, average, shares = 1 - math.exp(-rate * m_max(0, duration - (wait or 0))), 0, { }
 	for n = 0, cap do
-		if n > 0 then average = average + up[n] end
-		t_insert(shares, up[n] - (up[n + 1] or 0))
+		if n > 0 then average = average + kept ^ n end
+		t_insert(shares, n < cap and kept ^ n - kept ^ (n + 1) or kept ^ n)
 	end
 	local amount = math.floor(average + 0.5)
 	return amount, {

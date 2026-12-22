@@ -378,7 +378,7 @@ function Mechanics.ChargeGeneration(context)
 	local main, out = context.mainSkill, (context.combatEnv or context.env).player.output
 	local rates, reasons, losses, lossesAtMaximum = { Power = 0, Frenzy = 0, Endurance = 0 }, { Power = { }, Frenzy = { }, Endurance = { } }, { }, { }
 	local onBlock, onKill = { }, { }
-	-- Charges outlast one pack or boss phase, so average your hits over the time without attacks.
+	-- Charges outlast one pack, so count your hits over the travel time as well.
 	local hits = context.selfHit and model.SkillEnabled(main) and policy.HitRate(context, out) * context.pace.fighting or 0
 	local ownDamage = model.OwnDamage(main, out)
 	-- Every monster hit can roll the charge, for at most one charge per use.
@@ -520,7 +520,7 @@ function Mechanics.Detect(context)
 		local consumes = not not (losses[charge] or id:match("^Discharge") or consumedCharge == charge)
 		local retainedCap = lossesAtMaximum[charge] and math.max(minimum, cap - 1) or cap
 		local generated, generation = 0
-		if rate > 0 then generated, generation = policy.Charges(rate, duration, retainedCap - minimum, context.pace.length) end
+		if rate > 0 then generated, generation = policy.Charges(rate, duration, retainedCap - minimum, context.pace.wait) end
 		local burst = chargeBursts[charge]
 		if burst then
 			generated = generated + (model.StackCount(seconds, { rate = burst.rate, perEvent = burst.perEvent, first = burst.first, duration = duration,
