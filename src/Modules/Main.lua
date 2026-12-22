@@ -116,6 +116,7 @@ function main:Init()
 	self.showWarnings = true
 	self.showAutoConfigureUI = true
 	self.showAutoConfigureMarkers = true
+	self.autoConfigureFullForm = false
 	self.autoConfigureSettings = require("Modules.ConfigAutoModel").Preferences.Normalize()
 	self.slotOnlyTooltips = true
 	self.migrateEldritchImplicits = true
@@ -667,6 +668,9 @@ function main:LoadSettings(ignoreBuild)
 				if node.attrib.showAutoConfigureMarkers then
 					self.showAutoConfigureMarkers = node.attrib.showAutoConfigureMarkers == "true"
 				end
+				if node.attrib.autoConfigureFullForm then
+					self.autoConfigureFullForm = node.attrib.autoConfigureFullForm == "true"
+				end
 				if node.attrib.slotOnlyTooltips then
 					self.slotOnlyTooltips = node.attrib.slotOnlyTooltips == "true"
 				end
@@ -826,6 +830,7 @@ function main:SaveSettings()
 		showWarnings = tostring(self.showWarnings),
 		showAutoConfigureUI = tostring(self.showAutoConfigureUI),
 		showAutoConfigureMarkers = tostring(self.showAutoConfigureMarkers),
+		autoConfigureFullForm = tostring(self.autoConfigureFullForm),
 		slotOnlyTooltips = tostring(self.slotOnlyTooltips),
 		migrateEldritchImplicits = tostring(self.migrateEldritchImplicits),
 		notSupportedModTooltips = tostring(self.notSupportedModTooltips),
@@ -1181,7 +1186,7 @@ function main:OpenOptionsPopup(savedState)
 	nextRow()
 	controls.showAutoConfigureUI = new("CheckBoxControl"):CheckBoxControl({ "TOPLEFT", controls.sectionAnchor, "TOPLEFT" }, { currentX + defaultLabelPlacementX, currentY, 20 }, "^7Show build setup in Configuration:", function(state)
 		self.showAutoConfigureUI = state
-	end, "Opens Configuration on the build overview. All settings shows the complete form.\nWhen off, no build is scanned and generated config sets are left as they are.")
+	end, "Adds a build overview to Configuration. All settings shows the complete form.\nWhen off, no build is scanned and generated config sets are left as they are.")
 	controls.showAutoConfigureUI.state = self.showAutoConfigureUI
 
 	nextRow()

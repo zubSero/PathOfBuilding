@@ -19,6 +19,18 @@ local icons = {
 	conditionEnemyLightningExposure = "IncreasedLightningDamage", conditionEnemyColdExposure = "ColdDamageEnemyNotable",
 	conditionEnemyFireExposure = "FirePureElementalCasterKeystone", conditionEnemyScorched = "IgniteAttackNotable",
 	conditionEnemyBrittle = "ColdDamageOverTimeNotable", conditionEnemySapped = "LightningResistNotable",
+	buffAdrenaline = "Slayer/2HdmgSpeed", buffPhasing = "EvasionAndPhasingNotable", buffLifetap = "BloodSiphon",
+	buffChaoticMight = "ChaoticPotential", buffUnholyMight = "Occultist/WitheringPresence",
+	buffDiamondShrine = "DivineWrath", buffMassiveShrine = "titanicmight",
+	conditionEnemyHindered = "CurseCastSpeed", conditionEnemyMaimed = "TwoHandedweaponImpalesNotable",
+	conditionEnemyIntimidated = "Champion/AnETaunt", conditionEnemyCrushed = "BloodyBludgeon",
+	conditionEnemyMoving = "Juggernaut/IncreasedArmourMovementSpeed",
+	conditionEnemyFullLife = "IncreasedMaximumLifeNotable", conditionEnemyLowLife = "LifeRegenerationLowlifeBonusNotable",
+	enemyConditionHitByColdDamage = "frostborn", enemyConditionHitByFireDamage = "lavalash",
+	enemyConditionHitByLightningDamage = "IncreasedLightningDamage",
+	minionBuffOnslaught = "minionattackspeed", minionbuffChaoticMight = "MinionChaosResistanceNode",
+	minionbuffUnholyMight = "Necromancer/OffensiveMinionNotable", minionsConditionFullLife = "minionlife",
+	minionsConditionLowLife = "IgnorePain", minionsConditionLeechingEnergyShield = "liferegentoenergyshield",
 }
 
 local function art(tree, name, x, y, size)
@@ -40,15 +52,15 @@ local function text(x, y, size, label, width)
 end
 
 local function drawEffect(tree, x, y, w, h, row, hover, action)
-	local tint = row.active and "^x87DAC2" or "^xC5B9A5"
-	SetDrawColor(hover and "^xD7B57A" or row.active and "^x41474A" or "^x524B41")
+	local tint = row.active and "^x87DAC2" or "^xA5ABB0"
+	SetDrawColor(hover and "^xD7B57A" or row.active and "^x41474A" or "^x36393B")
 	DrawImage(nil, x, y, w, h)
-	SetDrawColor(hover and "^x252526" or row.active and "^x121719" or "^x191714")
+	SetDrawColor(hover and "^x252526" or row.active and "^x121719" or "^x111213")
 	DrawImage(nil, x + 1, y + 1, w - 2, h - 2)
 	local top = y + m_floor((h - 74) / 2)
 	local icon = 42
 	local ix, iy = x + 12, y + m_floor((h - icon) / 2)
-	SetDrawColor(row.active and "^x937D55" or "^x665C4C")
+	SetDrawColor(row.active and "^x937D55" or "^x4B4C4D")
 	DrawImage(nil, ix - 1, iy - 1, icon + 2, icon + 2)
 	art(tree, icons[row.var] or "ElementalDominion2", ix, iy, icon)
 	local left, right = ix + icon + 12, x + w - 14
@@ -171,12 +183,12 @@ function EffectList:Draw(viewPort, noTooltip)
 	for _, group in ipairs(self.groups) do
 		local label = (group.active and "Included" or "Not counted") .. "   " .. group.size
 		local w = DrawStringWidth(18, "VAR", label)
-		text(0, group.y - top + 3, 18, (group.active and "^x87DAC2" or "^xE9C686") .. label, self.contentWidth)
+		text(0, group.y - top + 3, 18, (group.active and "^x87DAC2" or "^xB3BABF") .. label, self.contentWidth)
 		local right = self.contentWidth
 		local hint = not group.active and group.manual > 0 and group.manual .. " enabled in manual"
 			or group == self.groups[1] and "Hover for details. Click to inspect or edit."
 		if hint and right > w + DrawStringWidth(14, "VAR", hint) + 32 then
-			DrawString(right, group.y - top + 5, "RIGHT_X", 14, "VAR", (group.active and "^xB3B3B3" or "^xEDBE74") .. hint)
+			DrawString(right, group.y - top + 5, "RIGHT_X", 14, "VAR", "^xB3B3B3" .. hint)
 			right = right - DrawStringWidth(14, "VAR", hint) - 12
 		end
 		SetDrawColor(0.27, 0.26, 0.23)

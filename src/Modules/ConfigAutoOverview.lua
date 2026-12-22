@@ -9,6 +9,7 @@ local model = require("Modules.ConfigAutoModel")
 local M = { }
 local gold = "^xE9C686"
 local muted = "^xB3B3B3"
+local amber = "^xEDBE74"
 
 local function sourceText(row)
 	local first = row.sources[1]
@@ -101,7 +102,7 @@ local function status(config, ui)
 	if config.autoSetupPending then return "Updating..." end
 	local state = set and config.autoSetupCache[set]
 	if state and state.outdated then return colorCodes.WARNING .. "Setup is out of date. Update to refresh it." end
-	if set and not (state and state.summary) then return gold .. (narrow and "Saved setup. Click to update." or "Saved setup. Choose an activity to update it.") end
+	if set and not (state and state.summary) then return amber .. (narrow and "Saved setup. Click to update." or "Saved setup. Update it to check your current build.") end
 	local env = config.build.calcsTab.mainEnv
 	local skill = env and env.player.mainSkill
 	if skill and not model.SkillEnabled(skill) then
@@ -109,7 +110,7 @@ local function status(config, ui)
 	elseif skill and skill.activeEffect.grantedEffect.id == "Melee" then
 		return config.build.skillsTab.socketGroupList[1] and "Using Default Attack. Check your main skill." or "Add your main skill in Skills to get started."
 	end
-	if not set then return narrow and "Choose an activity. Manual stays saved." or "Choose an activity. Your manual setup stays saved." end
+	if not set then return narrow and "Your own settings are active." or "Your own settings are active. Mapping and Boss fight each get a separate setup." end
 	local target = ({ None = "Regular enemy", Pinnacle = "Pinnacle boss", Uber = "Uber Pinnacle boss" })[set.input.enemyIsBoss]
 	return (target and (target .. ". ") or "") .. (narrow and "Auto-update is on." or "Updates with your gear and skills.")
 end
@@ -125,7 +126,7 @@ end
 
 -- The active activity stays explicit even without colour. The embossed
 -- backgrounds and icons are from PoB's existing local image set.
-local function drawChoice(self)
+local function drawChoice(self, viewPort, noTooltip)
 	local x, y = self:GetPos()
 	local width, height = self:GetSize()
 	local selected, hover = self:GetProperty("locked"), self:IsMouseOver()
@@ -142,7 +143,9 @@ local function drawChoice(self)
 		DrawImage(ornament.handle, width - 213, -96, 266, 266, unpack(ornament))
 		SetViewport()
 	end
-	local left = x + 14
+	-- Three choices share the row, so a small window only has room for the name.
+	local small = width < 120
+	local left = x + (small and 8 or 14)
 	if width >= 216 then
 		if not self.image then self:SetImage(self.assetPath) end
 		local size = math.min(height - 16, 48)
@@ -151,12 +154,18 @@ local function drawChoice(self)
 		left = left + size + 10
 	end
 	local top = y + math.floor(height / 2)
-	caption(left, top - 24, 21, (selected and gold or "^7") .. self.label, width - (left - x) - 8)
-	caption(left, top + 5, 15, muted .. (wide and self.description or self.short), width - (left - x) - 8)
+	local labelSize = small and 16 or 21
+	caption(left, small and top - 8 or top - 24, labelSize, (selected and gold or "^7") .. self.label, width - (left - x) - 6)
+	if not small then caption(left, top + 5, 15, muted .. (wide and self.description or self.short), width - (left - x) - 8) end
 	if selected then
 		SetDrawColor(gold)
 		DrawImage(nil, x + 1, y + height - 3, width - 2, 2)
-		if width > 264 then main:DrawCheckMark(x + width - 28, top, 18) else main:DrawCheckMark(x + width - 16, top - 12, 11) end
+		if width > 264 then main:DrawCheckMark(x + width - 28, top, 18) elseif not small then main:DrawCheckMark(x + width - 16, top - 12, 11) end
+	end
+	if hover and not noTooltip then
+		SetDrawLayer(nil, 100)
+		self:DrawTooltip(x, y, width, height, viewPort)
+		SetDrawLayer(nil, 0)
 	end
 end
 
@@ -203,6 +212,13 @@ function M.New(config, ui)
 		end
 		return status(config, ui)
 	end
+	-- Reopen the view the player last chose. Shortcuts into the full form,
+	-- such as Ctrl+F, do not change that preference.
+	view.settings = main.autoConfigureFullForm == true
+	local function chooseView(fullForm)
+		main.autoConfigureFullForm = fullForm
+		main:SaveSettings()
+	end
 	local panel = new("Control"):Control()
 	panel.shown = function() return ui.Enabled() and not view.settings end
 	local anchor = { "TOPLEFT", panel, "TOPLEFT" }
@@ -214,14 +230,16 @@ function M.New(config, ui)
 	controls.back = new("ButtonControl"):ButtonControl(nil, { 0, 0, 142, 22 }, "< Back to setup", function()
 		config:SelectControl(nil)
 		view.settings = false
+		chooseView(false)
 	end)
 	controls.back.shown = function() return ui.Enabled() and view.settings end
 	controls.settings = new("ButtonControl"):ButtonControl(anchor, { 0, 0, 130, 24 }, "All settings", function()
 		view:ShowSettings()
+		chooseView(true)
 	end)
-	controls.settings.tooltipText = "Open all settings for this config set. Ctrl+F searches them."
+	controls.settings.tooltipText = "Open all settings for this config set. Ctrl+F searches them.\nConfiguration reopens on the view you used last."
 	controls.custom = new("ButtonControl"):ButtonControl(anchor, { 0, 0, 176, 24 }, function()
-		return gold .. "Custom modifiers (" .. #(view.custom or { }) .. ")"
+		return "Custom modifiers (" .. #(view.custom or { }) .. ")"
 	end, function()
 		view:ShowSettings()
 		config.customSection.collapsed = false
@@ -247,27 +265,37 @@ function M.New(config, ui)
 			view.confirmUntil = GetTime() + 2000
 		end
 	end
+	-- Without a key this is the manual setup, which is never scanned.
 	local function activity(key, label, icon, short, description)
 		local button = new("ButtonControl"):ButtonControl(anchor, { 0, 58, 148, 26 }, label, function()
-			selectActivity(key)
+			if key then selectActivity(key) else ui.UseManual(config) end
 		end)
 		button.locked = function()
 			local set = ui.Active(config)
-			return set and set.autoActivity == key
+			return (set and set.autoActivity) == key
+		end
+		button.tooltipText = function()
+			if not key then return "Your own settings. Switching keeps both activity setups." end
+			return button.locked() and "Click to check your build again. Your edits are kept."
+				or "PoB fills in a separate setup for this activity. Your manual setup stays unchanged."
 		end
 		button.assetPath = "Assets/" .. icon .. ".png"
 		button.Draw, button.short, button.description = drawChoice, short, description
 		return button
 	end
+	controls.manual = activity(nil, "Manual", "fracturedicon", "Your settings", "Your own settings")
 	controls.maps = activity("maps", "Mapping", "memoryicon", "Regular kills", "Regular enemies and kills")
 	controls.boss = activity("boss", "Boss fight", "exarchicon", "No kills", "One boss, no kills")
-	controls.manual = new("ButtonControl"):ButtonControl(anchor, { 0, 0, 112, 22 }, "Use manual", function() ui.UseManual(config) end)
-	controls.manual.shown = function() return ui.Active(config) ~= nil end
-	controls.manual.tooltipText = "Your original settings. Switching back keeps both activity setups."
 	controls.update = new("ButtonControl"):ButtonControl(anchor, { 0, 70, 134, 22 }, "Update setup", function()
 		selectActivity(ui.Active(config).autoActivity)
 	end)
-	controls.update.shown = function() return ui.Active(config) ~= nil end
+	-- A current setup follows the build by itself.
+	controls.update.shown = function()
+		local set = ui.Active(config)
+		if not set or config.autoSetupPending then return false end
+		local state = config.autoSetupCache[set]
+		return config.autoSetupError ~= nil or not (state and state.summary) or not not state.outdated
+	end
 	controls.update.tooltipText = "Check your build again and keep your edits."
 	controls.details = new("ButtonControl"):ButtonControl(anchor, { 0, 70, 90, 22 }, "Details...", function() ui.OpenDetails(config) end)
 	controls.details.tooltipText = "See all setup changes and advanced options."
@@ -303,23 +331,17 @@ function M.New(config, ui)
 		controls.settings.x = width - controls.settings.width
 		local extra = self.custom and width < 482 and 30 or 0
 		controls.custom.x, controls.custom.y = extra > 0 and 0 or width - 314, extra > 0 and 56 or 0
-		controls.maps.y, controls.boss.y = 58 + extra, 58 + extra
-		local choiceWidth = math.floor((width - 12) / 2)
+		local gap = width < 482 and 6 or 12
+		local choiceWidth = math.floor((width - 2 * gap) / 3)
 		local choiceHeight = short and 60 or 74
-		controls.maps.width, controls.boss.width = choiceWidth, choiceWidth
-		controls.maps.height, controls.boss.height = choiceHeight, choiceHeight
-		controls.boss.x = choiceWidth + 12
+		for i, name in ipairs({ "manual", "maps", "boss" }) do
+			local choice = controls[name]
+			choice.x, choice.y = (i - 1) * (choiceWidth + gap), 58 + extra
+			choice.width, choice.height = choiceWidth, choiceHeight
+		end
 		local barY = choiceHeight + (short and 66 or 78) + extra
 		controls.details.x, controls.details.y = width - 90, barY
 		controls.update.x, controls.update.y = width - 232, barY
-		controls.manual.x, controls.manual.y = width - 352, barY
-		if width < 356 then
-			controls.manual.x, controls.manual.width = 0, 80
-			controls.update.x, controls.update.width, controls.details.x = 86, width - 182, width - 90
-		else
-			controls.manual.width, controls.update.width = 112, 134
-		end
-		controls.manual.label = width < 356 and "Manual" or "Use manual"
 		list.y = barY + (short and 30 or 42)
 		list.shown = #list.list > 0
 		list:Layout(width, math.max(48, vp.y + vp.height - y - list.y - 10))
@@ -331,7 +353,7 @@ function M.New(config, ui)
 		local env = config.build.calcsTab.mainEnv
 		local skill = env and env.player.mainSkill
 		local title = skill and skill.activeEffect.grantedEffect.name or "Effects"
-		local space = ui.Active(config) and width - 364 or width - 100
+		local space = width - (controls.update:IsShown() and 244 or 100)
 		if space > 130 then caption(x, y + barY + 1, 18, title, space) end
 		if not list.shown then
 			caption(x, y + list.y + 14, 16, muted .. "No combat effects found for this build yet.", width)
@@ -382,7 +404,7 @@ function M.OpenEffect(config, ui, row, action)
 	local minimum = row.minimum or 0
 	local checked = not not (row.killToggle and row.killed or row.configured)
 	if row.omission and not row.killToggle then
-		label(row.omission, gold)
+		label(row.omission, muted)
 		y = y + 8
 	end
 	-- An unchecked option can still have an old count in the full form.
@@ -408,7 +430,7 @@ function M.OpenEffect(config, ui, row, action)
 		main:ClosePopup()
 	end
 	if canEdit and amount then
-		if original ~= row.amount then label("Configured as " .. original .. ". PoB uses " .. row.value .. ".", gold) end
+		if original ~= row.amount then label("Configured as " .. original .. ". PoB uses " .. row.value .. ".", amber) end
 		local range = row.maximum and (minimum .. " to " .. row.maximum) or (minimum .. " or more")
 		local suffix = row.percent and "% effect" or row.name
 		controls.value = new("EditControl"):EditControl(anchor, { 18, y, 76, 22 }, tostring(original), nil, "%D", 10)

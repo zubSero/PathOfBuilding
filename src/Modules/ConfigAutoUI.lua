@@ -791,10 +791,9 @@ function M.OpenDetails(config)
 				local target = (column == 2 and base or set).input.enemyIsBoss
 				return ({ None = "Regular", Pinnacle = "Pinnacle", Uber = "Uber Pinnacle" })[target] or value
 			end
-			return column == 2 and row.changed and "^xEDBE74" .. value or value
+			return column == 2 and not row.changed and "^8" .. value or value
 		end
-		return row.status == "Estimated" and colorCodes.WARNING .. row.status or row.status == "Left out" and "^8" .. row.status
-			or row.status == "Outdated" and colorCodes.NEGATIVE .. row.status or colorCodes.SHAPER .. row.status
+		return (row.status == "Outdated" and "^xEDBE74" or row.status == "Left out" and "^8" or "^7") .. row.status
 	end
 	function controls.list:AddValueTooltip(tooltip, _, row)
 		tooltip:Clear()
@@ -815,12 +814,7 @@ function M.OpenDetails(config)
 		main:SaveSettings()
 	end, "Show scan markers beside settings.", main.showAutoConfigureMarkers ~= false)
 	controls.markers.labelRight = true
-	controls.manual = new("ButtonControl"):ButtonControl(anchor, { 12, footerY + 32, 144, 22 }, "Use manual setup", function()
-		M.UseManual(config)
-		main:ClosePopup()
-	end)
-	controls.manual.shown = set ~= nil
-	controls.retry = new("ButtonControl"):ButtonControl(anchor, { 166, footerY + 32, 130, 22 }, "Reset edits", function()
+	controls.retry = new("ButtonControl"):ButtonControl(anchor, { 12, footerY + 32, 130, 22 }, "Reset edits", function()
 		local name = set.autoActivity == "maps" and "Mapping" or "Boss fight"
 		local popup = main:OpenConfirmPopup("Reset " .. name .. " edits?",
 			"Remove your edits and custom modifiers from this setup?\nYour manual setup and other activities stay unchanged.",

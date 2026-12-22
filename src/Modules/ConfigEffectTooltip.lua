@@ -4,7 +4,7 @@
 -- Read the last scan's inputs only when they still describe the current setup.
 local M = { }
 local fmt = string.format
-local gold, teal, amber, muted = "^xE9C686", "^x87DAC2", "^xFFC979", "^xB3BABF"
+local gold, teal, amber, muted = "^xE9C686", "^x87DAC2", "^xEDBE74", "^xB3BABF"
 local function number(n)
 	return tostring(formatRound(n, 2))
 end
@@ -89,7 +89,9 @@ function M.Describe(row, set, summary)
 	row.badge = row.overCap and "Above cap" or row.custom and "Custom" or row.unknown and "Check source"
 		or row.edited and "Edited" or row.comparison and "Manual " .. row.comparison
 		or row.estimated and "Estimated" or row.manual and "Manual" or ""
-	row.attention = row.overCap or row.custom or row.unknown or row.edited or row.comparison
+	-- Reserve the warning colour for something the player should check.
+	-- An edit or a different manual value is only information.
+	row.attention = row.overCap or row.custom or row.unknown
 end
 
 local function explainEstimate(row, line)
@@ -182,7 +184,7 @@ local function explainResult(row, line)
 	elseif row.active and (row.manual or row.edited) and row.amountVar and not row.requested then
 		line(row.percent and "PoB uses the configured default effect." or "With no amount entered, PoB uses the maximum.")
 	end
-	if row.why then line(row.why, amber) end
+	if row.why then line(row.why, row.configured and amber or nil) end
 end
 
 -- Use the same source artwork for the small label and the expanded tip.
@@ -251,10 +253,10 @@ function M.Fill(tooltip, row, width, action)
 	end
 	local basis = row.edited and "Edited" or row.manual and "Manual" or row.saved and "Saved"
 		or not row.active and "Not counted" or row.estimated and "Estimated" or "Calculated by PoB"
-	line(row.name .. "   " .. (row.active and teal or amber) .. row.value .. (row.percent and " effect" or "") .. "    " .. muted .. basis, gold)
+	line(row.name .. "   " .. (row.active and teal or muted) .. row.value .. (row.percent and " effect" or "") .. "    " .. muted .. basis, gold)
 	if row.comparison then
 		local old = row.comparison == "max" and ("maximum (" .. row.maximum .. ")") or row.comparison
-		line("Manual   " .. old .. "      " .. row.activity .. "   " .. row.value, amber)
+		line("Manual   " .. old .. "      " .. row.activity .. "   " .. row.value)
 	end
 	if row.maximum then
 		local suffix = row.percent and "%" or ""
@@ -292,7 +294,7 @@ function M.Fill(tooltip, row, width, action)
 	elseif row.manual and row.active and row.var == "buffFortification" then
 		line("Check how many stacks you keep in combat.", muted)
 	elseif row.previous and not row.active and #row.sources == 0 then
-		line("Choose Use manual to restore your original settings.", muted)
+		line("Choose Manual to use your original settings.", muted)
 	elseif row.canEdit then
 		line(row.amountVar and "Click to enter the amount you can maintain." or "Click to change this assumption.", muted)
 	end
