@@ -1831,14 +1831,15 @@ end
 
 do
 	local wrapTable = { }
-	function main:WrapString(str, height, width)
+	function main:WrapString(str, height, width, font)
+		font = font or "VAR"
 		wipeTable(wrapTable)
 		local lineStart, searchFrom = 1, 1
 		local previousWordEnd
 		while true do
 			local spaceStart, spaceEnd = str:find("%s+", searchFrom)
 			local wordEnd = spaceStart and spaceStart - 1 or #str
-			if previousWordEnd and previousWordEnd >= lineStart and DrawStringWidth(height, "VAR", str:sub(lineStart, wordEnd)) > width then
+			if previousWordEnd and previousWordEnd >= lineStart and DrawStringWidth(height, font, str:sub(lineStart, wordEnd)) > width then
 				t_insert(wrapTable, str:sub(lineStart, previousWordEnd))
 				lineStart = searchFrom
 			end

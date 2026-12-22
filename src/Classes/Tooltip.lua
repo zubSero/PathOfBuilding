@@ -162,7 +162,7 @@ function TooltipClass:AddLine(size, text, font, modLine, background)
 				self.blocks[#self.blocks].height = self.blocks[#self.blocks].height + size + 2
 			end
 			if self.maxWidth then
-				for _, wrappedLine in ipairs(main:WrapString(line, size, self.maxWidth - H_PAD)) do
+				for _, wrappedLine in ipairs(main:WrapString(line, size, self.maxWidth - H_PAD, fontToUse)) do
 					t_insert(self.lines, { size = size, text = wrappedLine, block = #self.blocks, font = fontToUse, center = self.center, modLine = modLine, background = background })
 				end
 			else
