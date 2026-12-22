@@ -370,17 +370,14 @@ function M.OpenEffect(config, ui, row, action)
 	if not canEdit and not row.canRestore and #row.targets == 0 then return end
 	local controls, anchor = { }, { "TOPLEFT", nil, "TOPLEFT" }
 	local width = math.min(510, (main.screenW or 550) - 32)
-	local y = 26
+	local top = 26
+	local y = top
 	local function label(text, colour)
 		for _, line in ipairs(ui.WrapParagraphs(text, 16, width - 36)) do
 			table.insert(controls, new("LabelControl"):LabelControl(anchor, { 18, y, 0, 16 }, (colour or "^7") .. line))
 			y = y + 20
 		end
 	end
-	y = preview.Add(controls, anchor, row, config.build, width, y, function(source)
-		main:ClosePopup()
-		openSource(config, source)
-	end)
 	local amount, var = row.amountVar, row.var
 	local minimum = row.minimum or 0
 	local checked = not not (row.killToggle and row.killed or row.configured)
@@ -456,7 +453,11 @@ function M.OpenEffect(config, ui, row, action)
 		controls.restore.tooltipText = "Update this setup and remove only this effect's edit."
 	end
 	controls.close = new("ButtonControl"):ButtonControl(anchor, { width - 106, y, 88, 22 }, canEdit and "Cancel" or "Close", function() main:ClosePopup() end)
-	main:OpenPopup(width, y + 40, row.name .. "   " .. row.value, controls, canEdit and "apply" or "close",
+	local height = preview.Add(controls, anchor, row, config.build, width, top, y + 40, function(source)
+		main:ClosePopup()
+		openSource(config, source)
+	end)
+	main:OpenPopup(width, height, row.name .. "   " .. row.value, controls, canEdit and "apply" or "close",
 		canEdit and amount and "value", "close")
 end
 

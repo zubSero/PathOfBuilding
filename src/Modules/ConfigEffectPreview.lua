@@ -111,30 +111,32 @@ local function sourceLabel(source, limit)
 	return name .. (location and location ~= "" and ("  (" .. location .. ")") or "")
 end
 
-function M.Add(controls, anchor, row, build, width, y, visit)
+function M.Add(controls, anchor, row, build, width, y, editorHeight, visit)
 	local sources = row.targets
-	if #sources == 0 then return y end
+	if #sources == 0 then return editorHeight end
 	local preview = new("Control"):Control(anchor, { 18, y, width - 36, 0 })
+	-- The editor is already laid out. Let it follow the bottom of the card
+	-- so only the controls this effect needs take space away from the item.
+	for _, control in pairs(controls) do
+		control:SetAnchor("TOPLEFT", preview, "BOTTOMLEFT", control.x - preview.x, control.y - y)
+	end
 	controls.preview = preview
+	local header, gap, margin = 34, 20, 14
 	local multiple = #sources > 1
 	local initialY
 	local function selectSource(index)
 		local source = sources[index]
 		preview.source = source
-		local oldHeight = preview.height
-		preview.tip, preview.tipWidth, preview.tipHeight = makePreview(build, source, preview.width, math.max(112, (main.screenH or 720) - 230))
-		preview.height = preview.tipHeight + 54
+		local availableHeight = (main.screenH or 720) - editorHeight - header - gap - 2 * margin
+		preview.tip, preview.tipWidth, preview.tipHeight = makePreview(build, source, preview.width, availableHeight)
+		preview.height = header + preview.tipHeight + gap
 		local popup = preview.anchor.other
 		if popup then
 			-- Resize in place so changing the source preserves an unfinished edit.
-			local change = preview.height - oldHeight
-			for _, control in pairs(controls) do
-				if control.y > y then control.y = control.y + change end
-			end
-			popup.height = popup.height + change
+			popup.height = editorHeight + preview.height
 			-- Keep the source buttons under the pointer when the new card fits.
 			initialY = initialY or popup.y
-			popup.y = function() return math.max(18, math.min(initialY(), main.screenH - popup.height - 16)) end
+			popup.y = function() return math.max(margin, math.min(initialY(), main.screenH - popup.height - margin)) end
 		end
 	end
 	selectSource(1)
@@ -178,9 +180,9 @@ function M.Add(controls, anchor, row, build, width, y, visit)
 			SetDrawColor(1, 1, 1)
 			DrawString(x + offset, top + 3, "LEFT", 17, "VAR", gold .. fit(location, 17, self.width - offset - 130))
 		end
-		self.tip:Draw(x + math.floor((self.width - self.tipWidth) / 2), top + 34, nil, nil, viewPort)
+		self.tip:Draw(x + math.floor((self.width - self.tipWidth) / 2), top + header, nil, nil, viewPort)
 	end
-	return y + preview.height
+	return editorHeight + preview.height
 end
 
 return M
