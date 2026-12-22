@@ -86,22 +86,47 @@ local function makePreview(build, source, width, maxHeight)
 		summary(tooltip, source, width)
 	end
 	-- Match the modifier itself, including all of its wrapped lines.
+	local lastMatch
 	if source.detail and (item or node) then
 		for _, line in ipairs(tooltip.lines) do
 			local mod = line.modLine and line.modLine.line
 			if line.text and (mod == source.detail or plain(line.text) == plain(source.detail)) then
 				line.text = highlight .. StripEscapes(line.text)
+				lastMatch = line
 			end
 		end
 	end
 	local w, h = measure(tooltip)
-	-- Leave the editor and its buttons reachable on short screens and
-	-- for unusually large items or passives.
-	if w > width or h > maxHeight then
+	-- Tall items can scroll. Keep a compact explanation for sources that
+	-- cannot wrap to the available width or have no item to inspect.
+	if w > width or not item and h > maxHeight then
 		summary(tooltip, source, width, item, node, build)
 		w, h = measure(tooltip)
 	end
-	return tooltip, w, h
+	return tooltip, w, h, lastMatch
+end
+
+-- Keep the item name above the scrolling modifiers. The native layout
+-- supplies the bounds of each displayed line, including wrapped modifiers.
+local function layoutItem(preview, bar, availableHeight, lastMatch)
+	local height, pinned = preview.tipHeight, 0
+	bar.height = math.min(height, math.max(64, availableHeight))
+	if height > bar.height then
+		local _, fullHeight = preview.tip:GetDynamicSize({ height = height })
+		height = fullHeight
+		for i, line in ipairs(preview.tip.lines) do
+			if i > 1 and line.bounds and not preview.tip.lines[i - 1].text then
+				if line.bounds.y < bar.height / 2 then pinned = line.bounds.y end
+				break
+			end
+		end
+	end
+	bar:SetContentDimension(height - pinned, bar.height - pinned)
+	bar:SetOffset(0)
+	if bar.enabled and lastMatch and lastMatch.bounds then
+		bar:ScrollIntoView(lastMatch.bounds.y - pinned, lastMatch.bounds.height + 4)
+	end
+	return pinned
 end
 
 local function sourceLabel(source, limit)
@@ -122,14 +147,20 @@ function M.Add(controls, anchor, row, build, width, y, editorHeight, visit)
 	end
 	controls.preview = preview
 	local header, gap, margin = 34, 20, 14
+	local gutter = 9
+	local bar = new("ScrollBarControl"):ScrollBarControl({ "TOPRIGHT", preview, "TOPRIGHT" }, { gutter, header, 16, 0 }, 60, "VERTICAL", true)
+	controls.scrollBar = bar
+	local pinned
 	local multiple = #sources > 1
 	local initialY
 	local function selectSource(index)
 		local source = sources[index]
 		preview.source = source
 		local availableHeight = (main.screenH or 720) - editorHeight - header - gap - 2 * margin
-		preview.tip, preview.tipWidth, preview.tipHeight = makePreview(build, source, preview.width, availableHeight)
-		preview.height = header + preview.tipHeight + gap
+		local lastMatch
+		preview.tip, preview.tipWidth, preview.tipHeight, lastMatch = makePreview(build, source, preview.width, availableHeight)
+		pinned = layoutItem(preview, bar, availableHeight, lastMatch)
+		preview.height = header + bar.height + gap
 		local popup = preview.anchor.other
 		if popup then
 			-- Resize in place so changing the source preserves an unfinished edit.
@@ -170,6 +201,30 @@ function M.Add(controls, anchor, row, build, width, y, editorHeight, visit)
 		visit(preview.source)
 	end)
 	controls.visit.shown = function() return destinations[preview.source.target] ~= nil end
+	function preview:IsMouseOver()
+		if controls.sources and controls.sources.dropped then return false end
+		local x, top = self:GetPos()
+		return isMouseInRegion({ x = x - (bar.enabled and gutter or 0), y = top + header, width = self.width, height = bar.height })
+	end
+	function preview:OnKeyUp(key)
+		if not bar.enabled then return end
+		if bar:IsScrollDownKey(key) then
+			bar:Scroll(1)
+		elseif bar:IsScrollUpKey(key) then
+			bar:Scroll(-1)
+		end
+	end
+	if controls.value and controls.value.isNumeric then
+		-- Scrolling the card must not change a focused amount field.
+		local onKeyUp = controls.value.OnKeyUp
+		function controls.value:OnKeyUp(key)
+			if (bar:IsScrollUpKey(key) or bar:IsScrollDownKey(key)) and (preview:IsMouseOver() or bar:IsMouseOver()) then
+				preview:OnKeyUp(key)
+				return self
+			end
+			return onKeyUp(self, key)
+		end
+	end
 	function preview:Draw(viewPort)
 		local x, top = self:GetPos()
 		local source = self.source
@@ -180,7 +235,18 @@ function M.Add(controls, anchor, row, build, width, y, editorHeight, visit)
 			SetDrawColor(1, 1, 1)
 			DrawString(x + offset, top + 3, "LEFT", 17, "VAR", gold .. fit(location, 17, self.width - offset - 130))
 		end
-		self.tip:Draw(x + math.floor((self.width - self.tipWidth) / 2), top + header, nil, nil, viewPort)
+		local left = math.floor((self.width - self.tipWidth) / 2)
+		if bar.enabled then
+			if pinned > 0 then
+				SetViewport(x - gutter, top + header, self.width, pinned)
+				self.tip:Draw(left, 0, nil, nil, viewPort)
+			end
+			SetViewport(x - gutter, top + header + pinned, self.width, bar.height - pinned)
+			self.tip:Draw(left, -pinned - bar.offset, nil, nil, viewPort)
+			SetViewport()
+		else
+			self.tip:Draw(x + left, top + header, nil, nil, viewPort)
+		end
 	end
 	return editorHeight + preview.height
 end
