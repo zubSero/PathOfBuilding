@@ -17,6 +17,9 @@ end
 
 local function omission(row)
 	local info, calc, events = row.info, row.calculation, row.events
+	if row.noImpact then
+		return "Changes no results", "This setting is on, but PoB's results are the same without it. Your build may not use it, or its benefit is already capped."
+	end
 	if row.killToggle and not row.killed then return "Killed Recently is off", "Killed Recently is off in this setup. This source requires a kill." end
 	if row.edited and not row.configured then return "Turned off by edit", "An edit turns this off. Use automatic to check it again." end
 	if row.configured then return "Inactive setting", "The setting is on, but PoB applies no effect. Check its requirements in All settings." end
@@ -86,12 +89,12 @@ function M.Describe(row, set, summary)
 		row.why, row.omission = why, comparison or why
 		if row.activity or row.configured then row.trigger = reason end
 	end
-	row.badge = row.overCap and "Above cap" or row.custom and "Custom" or row.unknown and "Check source"
+	row.badge = row.noImpact and "No effect" or row.overCap and "Above cap" or row.custom and "Custom" or row.unknown and "Check source"
 		or row.edited and "Edited" or row.comparison and "Manual " .. row.comparison
 		or row.estimated and "Estimated" or row.manual and "Manual" or ""
 	-- Reserve the warning colour for something the player should check.
 	-- An edit or a different manual value is only information.
-	row.attention = row.overCap or row.custom or row.unknown
+	row.attention = row.noImpact and (row.manual or row.edited) or row.overCap or row.custom or row.unknown
 end
 
 local function explainEstimate(row, line)

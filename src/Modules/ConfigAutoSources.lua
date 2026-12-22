@@ -241,6 +241,81 @@ local function ailmentSources(build, env, effect)
 	end
 end
 
+-- Counters that describe the effect itself instead of what it does.
+local function counters(row)
+	local kind = row.var:match("^use(%a+)Charges$")
+	if kind then
+		return { [kind .. "Charges"] = true, ["Removable" .. kind .. "Charges"] = true, TotalCharges = true, RemovableTotalCharges = true }
+	end
+	return { [row.var == "multiplierRage" and "Rage" or row.var == "buffFortification" and "FortificationStacks" or "Current" .. row.name] = true }
+end
+
+local function sameResults(before, after, ignored)
+	local function same(first, second)
+		for key, value in pairs(first) do
+			local other = second[key]
+			-- Full DPS is only added to the base output. It is compared separately.
+			if type(value) ~= "table" and value ~= other and not ignored[key] and not key:match("^Full") then
+				if type(value) ~= "number" or type(other) ~= "number" or math.abs(value - other) > 1e-9 * math.max(math.abs(value), math.abs(other)) then
+					return false
+				end
+			end
+		end
+		return true
+	end
+	if not (same(before, after) and same(after, before)) then return false end
+	for _, part in ipairs({ "MainHand", "OffHand", "Minion" }) do
+		local first, second = before[part] or { }, after[part] or { }
+		if not (same(first, second) and same(second, first)) then return false end
+	end
+	return true
+end
+
+local function isActive(row, env)
+	if row.stat then return (env.player.output[row.stat] or 0) > 0 end
+	-- Without a known state, assume the effect does not depend on the setting.
+	return not row.flag or not env[row.actor] or env[row.actor].modDB:GetCondition(row.flag)
+end
+
+-- Calculate the build without one configured effect. Returns true when the
+-- effect goes away and every other result stays the same. An effect that the
+-- build also provides by itself remains in use, so it never qualifies.
+function M.HasNoImpact(config, row)
+	local build, input = config.build, config.input
+	local calcFunc, calcBase = build.calcsTab:GetMiscCalculator()
+	local option = model.optionsByName[row.var]
+	local value, amount, buildFlag = input[row.var], row.amountVar and input[row.amountVar], build.buildFlag
+	input[row.var] = option and option.defaultState and false or nil
+	if row.amountVar then input[row.amountVar] = nil end
+	local ok, result = pcall(function()
+		config:BuildModList()
+		local calcs = build.calcsTab.calcs
+		local env = calcs.initEnv(build, "CALCULATOR")
+		calcs.perform(env)
+		if isActive(row, env) or not sameResults(calcBase, env.player.output, counters(row)) then return false end
+		if not calcBase.FullDPS then return true end
+		-- The effect can still matter to another skill in Full DPS.
+		local output = calcFunc()
+		return output.FullDPS == calcBase.FullDPS and output.FullDotDPS == calcBase.FullDotDPS
+	end)
+	if row.amountVar then input[row.amountVar] = amount end
+	input[row.var] = value
+	config:BuildModList()
+	build.buildFlag = buildFlag
+	if not ok then ConPrintf("Could not check the impact of %s: %s", row.name, tostring(result)) end
+	return ok and result
+end
+
+-- Effects in use first. Within the rest, start with what needs a check.
+function M.Sort(list)
+	table.sort(list, function(a, b)
+		if a.active ~= b.active then return a.active end
+		if a.noImpact ~= b.noImpact then return a.noImpact == true end
+		return a.name < b.name
+	end)
+	return list
+end
+
 function M.Collect(config, edited)
 	local build = config.build
 	local env = build.calcsTab.mainEnv
@@ -256,9 +331,9 @@ function M.Collect(config, edited)
 	for _, kind in ipairs(model.Policy.chargeTypes) do
 		local stat = kind .. "Charges"
 		local count = out[stat] or 0
-		effect("use" .. stat, kind .. " Charges", count > 0, count, out[stat .. "Max"], "override" .. stat)
+		effect("use" .. stat, kind .. " Charges", count > 0, count, out[stat .. "Max"], "override" .. stat).stat = stat
 	end
-	effect("multiplierRage", "Rage", (out.Rage or 0) > 0, out.Rage or 0, out.MaximumRage, "multiplierRage")
+	effect("multiplierRage", "Rage", (out.Rage or 0) > 0, out.Rage or 0, out.MaximumRage, "multiplierRage").stat = "Rage"
 	effect("buffFortification", "Fortification", db:GetCondition("Fortified"), out.FortificationStacks or 0,
 		out.MaximumFortification or db:Override(nil, "MaximumFortification") or db:Sum("BASE", nil, "MaximumFortification"), "overrideFortification")
 	local lines = scan.SourceLines(env)
@@ -291,6 +366,7 @@ function M.Collect(config, edited)
 			local prefix = spec.actor == "minion" and "Minion " or spec.actor == "enemy" and "Enemy " or ""
 			local name = prefix .. words(condition)
 			local row = rows[var] or effect(var, name, actorDB:GetCondition(condition))
+			row.actor, row.flag = spec.actor, condition
 			modifierSources(build, row, actorDB, spec.flag)
 		end
 	end
@@ -368,11 +444,7 @@ function M.Collect(config, edited)
 			t_insert(list, row)
 		end
 	end
-	table.sort(list, function(a, b)
-		if a.active ~= b.active then return a.active end
-		return a.name < b.name
-	end)
-	return list
+	return M.Sort(list)
 end
 
 return M

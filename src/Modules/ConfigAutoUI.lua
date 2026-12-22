@@ -631,6 +631,7 @@ function M.Refresh(config)
 	local settled = not rebuilt and not config.build.buildFlag and GetTime() - config.autoSettleTime >= M.refreshDelay
 	local changed = refreshGenerated(config, rebuilt, settled)
 	checkActive(config, settled)
+	if settled and not changed and not config.autoSetupPending then config.setupView:CheckImpact() end
 	return changed
 end
 

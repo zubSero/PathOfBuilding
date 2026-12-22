@@ -188,6 +188,14 @@ local function setRows(view, config)
 	view.custom = config.customModLines
 	list.list = sources.Collect(config, edited)
 	list.selIndex = nil
+	-- Keep the last result while a changed build is being checked again, so
+	-- a card does not jump back and forth after every edit.
+	for _, row in ipairs(list.list) do
+		if row.configured and row.active and view.impact.set == set and view.impact.results[row.var] then
+			row.active, row.noImpact = false, true
+		end
+	end
+	sources.Sort(list.list)
 	for index, row in ipairs(list.list) do
 		row.saved = set.autoActivity and not current
 		row.manual = row.configured and not set.autoActivity
@@ -203,8 +211,34 @@ local function setRows(view, config)
 	view.revision, view.set, view.state, view.summary = build.outputRevision, set, state, current
 end
 
+-- Called by the background refresh once the build has settled. Checks one
+-- configured effect per frame, and each effect once per calculated build.
+local function checkImpact(view, config)
+	local build, impact = config.build, view.impact
+	if view.settings or build.viewMode ~= "CONFIG" or main.popups[1] or view.revision ~= build.outputRevision
+		or view.set ~= config.configSets[config.activeConfigSetId] then return end
+	if impact.set ~= view.set then
+		impact.set, impact.results, impact.revision = view.set, { }, nil
+	end
+	if impact.revision ~= build.outputRevision then
+		impact.revision, impact.queue = build.outputRevision, { }
+		for _, row in ipairs(view.controls.effects.list) do
+			if row.configured and (row.active or row.noImpact) then
+				-- A setting without an earlier result comes first.
+				table.insert(impact.queue, impact.results[row.var] == nil and 1 or #impact.queue + 1, row)
+			end
+		end
+	end
+	local row = table.remove(impact.queue, 1)
+	if not row then return end
+	local result = sources.HasNoImpact(config, row)
+	if result ~= (impact.results[row.var] or false) then view.revision = nil end
+	impact.results[row.var] = result
+end
+
 function M.New(config, ui)
 	local view = new("ControlHost"):ControlHost()
+	view.impact = { results = { } }
 	local controls = view.controls
 	function view:Status()
 		if self.updated and self.updated == ui.Active(config) and GetTime() < self.confirmUntil and not config.autoSetupError then
@@ -359,6 +393,9 @@ function M.New(config, ui)
 			caption(x, y + list.y + 14, 16, muted .. "No combat effects found for this build yet.", width)
 		end
 		self:DrawControls(vp)
+	end
+	function view:CheckImpact()
+		checkImpact(self, config)
 	end
 	return view
 end
