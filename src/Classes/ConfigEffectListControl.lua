@@ -1,0 +1,196 @@
+-- Path of Building
+--
+-- Configuration effect groups. The grid scrolls independently of the
+-- activity buttons. A tile opens its explanation and any native edit.
+local m_floor, m_max, m_min = math.floor, math.max, math.min
+local EffectList = newClass("ConfigEffectListControl", "Control", "TooltipHost")
+
+-- Use locally loaded tree art as category symbols. The name underneath
+-- the effect identifies its provider, independently of the illustration.
+local icons = {
+	useFrenzyCharges = "FrenzyChargeNotable", usePowerCharges = "PowerChargeNotable", useEnduranceCharges = "EnduranceChargeNotable",
+	multiplierRage = "RageNotable3", buffFortification = "FortifyNotable1", buffOnslaught = "MovementSpeedandEvasionPassive",
+	buffArcaneSurge = "Hierophant/ArcaneSurge", buffTailwind = "increasedrunspeeddex", buffElusive = "EvasionAndBlindNotable",
+	conditionEnemyCursed = "CurseEffectNotable", conditionFullLife = "IncreasedMaximumLifeNotable", conditionLeeching = "lifeleech",
+	conditionEnemyChilled = "ChillThemedNotable", conditionEnemyFrozen = "ColdDamagenode", conditionEnemyShocked = "Elementalist/ShockSpecialisation",
+	conditionEnemyIgnited = "IgniteAshNotable", conditionEnemyBurning = "Elementalist/IgniteSpecialisation",
+	conditionEnemyBlinded = "AttackBlindNotable", conditionEnemyBleeding = "BleedingNotable1", conditionEnemyPoisoned = "AttackPoisonNotable",
+	conditionEnemyLightningExposure = "IncreasedLightningDamage", conditionEnemyColdExposure = "ColdDamageEnemyNotable",
+	conditionEnemyFireExposure = "FirePureElementalCasterKeystone", conditionEnemyScorched = "IgniteAttackNotable",
+	conditionEnemyBrittle = "ColdDamageOverTimeNotable", conditionEnemySapped = "LightningResistNotable",
+}
+
+local function art(tree, name, x, y, size)
+	local set = tree.spriteMap and tree.spriteMap["Art/2DArt/SkillIcons/passives/" .. name .. ".png"]
+	local sprite = set and (set.notableActive or set.keystoneActive or set.normalActive)
+	if sprite then
+		SetDrawColor(1, 1, 1)
+		DrawImage(sprite.handle, x, y, size, size, unpack(sprite))
+	end
+end
+
+local function text(x, y, size, label, width)
+	SetDrawColor(1, 1, 1)
+	if DrawStringWidth(size, "VAR", label) > width then
+		local last = DrawStringCursorIndex(size, "VAR", label, width - DrawStringWidth(size, "VAR", "..."), 0)
+		label = label:sub(1, last - 1) .. "..."
+	end
+	DrawString(x, y, "LEFT", size, "VAR", label)
+end
+
+local function drawEffect(tree, x, y, w, h, row, hover)
+	local tint = row.active and "^x87DAC2" or "^xC5B9A5"
+	SetDrawColor(hover and "^xD7B57A" or row.active and "^x41474A" or "^x524B41")
+	DrawImage(nil, x, y, w, h)
+	SetDrawColor(hover and "^x252526" or row.active and "^x121719" or "^x191714")
+	DrawImage(nil, x + 1, y + 1, w - 2, h - 2)
+	local top = y + m_floor((h - 74) / 2)
+	local icon = 42
+	local ix, iy = x + 12, y + m_floor((h - icon) / 2)
+	SetDrawColor(row.active and "^x937D55" or "^x665C4C")
+	DrawImage(nil, ix - 1, iy - 1, icon + 2, icon + 2)
+	art(tree, icons[row.var] or "ElementalDominion2", ix, iy, icon)
+	local left, right = ix + icon + 12, x + w - 14
+	local width = right - left
+	local valueWidth = DrawStringWidth(18, "VAR", row.value)
+	text(left, top + 8, 18, "^7" .. row.name, width - valueWidth - 10)
+	DrawString(right, top + 8, "RIGHT_X", 18, "VAR", tint .. row.value)
+	local label = row.edited and "Edited" or row.estimated and "Estimated" or row.manual and "Manual" or ""
+	local labelWidth = DrawStringWidth(14, "VAR", label)
+	local meter = row.amount and row.maximum and row.maximum > 0 and not row.percent
+	text(left, top + 30, 16, "^xD7C8B3" .. row.source, width - (meter and 76 or 0))
+	text(left, top + 50, 14, "^xAAAFB3" .. row.trigger, width - labelWidth - 8)
+	DrawString(right, top + 50, "RIGHT_X", 14, "VAR", (row.edited and "^xEDBE74" or "^xB6C5CE") .. label)
+	if meter then
+		local steps = row.maximum <= 10 and row.maximum or 1
+		local size = m_floor(64 / steps)
+		for i = 1, steps do
+			local px = right - (steps - i + 1) * size
+			SetDrawColor(0.23, 0.25, 0.26)
+			DrawImage(nil, px, top + 32, size - 2, 4)
+			SetDrawColor(tint)
+			DrawImage(nil, px, top + 32, (size - 2) * m_min(1, m_max(0, row.amount * steps / row.maximum - i + 1)), 4)
+		end
+	end
+end
+
+function EffectList:ConfigEffectListControl(anchor, onSelect)
+	self:Control(anchor)
+	self:TooltipHost()
+	self.list = { }
+	self.onSelect = onSelect
+	self.scrollBar = new("ScrollBarControl"):ScrollBarControl({ "TOPRIGHT", self, "TOPRIGHT" }, { 0, 0, 16, 0 }, 80, "VERTICAL", true)
+	return self
+end
+
+function EffectList:Layout(width, height)
+	if self.layoutList == self.list and self.width == width and self.height == height then return end
+	self.layoutList, self.width, self.height = self.list, width, height
+	self.groups = { }
+	self.columns = width >= 734 and 2 or 1
+	local y, group = 0
+	local cardHeight, gap = height < 586 and 66 or 74, height < 586 and 6 or 8
+	for _, row in ipairs(self.list) do
+		if not group or group.active ~= row.active then
+			if group then y = y + 12 end
+			group = { active = row.active, y = y, size = 0 }
+			table.insert(self.groups, group)
+			y = y + 32
+		end
+		row.column = group.size % self.columns
+		if row.column == 0 then y = y + cardHeight + gap end
+		row.y, row.height = y - cardHeight - gap, cardHeight
+		group.size = group.size + 1
+	end
+	local bar = self.scrollBar
+	bar.height = height
+	bar:SetContentDimension(y, height)
+	self.contentWidth = width - (bar.enabled and 24 or 0)
+	local cell = m_floor((self.contentWidth + 10) / self.columns)
+	for _, row in ipairs(self.list) do
+		row.x, row.width = cell * row.column, cell - 10
+	end
+end
+
+function EffectList:IsMouseOver()
+	return self:IsShown() and self:IsMouseInBounds() and not self.scrollBar:IsMouseOver()
+end
+
+function EffectList:GetHoverIndex()
+	if not self:IsMouseOver() then return end
+	local cx, cy = GetCursorPos()
+	local x, y = self:GetPos()
+	cx, cy = cx - x, cy - y + self.scrollBar.offset
+	for index, row in ipairs(self.list) do
+		if cx >= row.x and cx < row.x + row.width and cy >= row.y and cy < row.y + row.height then return index end
+	end
+end
+
+function EffectList:Draw(viewPort, noTooltip)
+	local x, y = self:GetPos()
+	local top = self.scrollBar.offset
+	local hover = self:GetHoverIndex()
+	SetViewport(x, y, self.contentWidth, self.height)
+	for _, group in ipairs(self.groups) do
+		local label = (group.active and "Included" or "Not counted") .. "   " .. group.size
+		local w = DrawStringWidth(18, "VAR", label)
+		text(0, group.y - top + 3, 18, (group.active and "^x87DAC2" or "^xE9C686") .. label, self.contentWidth)
+		local right = self.contentWidth
+		if group == self.groups[1] and right > 404 then
+			local hint = "Click an effect to inspect or change it"
+			DrawString(right, group.y - top + 5, "RIGHT_X", 14, "VAR", "^xB3B3B3" .. hint)
+			right = right - DrawStringWidth(14, "VAR", hint) - 12
+		end
+		SetDrawColor(0.27, 0.26, 0.23)
+		DrawImage(nil, w + 12, group.y - top + 13, right - w - 12, 1)
+	end
+	for index, row in ipairs(self.list) do
+		if row.y + row.height > top and row.y < top + self.height then
+			drawEffect(main.tree[latestTreeVersion], row.x, row.y - top, row.width, row.height, row, hover == index or self.hasFocus and index == self.selIndex)
+		end
+	end
+	SetViewport()
+	local row = self.list[hover]
+	if row and not noTooltip and not self.scrollBar.dragging and (row.limitSource or #row.sources > 1 or row.width < 380) then
+		SetDrawLayer(nil, 100)
+		self:DrawTooltip(x + row.x, y + row.y - top, row.width, row.height, viewPort, row)
+		SetDrawLayer(nil, 0)
+	end
+end
+
+function EffectList:OnKeyDown(key)
+	if not self:IsShown() then return end
+	if key:match("BUTTON") and not self:IsMouseOver() then return end
+	if key == "LEFTBUTTON" then
+		self.pressed = self.list[self:GetHoverIndex()]
+	elseif key == "ESCAPE" then
+		return
+	elseif key == "RETURN" and self.selIndex then
+		self.onSelect(self.list[self.selIndex])
+	else
+		local step = ({ UP = -self.columns, DOWN = self.columns, LEFT = -1, RIGHT = 1 })[key]
+		if step or key == "HOME" or key == "END" then
+			local index = step and (self.selIndex and self.selIndex + step or 1) or key == "END" and #self.list or 1
+			self.selIndex = m_max(1, m_min(#self.list, index))
+			local row = self.list[self.selIndex]
+			self.scrollBar:ScrollIntoView(row.y, row.height)
+		end
+	end
+	return self
+end
+
+function EffectList:OnKeyUp(key)
+	if key == "LEFTBUTTON" then
+		local index = self:GetHoverIndex()
+		if self.pressed and self.list[index] == self.pressed then
+			self.selIndex = index
+			self.onSelect(self.pressed)
+		end
+		self.pressed = nil
+	elseif self.scrollBar:IsScrollDownKey(key) then
+		self.scrollBar:Scroll(1)
+	elseif self.scrollBar:IsScrollUpKey(key) then
+		self.scrollBar:Scroll(-1)
+	end
+	return self
+end

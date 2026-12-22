@@ -1,7 +1,7 @@
 -- Path of Building
 --
 -- One-click build setup backed by ordinary, independently saved PoB config sets.
--- This module owns the setup row above the Configuration form, the inline scan
+-- This module owns the setup lifecycle and actions, the inline scan
 -- markers beside its options, the Details, scan, preference and Other settings
 -- popups, and the lifecycle of generated config sets: creation, regeneration
 -- when the build changes, and the override layer for values the player edits
@@ -25,7 +25,7 @@
 --   markerStatusFrame  per-draw-pass cache of marker statuses, set by ConfigTab:Draw
 --
 -- Settings on main: showAutoConfigureUI (Options) turns the whole feature off: no
--- setup row, no markers and no work per frame; showAutoConfigureMarkers ("Show
+-- overview, no markers and no work per frame; showAutoConfigureMarkers ("Show
 -- scan indicators") hides only the markers and stops their automatic check.
 local t_insert = table.insert
 local t_concat = table.concat
@@ -43,10 +43,6 @@ local windows = require("Modules.ConfigAutoRulesCombat").Windows
 local stuns = require("Modules.ConfigAutoRulesCombat").Stuns
 local options = require("Modules.ConfigOptions")
 
-local activities = {
-	{ val = "boss", label = "Boss fight", name = "Boss fight", description = "No kills during the fight." },
-	{ val = "maps", label = "Mapping", name = "Mapping", description = "Regular kills." },
-}
 -- Debounce: the active setup regenerates, and a stale marker record is checked
 -- again, once the build has gone this many milliseconds without a rebuild, so a
 -- run of edits causes one scan and one undo step rather than one per edit.
@@ -401,15 +397,24 @@ end
 -- Custom groups and target edits change the estimates themselves. Feed them
 -- to the isolated calculation as well as preserving the player's final values.
 local function scanSetup(config, base, set, activity, settings, reset)
-	if set and not reset then
-		M.CaptureOverrides(config, set)
+	if set and reset ~= true then
+		local overrides = M.CaptureOverrides(config, set)
 		if hasCustomModsOverride(set) then
 			base = setmetatable({ customModsList = set.customModsList }, { __index = base })
+		end
+		-- An effect can have both an enable switch and an amount. Drop both
+		-- from the draft before scanning so a cleared switch no longer vetoes
+		-- the automatic amount. Commit the change only if the scan succeeds.
+		if reset then
+			overrides = copyTable(overrides, true)
+			for _, var in ipairs(reset) do overrides[var] = nil end
+			set = setmetatable({ autoOverrides = overrides }, { __index = set })
 		end
 	else
 		set = nil
 	end
-	return scanner.BuildSetup(config.build, base, activity == "maps", settings, set)
+	local draft, summary, report, applied = scanner.BuildSetup(config.build, base, activity == "maps", settings, set)
+	return draft, summary, report, applied, set and set.autoOverrides or { }
 end
 
 -- Scans the build for the setup and writes it into set (created when nil).
@@ -417,7 +422,7 @@ end
 local function regenerate(config, base, set, activity, stamp, reset)
 	local cache = config.autoSetupCache
 	local settings = preferences.ForSetup(config, set)
-	local ok, draft, summary, report, applied = pcall(scanSetup, config, base, set, activity, settings, reset)
+	local ok, draft, summary, report, applied, overrides = pcall(scanSetup, config, base, set, activity, settings, reset)
 	if not ok then
 		config.autoSetupError = true
 		ConPrintf("Auto-configure could not set up this build: %s", tostring(draft))
@@ -428,22 +433,21 @@ local function regenerate(config, base, set, activity, stamp, reset)
 	config.autoSetupError = nil
 	local created = not set
 	if created then
-		local name = activity == "maps" and activities[2].name or activities[1].name
+		local name = activity == "maps" and "Mapping" or "Boss fight"
 		local baseName = (base.title or ""):gsub("%{[%w,]+%}", ""):match("^%s*(.-)%s*$")
 		if baseName ~= "" and baseName ~= "Default" then name = name .. " (" .. baseName .. ")" end
 		-- NewConfigSet also adds the set to the order list
 		set = config:NewConfigSet(nil, name)
 		set.autoActivity, set.autoBaseId = activity, base.id
 	end
-	local overrides = not reset and set.autoOverrides or { }
 	local baseline = { input = copyTable(draft.input), overrides = { } }
 	for var, value in pairs(overrides) do
 		if draft.input[var] == set.input[var] then baseline.overrides[var] = value end
 	end
 	-- Removing an edit is undoable even when today's estimate happens to
 	-- match it. Future gear changes can give a different result.
-	local removedEdits = reset and (set.autoOverrides ~= nil or hasCustomModsOverride(set))
-	if reset then set.autoOverrides = nil end
+	local removedEdits = reset and (set.autoOverrides ~= nil or reset == true and hasCustomModsOverride(set))
+	set.autoOverrides = next(overrides) and overrides or nil
 	applyOverrides(draft.input, overrides)
 	set.autoBaseModsHash = customModsHash(base)
 	-- Distinguish the natural cooldown from legacy saves which unconditionally
@@ -464,7 +468,7 @@ local function regenerate(config, base, set, activity, stamp, reset)
 end
 
 -- Regenerates only when the cached set was not made from the current sources.
--- force always regenerates; reset also discards the player's overrides.
+-- Force always regenerates. Reset discards all edits (true) or a list of fields.
 local function generate(config, base, set, activity, force, reset)
 	local stamp = sourceStamp(config, base, set)
 	local state = set and config.autoSetupCache[set]
@@ -631,115 +635,28 @@ function M.Refresh(config)
 end
 
 -- ============================================================================
--- Setup row above the Configuration form
+-- Controls shared by the setup overview and the complete Configuration form
 -- ============================================================================
 
--- Narrow tabs stack Details and the summary on a second row
-local function compact(config)
-	return config.width > 0 and config.width < 610
+function M.UseManual(config)
+	local set = M.Active(config)
+	if set then
+		config:SetActiveConfigSet(set.autoBaseId)
+		config:AddUndoState()
+	end
 end
 
-local function useManual(config, set)
-	config:SetActiveConfigSet(set.autoBaseId)
-	config:AddUndoState()
-end
-
--- Height the setup block takes above the native form, including its gap
-function M.BlockHeight(config)
-	if not M.Enabled() then return 0 end
-	return compact(config) and 52 or 28
-end
-
-function M.AddControls(config, anchor)
-	local controls = config.controls
+function M.AddControls(config)
 	config.autoSetupCache = setmetatable({ }, { __mode = "k" })
 	config.autoDetectMarkers = { }
 	config.autoFitMarkers = { }
 	config.autoSettleTime = -math.huge
-	local function active() return M.Active(config) end
-	local function stacked() return compact(config) end
-	controls.setupActivity = new("DropDownControl"):DropDownControl(anchor, { 10, 0, 150, 20 }, copyTable(activities), function(_, entry)
-		-- A manual set stays active until the setup button is pressed, even
-		-- when this activity already has a generated set.
-		if active() then
-			if not M.Select(config, entry.val) then controls.setupActivity:SelByValue(active().autoActivity, "val") end
-		end
-	end)
-	controls.setupActivity.tooltipText = function()
-		return (active() and "Switch setups." or "Choose an activity, then click Set up my build.")
-			.. "\nMapping assumes regular kills. A boss fight assumes no kills."
-	end
-	controls.setupActivity.shown = M.Enabled
-	controls.autoConfigure = new("ButtonControl"):ButtonControl({ "LEFT", controls.setupActivity, "RIGHT" }, { 8, 0, 120, 20 }, function()
-		return active() and "Update setup" or "Set up my build"
-	end, function()
-		M.Select(config, controls.setupActivity:GetSelValueByKey("val"), false, true)
-	end)
-	controls.autoConfigure.shown = M.Enabled
-	controls.autoConfigure.tooltipText = function()
-		return active() and "Gear, skill and tree changes update automatically. Scan again now and keep your edits."
-			or "Create or update a separate setup for this activity. Your manual setup stays unchanged."
-	end
-	controls.setupDetails = new("ButtonControl"):ButtonControl(anchor, { 0, 0, 70, 20 }, "Details...", function() M.OpenDetails(config) end)
-	controls.setupDetails.x = function() return stacked() and 10 or 296 end
-	controls.setupDetails.y = function() return stacked() and 24 or 0 end
-	controls.setupDetails.shown = M.Enabled
-	controls.setupManual = new("ButtonControl"):ButtonControl({ "LEFT", controls.setupDetails, "RIGHT" }, { 8, 0, 100, 20 }, "Use manual", function()
-		useManual(config, active())
-	end)
-	controls.setupManual.shown = function() return active() ~= nil end
-	controls.setupManual.tooltipText = "Return to your manual configuration. Your activity setups stay saved."
-	local function summaryX()
-		return controls.setupDetails:GetProperty("x") + 78 + (active() and 108 or 0)
-	end
-	local function fits(text)
-		return config.width == 0 or summaryX() + DrawStringWidth(14, "VAR", text) <= config.width - 24
-	end
-	local function skillHint()
-		local env = config.build.calcsTab.mainEnv
-		local skill = env and env.player.mainSkill
-		if skill and not model.SkillEnabled(skill) then
-			return "Main skill disabled. Check Skills and Items.", "Skill disabled"
-		elseif skill and skill.activeEffect.grantedEffect.id == "Melee" then
-			local hint = config.build.skillsTab.socketGroupList[1] and "Check your main skill." or "Add a gem in Skills."
-			return "Using Default Attack. " .. hint, "Default Attack"
-		end
-	end
-	controls.setupSummary = new("LabelControl"):LabelControl({ "LEFT", controls.setupDetails, "RIGHT" }, { 8, 0, 0, 14 }, function()
-		if config.autoSetupError then return colorCodes.WARNING .. (fits("Setup failed. Try again.") and "Setup failed. Try again." or "Setup failed") end
-		if active() then
-			if config.autoSetupPending then return "^7Updating..." end
-			local state = config.autoSetupCache[active()]
-			if state and state.outdated then return colorCodes.WARNING .. (fits("Setup is out of date.") and "Setup is out of date." or "Out of date") end
-			local hint, short = skillHint()
-			if hint then return colorCodes.WARNING .. (fits(hint) and hint or short) end
-			local env = config.build.calcsTab.mainEnv
-			local name = env and env.player.mainSkill.activeEffect.grantedEffect.name
-			local status = state and state.summary and "Setup applied" or "Saved setup"
-			local text = status .. (name and (" for " .. name) or "")
-			return "^7" .. (fits(text) and text or status)
-		end
-		return "^7" .. (fits("Your manual setup stays unchanged.") and "Your manual setup stays unchanged." or "Keeps your manual setup.")
-	end)
-	controls.setupSummary.x = function() return active() and 116 or 8 end
-	controls.setupAssumption = new("LabelControl"):LabelControl({ "LEFT", controls.setupSummary, "RIGHT" }, { 8, 0, 0, 14 }, function()
-		return "^8" .. controls.setupActivity:GetSelValueByKey("description")
-	end)
-	local function summaryEnd()
-		return summaryX() + controls.setupSummary:GetProperty("width")
-	end
-	controls.setupSummary.shown = function() return summaryEnd() <= config.width - 24 end
-	controls.setupAssumption.shown = function()
-		return active() ~= nil and not config.autoSetupError and not skillHint()
-			and summaryEnd() + 8 + controls.setupAssumption:GetProperty("width") <= config.width - 24
-	end
+	config.setupView = require("Modules.ConfigAutoOverview").New(config, M)
 end
 
--- Keeps the activity dropdown in step with the active set
 function M.SyncControls(config)
-	local set = M.Active(config)
 	config.autoSetupError = nil
-	if set then config.controls.setupActivity:SelByValue(set.autoActivity, "val") end
+	config.setupView.updated = nil
 end
 
 -- ============================================================================
@@ -844,7 +761,7 @@ function M.OpenDetails(config)
 	local visible = m_min(#rows, 14, math.max(1, math.floor(((main.screenH or 600) - 180) / 22)))
 	local listHeight = 22 + 22 * visible
 	local footerY = #rows > 0 and listHeight + 54 or 44
-	controls.intro = new("LabelControl"):LabelControl(anchor, { 12, 14, 0, 16 }, not set and "Choose an activity and click Set up my build to create a separate setup."
+	controls.intro = new("LabelControl"):LabelControl(anchor, { 12, 14, 0, 16 }, not set and "Choose Mapping or Boss fight to create a separate setup."
 		or not (state and state.summary) and colorCodes.WARNING .. "Scan failed. Your saved setup is unchanged. Try Update setup."
 		or state and state.outdated and colorCodes.WARNING .. "A fresh scan found changes. Use Update setup to keep your edits."
 		or #rows > 0 and "Hover a setting to see why."
@@ -880,7 +797,7 @@ function M.OpenDetails(config)
 	end, "Show scan markers beside settings.", main.showAutoConfigureMarkers ~= false)
 	controls.markers.labelRight = true
 	controls.manual = new("ButtonControl"):ButtonControl(anchor, { 12, footerY + 32, 144, 22 }, "Use manual setup", function()
-		useManual(config, set)
+		M.UseManual(config)
 		main:ClosePopup()
 	end)
 	controls.manual.shown = set ~= nil
@@ -1119,7 +1036,8 @@ function M.OpenPopup(configTab)
 	controls.sensitivity.tooltipText = "Your own thresholds and combat pace."
 	controls.scenarioLabel = new("LabelControl"):LabelControl(anchor, { 12, 16, 0, 16 }, "^7Combat:")
 	controls.scenario = new("DropDownControl"):DropDownControl(anchor, { 90, 14, timeX - 108, 20 }, { "Boss fight (no kills)", "Mapping (regular kills)" }, refresh)
-	if configTab.controls.setupActivity:GetSelValueByKey("val") == "maps" then controls.scenario.selIndex = 2 end
+	local active = M.Active(configTab)
+	if active and active.autoActivity == "maps" then controls.scenario.selIndex = 2 end
 	controls.scenario.tooltipText = "Which on-kill effects to detect."
 	controls.durationLabel = new("LabelControl"):LabelControl(anchor, { timeX, 16, 0, 16 }, narrow and "^7Time (s):" or "^7Fight time:")
 	controls.duration = new("EditControl"):EditControl(anchor, { timeX + 84, 14, 72, 20 }, "4", nil, "%D", 3)

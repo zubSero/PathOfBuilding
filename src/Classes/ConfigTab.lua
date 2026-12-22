@@ -170,10 +170,8 @@ function ConfigTabClass:ConfigTab(build)
 	-- A calculator base output matching the calcFunc which is updated by the build when it is rebuilt
 	---@type table
 	self.calcBase = nil
-	self.controls.setupAnchor = new("LabelControl"):LabelControl({ "TOPLEFT", self, "TOPLEFT" }, { 0, 8, 0, 0 }, "")
-	autoSetup.AddControls(self, { "TOPLEFT", self.controls.setupAnchor, "TOPLEFT" })
-	-- The native form starts below the one-row setup block (see autoSetup.BlockHeight)
-	self.controls.sectionAnchor = new("LabelControl"):LabelControl({ "TOPLEFT", self, "TOPLEFT" }, { 0, 48, 0, 0 }, "")
+	autoSetup.AddControls(self)
+	self.controls.sectionAnchor = new("LabelControl"):LabelControl({ "TOPLEFT", self, "TOPLEFT" }, { 0, 20, 0, 0 }, "")
 
 	-- Set selector
 	self.controls.setSelect = new("DropDownControl"):DropDownControl({ "TOPLEFT", self.controls.sectionAnchor, "TOPLEFT" }, { 76, -12, 210, 20 }, nil, function(index, value)
@@ -1141,11 +1139,18 @@ function ConfigTabClass:Draw(viewPort, inputEvents)
 				self:Redo()
 				self.build.buildFlag = true
 			elseif event.key == "f" and IsKeyDown("CTRL") then
+				if autoSetup.Enabled() then self.setupView:ShowSettings() end
 				self:SelectControl(self.controls.search)
 			end
 		end
 	end
 
+	main:DrawBackground(viewPort)
+	if autoSetup.Enabled() then
+		viewPort = self.setupView:Draw(viewPort, inputEvents)
+		if not viewPort then return end
+		self.y, self.height = viewPort.y, viewPort.height
+	end
 	self:ProcessControlsInput(inputEvents, viewPort)
 	for _, event in ipairs(inputEvents) do
 		if event.type == "KeyUp" then
@@ -1212,17 +1217,13 @@ function ConfigTabClass:Draw(viewPort, inputEvents)
 	self.controls.setSelect:SetList(newSetList)
 
 	self.controls.scrollBar.height = viewPort.height
-	local blockHeight = autoSetup.BlockHeight(self)
-	self.controls.scrollBar:SetContentDimension(maxColY + 58 + blockHeight, viewPort.height)
-	self.controls.sectionAnchor.y = 20 + blockHeight - self.controls.scrollBar.offset
-	self.controls.setupAnchor.y = 8 - self.controls.scrollBar.offset
-
-	main:DrawBackground(viewPort)
+	self.controls.scrollBar:SetContentDimension(maxColY + 58, viewPort.height)
+	self.controls.sectionAnchor.y = 20 - self.controls.scrollBar.offset
 
 	-- Marker statuses are shared by everything drawn in this pass only
 	self.markerStatusFrame = { }
 	autoSetup.FitMarkers(self)
-	self:DrawControls(viewPort)
+	self:DrawControls(viewPort, self.setupView:GetTooltipBlocker())
 	self.markerStatusFrame = nil
 end
 

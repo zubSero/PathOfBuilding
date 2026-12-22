@@ -434,10 +434,15 @@ describe("TestConfigAuto", function()
 			for _, row in ipairs(main.popups[1].controls.list.list) do rows[row.var] = row end
 			return rows
 		end
-		local function setup(index)
+		local function effects()
+			local config, rows = build.configTab, { }
+			config:Draw({ x = 0, y = 0, width = 900, height = 620 }, { })
+			for _, row in ipairs(config.setupView.controls.effects.list) do rows[row.var] = row end
+			return rows
+		end
+		local function setup(activity)
 			local config = build.configTab
-			config.controls.setupActivity:SetSel(index)
-			config.controls.autoConfigure:Click()
+			config.setupView.controls[activity]:Click()
 			draw()
 			return config
 		end
@@ -473,10 +478,13 @@ describe("TestConfigAuto", function()
 			assert.is_false(entry.selected)
 			assert.is_truthy(entry.reason:find("Leap Slam", 1, true))
 			local manual = config.input
-			setup(1)
+			setup("boss")
 			assert.is_true(manual.buffFortification)
 			assert.is_falsy(config.input.buffFortification)
-			config.controls.setupDetails:Click()
+			local effect = effects().buffFortification
+			assert.is_false(effect.active)
+			assert.are.equal("Leap Slam", effect.source)
+			config.setupView.controls.details:Click()
 			local rows = detailRows()
 			local reason = rows.buffFortification.reason
 			assert.is_truthy(reason:find("Leap Slam", 1, true))
@@ -495,6 +503,7 @@ describe("TestConfigAuto", function()
 			group.gemList[2].enabled = false
 			recalc()
 			assert.is_nil(scan().buffFortification)
+			assert.is_nil(effects().buffFortification)
 			group.gemList[2].enabled = true
 			recalc()
 			assert.is_truthy(scan().buffFortification)
@@ -512,8 +521,8 @@ describe("TestConfigAuto", function()
 					assert.is_falsy(row.reason:find("left unchanged", 1, true))
 				end
 			end
-			setup(1)
-			config.controls.setupDetails:Click()
+			setup("boss")
+			config.setupView.controls.details:Click()
 			local rows = detailRows()
 			local reason = rows.buffFortification.reason
 			assert.is_truthy(reason:find("enabled in the manual set", 1, true))
@@ -524,12 +533,12 @@ describe("TestConfigAuto", function()
 			local config = build.configTab
 			config.input.buffFortification = true
 			recalc()
-			setup(1)
+			setup("boss")
 			config.input.buffFortification = true
 			config.autoSetupCache[ui.Active(config)].baseline.input.buffFortification = true
 			loadBuildFromXML(build:SaveDB("code"), "Older Fortify setup")
 			draw()
-			build.configTab.controls.setupDetails:Click()
+			build.configTab.setupView.controls.details:Click()
 			local rows = detailRows()
 			assert.are.equal("Outdated", rows.buffFortification.status)
 			assert.is_falsy(rows.buffFortification.reason:find("disabled in the generated set", 1, true))
@@ -537,8 +546,8 @@ describe("TestConfigAuto", function()
 
 		it("asks once before regenerating saved setups with different local preferences", function()
 			ring(killMods)
-			local config = setup(1)
-			setup(2)
+			local config = setup("boss")
+			setup("maps")
 			local xml = build:SaveDB("code")
 			main.autoConfigureSettings.regularKillRate = 0
 			loadBuildFromXML(xml, "Different mapping preferences")
@@ -551,7 +560,7 @@ describe("TestConfigAuto", function()
 			main.popups[1].controls.useMine:Click()
 			draw()
 			assert.is_falsy(config.input.conditionKilledRecently)
-			config.controls.setupActivity:SetSel(1)
+			config.setupView.controls.boss:Click()
 			draw()
 			assert.is_nil(main.popups[1])
 			assert.are.equal("boss", ui.Active(config).autoActivity)
@@ -559,13 +568,13 @@ describe("TestConfigAuto", function()
 
 		it("can keep the saved preferences across edits without changing local options", function()
 			ring(killMods)
-			local config = setup(2)
+			local config = setup("maps")
 			local xml = build:SaveDB("code")
 			main.autoConfigureSettings.regularKillRate = 0
 			loadBuildFromXML(xml, "Keep mapping preferences")
 			config = build.configTab
 			draw()
-			config.controls.autoConfigure:Click()
+			config.setupView.controls.update:Click()
 			main.popups[1].controls.keepSaved:Click()
 			draw()
 			ring(killMods .. "\n+12 to maximum Life")
@@ -577,12 +586,12 @@ describe("TestConfigAuto", function()
 		end)
 
 		it("uses the chosen preferences for the advanced scan of a saved setup", function()
-			setup(2)
+			setup("maps")
 			local xml = build:SaveDB("code")
 			main.autoConfigureSettings.regularKillRate = 0
 			loadBuildFromXML(xml, "Advanced mapping preferences")
 			draw()
-			build.configTab.controls.setupDetails:Click()
+			build.configTab.setupView.controls.details:Click()
 			main.popups[1].controls.advanced:Click()
 			main.popups[1].controls.keepSaved:Click()
 			main.popups[1].controls.sensitivity:Click()
@@ -594,7 +603,7 @@ describe("TestConfigAuto", function()
 		end)
 
 		it("does not ask about display preferences or legacy setups", function()
-			setup(2)
+			setup("maps")
 			local xml = build:SaveDB("code")
 			main.autoConfigureSettings.showDetails = true
 			loadBuildFromXML(xml, "Display only")
@@ -617,7 +626,7 @@ describe("TestConfigAuto", function()
 			build.itemsTab:AddItem(wand, true)
 			build.itemsTab.slots["Weapon 1"]:SetSelItemId(wand.id)
 			draw()
-			local config = setup(2)
+			local config = setup("maps")
 			assert.is_true(config.input.conditionKilledRecently)
 			build.itemsTab.controls.weaponSwap2:Click()
 			draw()
@@ -635,7 +644,7 @@ describe("TestConfigAuto", function()
 		end)
 
 		it("inherits changed custom groups across reload and preserves a local edit until reset", function()
-			local config = setup(2)
+			local config = setup("maps")
 			local generated = ui.Active(config)
 			local baseId = generated.autoBaseId
 			config:SetActiveConfigSet(baseId)
@@ -657,13 +666,26 @@ describe("TestConfigAuto", function()
 			assert.are.equal("+200 to maximum Life", ui.Active(config).customModsList[1].text)
 		end)
 
-		it("keeps the standard configuration form visible beneath the setup row", function()
-			local config = setup(1)
+		it("opens the full form and returns to the overview without switching the active set", function()
+			local config = setup("boss")
+			local view, id = config.setupView, config.activeConfigSetId
+			local vp = { x = 0, y = 0, width = 900, height = 450 }
+			config:Draw(vp, { })
+			assert.is_true(view.controls.boss:GetProperty("locked"))
+			view.controls.settings:Click()
+			config:Draw(vp, { })
 			for _, name in ipairs({ "setSelect", "setManage", "search", "toggleConfigs", "sectionAnchor" }) do
 				assert.is_true(config.controls[name]:IsShown(), name)
 			end
 			assert.is_true(config.varControls.enemyLevel:IsShown())
 			assert.is_true(config.customSection:IsShown())
+			local _, top = view.controls.back:GetPos()
+			config.controls.scrollBar:Scroll(1)
+			config:Draw(vp, { })
+			assert.are.equal(top, select(2, view.controls.back:GetPos()))
+			view.controls.back:Click()
+			assert.is_true(view.controls.boss:IsShown())
+			assert.are.equal(id, config.activeConfigSetId)
 		end)
 
 		it("keeps PoB's control sizes and narrows a dropdown only while its marker is shown", function()
@@ -692,14 +714,14 @@ describe("TestConfigAuto", function()
 		end)
 
 		it("lists a generated set once, through save, reload and deletion", function()
-			local config = setup(1)
+			local config = setup("boss")
 			local boss = config.activeConfigSetId
 			assert.are.same({ 1, boss }, config.configSetOrderList)
 			-- A second activity adds its own set once; going back to the first adds nothing
-			config.controls.setupActivity:SetSel(2)
+			config.setupView.controls.maps:Click()
 			draw()
 			local maps = config.activeConfigSetId
-			config.controls.setupActivity:SetSel(1)
+			config.setupView.controls.boss:Click()
 			draw()
 			assert.are.equal(boss, config.activeConfigSetId)
 			assert.are.same({ 1, boss, maps }, config.configSetOrderList)
@@ -725,10 +747,10 @@ describe("TestConfigAuto", function()
 
 		it("takes no space and does no work when turned off in Options", function()
 			local viewPort = { x = 0, y = 0, width = 1200, height = 800 }
-			local config = setup(1)
+			local config = setup("boss")
 			local generated = config.configSets[config.activeConfigSetId]
 			config:Draw(viewPort, { })
-			assert.are.equal(48, config.controls.sectionAnchor.y)
+			assert.is_true(config.setupView.controls.boss:IsShown())
 			local scans, startDetect = 0, auto.StartDetect
 			auto.BuildSetup = function(...) scans = scans + 1 return saved.buildSetup(...) end
 			auto.StartDetect = function(...) scans = scans + 1 return startDetect(...) end
@@ -742,8 +764,8 @@ describe("TestConfigAuto", function()
 			config:Draw(viewPort, { })
 			-- The form starts where it does without the feature
 			assert.are.equal(20, config.controls.sectionAnchor.y)
-			for _, name in ipairs({ "setupActivity", "autoConfigure", "setupDetails", "setupSummary", "setupAssumption" }) do
-				assert.is_false(config.controls[name]:IsShown(), name)
+			for name, control in pairs(config.setupView.controls) do
+				assert.is_false(control:IsShown(), name)
 			end
 			for var, marker in pairs(config.autoDetectMarkers) do assert.is_false(marker:IsShown(), var) end
 			assert.are.equal(0, scans)
@@ -757,7 +779,7 @@ describe("TestConfigAuto", function()
 			build.viewMode = "TREE"
 			draw()
 			assert.are.equal(1, scans)
-			assert.is_true(config.controls.setupActivity:IsShown())
+			assert.is_true(config.setupView.controls.maps:IsShown())
 		end)
 
 		it("checks markers in the background only for a generated setup shown in Configuration", function()
@@ -773,7 +795,7 @@ describe("TestConfigAuto", function()
 			assert.are.equal(0, starts)
 			assert.is_nil(config.autoCheckScan)
 			-- A setup made in this session recorded its checks when it was generated
-			setup(1)
+			setup("boss")
 			for _ = 1, 3 do draw() end
 			assert.are.equal(0, starts)
 			-- Loaded from a file it has no record: one scan, and only while Configuration is shown
@@ -802,7 +824,7 @@ describe("TestConfigAuto", function()
 			assert.is_true(savedInput(xml, "overrideCruelty"))
 			assert.is_false(savedInput(xml, "multiplierEnsnaredStackCount"))
 			-- A generated set keeps every value it was made with, so a reload compares equal to a fresh setup
-			config = setup(1)
+			config = setup("boss")
 			config.input.multiplierEnsnaredStackCount = 0
 			config:AddUndoState()
 			xml = build:SaveDB("code")
@@ -812,12 +834,12 @@ describe("TestConfigAuto", function()
 			assert.are.equal(0, build.configTab.input.multiplierEnsnaredStackCount)
 		end)
 
-		it("applies from the setup button and Undo/Redo switches back to the untouched manual set", function()
+		it("applies in one click and Undo/Redo switches back to the untouched manual set", function()
 			local config = build.configTab
 			local manual = config.activeConfigSetId
 			local original = copyTable(config.configSets[manual].input)
 			local surgeBefore = condition("player", "ArcaneSurge")()
-			setup(1)
+			setup("boss")
 			local generated = config.activeConfigSetId
 			assert.are_not.equal(manual, generated)
 			assert.is_true(config.input.buffArcaneSurge)
@@ -841,7 +863,7 @@ describe("TestConfigAuto", function()
 			assert.is_nil(draft.placeholder.enemyFireResist)
 			assert.are.same(original, manual.placeholder)
 
-			local config = setup(2)
+			local config = setup("maps")
 			local maps = config.configSets[config.activeConfigSetId]
 			assert.are.equal("None", maps.input.enemyIsBoss)
 			assert.are.same(draft.placeholder, maps.placeholder)
@@ -851,7 +873,7 @@ describe("TestConfigAuto", function()
 			end
 			local mapsResist = build.calcsTab.mainEnv.enemy.modDB:Sum("BASE", nil, "FireResist")
 			manual.input.enemyIsBoss = "None"
-			config.controls.setupActivity:SetSel(1)
+			config.setupView.controls.boss:Click()
 			draw()
 			assert.are.equal("Pinnacle", config.input.enemyIsBoss)
 			assert.are.equal("None", manual.input.enemyIsBoss)
@@ -859,21 +881,20 @@ describe("TestConfigAuto", function()
 			assert.are.equal("Uber", auto.BuildSetup(build, manual, false).input.enemyIsBoss)
 			assert.are_not.equal(maps, config.configSets[config.activeConfigSetId])
 			assert.is_true(build.calcsTab.mainEnv.enemy.modDB:Sum("BASE", nil, "FireResist") > mapsResist)
-			-- Choosing an activity alone never leaves the manual set.
+			-- One click from the manual set selects its existing setup.
 			config:SetActiveConfigSet(maps.autoBaseId)
-			config.controls.setupActivity:SetSel(2)
 			assert.are.equal(manual.id, config.activeConfigSetId)
-			config.controls.autoConfigure:Click()
+			config.setupView.controls.maps:Click()
 			draw()
 			assert.are.equal(maps, config.configSets[config.activeConfigSetId])
-			config.controls.setupManual:Click()
+			config.setupView.controls.manual:Click()
 			assert.are.equal(manual.id, config.activeConfigSetId)
 		end)
 
 		it("loads a generated set as saved without regenerating it or marking the build modified", function()
 			-- Augyre's unset rotation must not start on its first entry (Elemental Overload)
 			ring(killMods .. "\nEvery 16 seconds you gain Elemental Overload for 8 seconds")
-			local config = setup(2)
+			local config = setup("maps")
 			local expected = { }
 			for _, var in ipairs({ "conditionKilledRecently", "buffArcaneSurge", "conditionHaveAugyre" }) do
 				expected[var] = config.input[var]
@@ -906,7 +927,7 @@ describe("TestConfigAuto", function()
 
 		it("checks a loaded setup against a fresh scan in Details without writing it", function()
 			ring(killMods)
-			local config = setup(2)
+			local config = setup("maps")
 			local generated = config.configSets[config.activeConfigSetId]
 			-- A value an older generator did not set, so not a manual override
 			generated.input.conditionKilledRecently = nil
@@ -914,9 +935,9 @@ describe("TestConfigAuto", function()
 			loadBuildFromXML(build:SaveDB("code"), "Outdated setup")
 			config = build.configTab
 			draw()
-			local summary = config.controls.setupSummary
-			assert.is_truthy(summary:GetProperty("label"):find("Saved setup", 1, true))
-			config.controls.setupDetails:Click()
+			local view = config.setupView
+			assert.is_truthy(view:Status():find("Saved setup", 1, true))
+			config.setupView.controls.details:Click()
 			local popup = main.popups[1]
 			local rows = { }
 			for _, row in ipairs(popup.controls.list.list) do rows[row.var] = row end
@@ -926,10 +947,10 @@ describe("TestConfigAuto", function()
 			assert.is_truthy(popup.controls.intro:GetProperty("label"):find("fresh scan", 1, true))
 			assert.is_nil(config.input.conditionKilledRecently)
 			main:ClosePopup()
-			assert.is_truthy(summary:GetProperty("label"):find("out of date", 1, true))
+			assert.is_truthy(view:Status():find("out of date", 1, true))
 			local id = config.activeConfigSetId
-			assert.are.equal("Update setup", config.controls.autoConfigure:GetProperty("label"))
-			config.controls.autoConfigure:Click()
+			assert.are.equal("Update setup", config.setupView.controls.update:GetProperty("label"))
+			config.setupView.controls.update:Click()
 			assert.are.equal(id, config.activeConfigSetId)
 			assert.is_true(config.input.conditionKilledRecently)
 			assert.is_falsy(config.autoSetupCache[config.configSets[id]].outdated)
@@ -937,10 +958,24 @@ describe("TestConfigAuto", function()
 
 		it("keeps manual edits to a generated set as overrides across regeneration and reload", function()
 			ring(killMods)
-			local config = setup(2)
+			local config = setup("maps")
 			assert.is_true(config.input.conditionKilledRecently)
+			local current = effects()
+			-- A calculated buff, a conditional source and an absent effect.
+			assert.is_true(current.buffOnslaught.active)
+			assert.is_falsy(config.input.buffOnslaught)
+			assert.is_false(current.useFrenzyCharges.active)
+			assert.is_truthy(current.useFrenzyCharges.source:find("Setup Test", 1, true))
+			assert.is_nil(current.conditionEnemyShocked)
 			local edited = 2
-			config.input.useFrenzyCharges, config.input.overrideFrenzyCharges = true, edited
+			config.setupView.controls.effects.onSelect(current.useFrenzyCharges)
+			local dialog = main.popups[1].controls
+			dialog.value:SetText("4")
+			assert.is_false(dialog.apply:IsEnabled())
+			dialog.value:SetText(tostring(edited))
+			dialog.apply:Click()
+			draw()
+			assert.are.equal("2 / 3", effects().useFrenzyCharges.value)
 			config.input.conditionKilledRecently = nil
 			config.input.raiseSpectreEnableBuffs = false
 			config:AddUndoState()
@@ -955,14 +990,14 @@ describe("TestConfigAuto", function()
 			loadBuildFromXML(build:SaveDB("code"), "Override round trip")
 			config = build.configTab
 			draw()
-			config.controls.setupDetails:Click()
+			config.setupView.controls.details:Click()
 			assert.is_false(config.autoSetupCache[config.configSets[config.activeConfigSetId]].outdated)
 			main:ClosePopup()
-			config.controls.autoConfigure:Click()
+			config.setupView.controls.update:Click()
 			assert.are.equal(edited, config.input.overrideFrenzyCharges)
 			assert.is_nil(config.input.conditionKilledRecently)
 			assert.is_false(config.input.raiseSpectreEnableBuffs)
-			config.controls.setupDetails:Click()
+			config.setupView.controls.details:Click()
 			main.popups[1].controls.retry:Click()
 			assert.is_truthy(main.popups[1].controls.confirm)
 			main:ClosePopup()
@@ -978,13 +1013,23 @@ describe("TestConfigAuto", function()
 			assert.are.equal(edited, config.input.overrideFrenzyCharges)
 			assert.is_nil(config.input.conditionKilledRecently)
 			assert.is_false(config.input.raiseSpectreEnableBuffs)
+			-- Restore one effect, leaving other edits alone. Undo restores both fields.
+			config.setupView.controls.effects.onSelect(effects().useFrenzyCharges)
+			main.popups[1].controls.restore:Click()
+			assert.is_falsy(config.input.useFrenzyCharges)
+			assert.is_nil(config.input.overrideFrenzyCharges)
+			assert.is_nil(config.input.conditionKilledRecently)
+			assert.is_false(config.input.raiseSpectreEnableBuffs)
+			config:Undo()
+			assert.is_true(config.input.useFrenzyCharges)
+			assert.are.equal(edited, config.input.overrideFrenzyCharges)
 		end)
 
 		it("remembers across a reload which sources an inactive setup was made from", function()
-			local config = setup(1)
-			config.controls.setupActivity:SetSel(2)
+			local config = setup("boss")
+			config.setupView.controls.maps:Click()
 			draw()
-			config.controls.setupActivity:SetSel(1)
+			config.setupView.controls.boss:Click()
 			draw()
 			local scans = 0
 			auto.BuildSetup = function(...) scans = scans + 1 return saved.buildSetup(...) end
@@ -992,12 +1037,12 @@ describe("TestConfigAuto", function()
 			loadBuildFromXML(build:SaveDB("code"), "Current inactive setup")
 			config = build.configTab
 			draw()
-			config.controls.setupActivity:SetSel(2)
+			config.setupView.controls.maps:Click()
 			draw()
 			assert.are.equal("maps", ui.Active(config).autoActivity)
 			assert.are.equal(0, scans)
 			-- The build then changes while the boss setup is active, so only that one follows it
-			config.controls.setupActivity:SetSel(1)
+			config.setupView.controls.boss:Click()
 			draw()
 			gems("Freezing Pulse 20/0  1\n")
 			draw()
@@ -1006,7 +1051,7 @@ describe("TestConfigAuto", function()
 			config = build.configTab
 			draw()
 			-- The mapping setup was made for the old main skill and catches up when selected
-			config.controls.setupActivity:SetSel(2)
+			config.setupView.controls.maps:Click()
 			draw()
 			assert.are.equal("maps", ui.Active(config).autoActivity)
 			assert.are.equal(2, scans)
@@ -1016,7 +1061,7 @@ describe("TestConfigAuto", function()
 			rules.Quests.Capture(build, { bandit_choice = "Alira" }, "Imported Character")
 			assert.is_nil(build:SaveDB("code"):find("AutoConfigureQuests", 1, true))
 
-			local config = setup(1)
+			local config = setup("boss")
 			local generated = config.configSets[config.activeConfigSetId]
 			config:SetActiveConfigSet(generated.autoBaseId)
 			local xml = build:SaveDB("code")

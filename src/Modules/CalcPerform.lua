@@ -3811,7 +3811,12 @@ function calcs.perform(env, skipEHP)
 					min = min * (1 + exposureEffectInc / 100)
 				end
 				enemyDB:NewMod("Condition:Has"..element.."Exposure", "FLAG", true, "")
-				enemyDB:NewMod(element.."Resist", "BASE", m_min(min, modDB:Override(nil, "ExposureMin")), source)
+				local exposure = m_min(min, modDB:Override(nil, "ExposureMin"))
+				enemyDB:NewMod(element.."Resist", "BASE", exposure, source)
+				-- Retain the winning source and final resistance change for Configuration.
+				-- https://poedb.tw/us/Exposure
+				env.enemy.output[element.."Exposure"] = exposure
+				env.enemy.output[element.."ExposureSource"] = source
 				modDB:NewMod("Condition:AppliedExposureRecently", "FLAG", true, "")
 			end
 		end

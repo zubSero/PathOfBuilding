@@ -1181,7 +1181,7 @@ function main:OpenOptionsPopup(savedState)
 	nextRow()
 	controls.showAutoConfigureUI = new("CheckBoxControl"):CheckBoxControl({ "TOPLEFT", controls.sectionAnchor, "TOPLEFT" }, { currentX + defaultLabelPlacementX, currentY, 20 }, "^7Show build setup in Configuration:", function(state)
 		self.showAutoConfigureUI = state
-	end, "Shows the \"Set up my build\" row and its scan indicators in the Configuration tab.\nWhen off, no build is scanned and generated config sets are left as they are.")
+	end, "Opens Configuration on the build overview. All settings shows the complete form.\nWhen off, no build is scanned and generated config sets are left as they are.")
 	controls.showAutoConfigureUI.state = self.showAutoConfigureUI
 
 	nextRow()

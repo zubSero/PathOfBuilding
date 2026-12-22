@@ -356,12 +356,26 @@ end
 -- ============================================================================
 -- Mechanics: source-specific charge, buff and stack models
 -- ============================================================================
+-- The source list also needs to show conditional gains in setups where the
+-- corresponding event never happens. Only ChargeGeneration estimates uptime.
+local chargeNames = { power = "Power", frenzy = "Frenzy", endurance = "Endurance" }
+function Mechanics.ChargeSource(text)
+	local chance, charge, trigger = text:match("^([%d%.]+)%% chance to gain an? (%a+) charge (.+)$")
+	if not charge then charge, trigger = text:match("^gain an? (%a+) charge (.+)$"); chance = charge and 100 end
+	if chargeNames[charge] and (tonumber(chance) or 0) > 0 then return chargeNames[charge], tonumber(chance), trigger end
+end
+
+function Mechanics.RageSource(text)
+	local rage, qualifier, interval = text:match("^gain (%d+) rage on (.-), no more than once every ([%d%.]+) seconds?$")
+	if not rage then rage, qualifier = text:match("^gain (%d+) rage on (.-)$") end
+	return rage, qualifier, interval
+end
+
 -- Shared with cooldown-bypass profiles: capacity and minimum charges are not
 -- spendable generation. Keep actor, chance and loss checks in one place.
 function Mechanics.ChargeGeneration(context)
 	local main, out = context.mainSkill, context.env.player.output
 	local rates, reasons, losses, lossesAtMaximum = { Power = 0, Frenzy = 0, Endurance = 0 }, { Power = { }, Frenzy = { }, Endurance = { } }, { }, { }
-	local names = { power = "Power", frenzy = "Frenzy", endurance = "Endurance" }
 	local onBlock, onKill = { }, { }
 	local hits = context.selfHit and model.SkillEnabled(main) and policy.HitRate(context, out) or 0
 	local ownDamage = model.OwnDamage(main, out)
@@ -370,12 +384,10 @@ function Mechanics.ChargeGeneration(context)
 	end
 	for _, line in ipairs(context.lines) do
 		local text = model.NormalizeLine(line.text)
-		local chance, charge, trigger = text:match("^([%d%.]+)%% chance to gain an? (%a+) charge (.+)$")
-		if not charge then charge, trigger = text:match("^gain an? (%a+) charge (.+)$"); chance = charge and 100 end
-		local name = names[charge]
-		if name and tonumber(chance) > 0 then
+		local name, chance, trigger = Mechanics.ChargeSource(text)
+		if name then
 			local rate = trigger == "on hit" and hits or trigger == "on critical strike" and hits * (out.CritChance or 0) / 100 or 0
-			local probability = math.min(100, tonumber(chance)) / 100
+			local probability = math.min(100, chance) / 100
 			if trigger == "when you block" then
 				-- Swagger and other on-block sources use incoming hits, not the
 				-- player's attack rate. https://poedb.tw/us/Swagger
@@ -388,7 +400,7 @@ function Mechanics.ChargeGeneration(context)
 				add(name, rate * probability, line.source .. "\n" .. line.text)
 			end
 		end
-		for _, name in pairs(names) do
+		for _, name in pairs(chargeNames) do
 			if text:find("lose", 1, true) and text:find(name:lower() .. " charge", 1, true) then losses[name] = true end
 			if text == "lose all " .. name:lower() .. " charges on reaching maximum " .. name:lower() .. " charges" then lossesAtMaximum[name] = true end
 		end
@@ -472,8 +484,7 @@ function Mechanics.Detect(context)
 	for _, line in ipairs(context.lines) do
 		local text = model.NormalizeLine(line.text)
 		local reason = line.source .. "\n" .. line.text
-		local rage, qualifier, interval = text:match("^gain (%d+) rage on (.-), no more than once every ([%d%.]+) seconds?$")
-		if not rage then rage, qualifier = text:match("^gain (%d+) rage on (.-)$") end
+		local rage, qualifier, interval = Mechanics.RageSource(text)
 		if rage and ownHit and main.skillFlags.attack then
 			local critical = qualifier == "critical strike with attacks"
 			local valid = qualifier == "attack hit" or qualifier == "hit with attacks"

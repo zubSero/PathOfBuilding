@@ -143,14 +143,14 @@ local function capability(names, kind, method)
 	end
 end
 
-local ailments = {
+Advanced.ailments = {
 	{ name = "Chill", condition = "conditionEnemyChilled", magnitude = "conditionEnemyChilledEffect", recent = "conditionChilledEnemyRecently" },
 	{ name = "Shock", condition = "conditionEnemyShocked", magnitude = "conditionShockEffect", recent = "conditionShockedEnemyRecently" },
 	{ name = "Scorch", condition = "conditionEnemyScorched", magnitude = "conditionScorchedEffect" },
 	{ name = "Brittle", condition = "conditionEnemyBrittle", magnitude = "conditionBrittleEffect" },
 	{ name = "Sap", condition = "conditionEnemySapped", magnitude = "conditionSapEffect" },
 }
-for _, rule in ipairs(ailments) do
+for _, rule in ipairs(Advanced.ailments) do
 	capability(rule.condition .. " " .. rule.magnitude .. (rule.recent and (" " .. rule.recent) or ""), "automatic",
 		"Uses PoB's ailment estimate.")
 end
@@ -237,7 +237,7 @@ function Advanced.Detect(context)
 			return source.activeEffect.grantedEffect.name, policy.Refresh(context.settings, interval > 0 and 1 / interval or 0, out.Duration or 0, seconds)
 		end
 	end
-	for _, rule in ipairs(ailments) do
+	for _, rule in ipairs(Advanced.ailments) do
 		local ailment = rule.name
 		if not model.AilmentImmune(env, ailment) then
 			local guaranteed = math.max(ownerOutput[ailment .. "IndependentSourceEffect"] or 0, output[ailment .. "IndependentSourceEffect"] or 0)

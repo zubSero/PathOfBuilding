@@ -391,7 +391,7 @@ local function playerUsesSkill(skill)
 		and not skill.minion
 end
 -- Modifier text from equipped items and allocated passives, in source order.
-local function sourceLines(env)
+function M.SourceLines(env)
 	local lines = { }
 	for slot, item in pairs(env.player.itemList) do
 		-- Flask activation is an Items-tab choice; do not infer permanent uptime.
@@ -401,7 +401,7 @@ local function sourceLines(env)
 				for _, line in ipairs(item[field] or { }) do
 					if not line.disabled and item:CheckModLineVariant(line) then
 						t_insert(lines, { text = itemLib.applyRange(line.line, line.range or 1, line.valueScalar, line.corruptedRange),
-							mods = not line.extra and line.modList, source = slot .. ": " .. item.name, order = #lines + 1 })
+							mods = not line.extra and line.modList, source = slot .. ": " .. item.name, name = item.name, order = #lines + 1 })
 					end
 				end
 			end
@@ -419,7 +419,7 @@ local function sourceLines(env)
 			for index, text in ipairs(node.sd or { }) do
 				local parsed = node.mods and node.mods[index]
 				t_insert(lines, { text = text, mods = parsed and not parsed.extra and parsed.list,
-					source = "Passive: " .. node.dn, order = #lines + 1 })
+					source = "Passive: " .. node.dn, name = node.dn, order = #lines + 1 })
 			end
 		end
 	end
@@ -618,7 +618,7 @@ local function newScanContext(build, mapping, seconds, planned, settings)
 	ctx.activity = policy.Activity(ctx, env.player.output)
 	ctx.hitRate = policy.HitRate(ctx, env.player.output)
 	ctx.selfHit = mainSkill.skillFlags.hit and playerUsesSkill(mainSkill) and ctx.activity > 0
-	ctx.lines = sourceLines(env)
+	ctx.lines = M.SourceLines(env)
 	function ctx.propose(spec) return proposeEntry(ctx, spec) end
 	-- Rule modules keep the positional form; in-file callers use propose().
 	function ctx.suggest(var, reason, review, label, value, requires, assumption, choices, activation)
@@ -1775,8 +1775,11 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 			if applied[var] and choices.bypassSkills[var] and entry.value == false then
 				explanation = "Using the natural cooldown. Enable bypass only if you can keep spending charges.\n" .. entry.reason
 			end
+			local rate = entry.assumption
+			local gains = rate and rate.chargeCount and rate.rule == "event-rate"
+				and { expected = rate.expected, seconds = rate.window }
 			t_insert(summary, { var = var, label = StripEscapes(option.label):gsub("[?:]$", ""),
-				value = M.SetupValueLabel(var, draft.input, draft.placeholder), status = status, reason = explanation })
+				value = M.SetupValueLabel(var, draft.input, draft.placeholder), status = status, reason = explanation, gains = gains })
 		end
 	end
 	return draft, summary, report, applied
