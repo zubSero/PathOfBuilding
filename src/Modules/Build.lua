@@ -1022,7 +1022,8 @@ function buildMode:SetActiveLoadout(loadout)
 	end
 	-- A generated setup belongs to the loadout of its manual set, so it can stay active
 	local activeConfig = self.configTab.configSets[self.configTab.activeConfigSetId]
-	if newConfigId ~= activeConfig.id and newConfigId ~= activeConfig.autoBaseId then
+	local activeConfigId = activeConfig and activeConfig.autoBaseId or self.configTab.activeConfigSetId
+	if newConfigId ~= activeConfigId then
 		self.configTab:SetActiveConfigSet(newConfigId, false, true)
 	end
 	self:SyncLoadouts()
