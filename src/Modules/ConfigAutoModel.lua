@@ -290,7 +290,10 @@ local function bossPace(settings, env)
 		pace.tier, pace.enemyLevel = tier, level
 		pace.life = data.monsterLifeTable[level] * data.mapLevelBossLifeMult[level] * 8.4 * bossLife[tier]
 		pace.phases, pace.phaseTime = bossPhases[tier], phaseTime
-		pace.wait = pace.phases > 0 and phaseTime or 0
+		pace.activity = settings.mainSkillActivity / 100
+		local time = Policy.BossTime(pace, env)
+		-- Phases split the attack time in equal parts
+		pace.stretch = time and pace.phases > 0 and time / (pace.phases + 1) or nil
 	end
 	return pace
 end
@@ -303,7 +306,7 @@ end
 -- Time to kill the boss with the finished setup, including its charges.
 function Policy.BossTime(pace, env)
 	local source, count = attackers(env)
-	local dps = (source.CombinedDPS or 0) * count
+	local dps = (source.CombinedDPS or 0) * count * pace.activity
 	return dps > 0 and pace.life / dps or nil, dps
 end
 -- Mapping alternates between killing one pack and travelling to the next.
@@ -370,13 +373,25 @@ end
 -- when no gain arrives within one duration. With gains at random moments,
 -- at least n charges are up for (1 - e^(-rate * duration))^n of the fight.
 -- PoB shows your damage while you attack, so for a boss count the charges at that
--- time. A phase without gains takes `wait` seconds off how long they last.
+-- time. Until one duration after a phase, part of that duration had no gains.
 -- PoB needs a whole number, so use the average rounded to the nearest charge.
-function Policy.Charges(rate, duration, cap, wait)
-	local kept, average, shares = 1 - math.exp(-rate * m_max(0, duration - (wait or 0))), 0, { }
+function Policy.Charges(rate, duration, cap, pace)
+	local average, shares, up, steps = 0, { }, { [0] = 1 }, 50
+	local function kept(window, n) return (1 - math.exp(-rate * window)) ^ n end
+	for n = 1, cap do
+		up[n] = kept(duration, n)
+		if pace.stretch then
+			local after = 0
+			for step = 1, steps do
+				local since = pace.stretch * (step - 0.5) / steps
+				after = after + kept(m_min(duration, m_max(since, duration - pace.phaseTime)), n) / steps
+			end
+			up[n] = (up[n] + pace.phases * after) / (pace.phases + 1)
+		end
+	end
 	for n = 0, cap do
-		if n > 0 then average = average + kept ^ n end
-		t_insert(shares, n < cap and kept ^ n - kept ^ (n + 1) or kept ^ n)
+		if n > 0 then average = average + up[n] end
+		t_insert(shares, up[n] - (up[n + 1] or 0))
 	end
 	local amount = math.floor(average + 0.5)
 	return amount, {
@@ -547,9 +562,8 @@ end
 -- PoeDb lists no distance for the rest; those are estimates.
 local travelSkills = {
 	["Leap Slam"] = 6, ["Leap Slam of Groundbreaking"] = 6, ["Shield Charge"] = 6, ["Flame Dash"] = 6, ["Frostblink"] = 4.2,
-	["Frostblink of Wintry Blast"] = 4.2, ["Whirling Blades"] = 4, ["Dash"] = 3, ["Lightning Warp"] = 6, ["Bodyswap"] = 6,
+	["Frostblink of Wintry Blast"] = 4.2, ["Whirling Blades"] = 4, ["Dash"] = 3, ["Lightning Warp"] = 6, ["Bodyswap"] = 6, ["Bodyswap of Sacrifice"] = 6,
 	["Blink Arrow"] = 6, ["Blink Arrow of Bombarding Clones"] = 6, ["Blink Arrow of Prismatic Clones"] = 6,
-	["Mirror Arrow"] = 6, ["Mirror Arrow of Bombarding Clones"] = 6, ["Mirror Arrow of Prismatic Clones"] = 6,
 }
 -- How you cover the fixed distance to the next pack: on foot or with the
 -- fastest travel skill you can repeat, plus one skill with a cooldown.
@@ -1472,5 +1486,12 @@ M.Conditions = {
 	["minionsConditionLeechingEnergyShield"] = { flag = "Condition:LeechingEnergyShield", actor = "minion" },
 	["minionsConditionLowLife"] = { flag = "Condition:LowLife", actor = "minion" },
 }
+
+-- Clearing a checkbox stores false where an untouched one has no value.
+function M.SameValue(var, a, b)
+	local option = M.optionsByName[var]
+	if option and option.type == "check" and not option.defaultState then return not a == not b end
+	return a == b
+end
 
 return M

@@ -259,7 +259,7 @@ function M.SkillSources(build)
 	local groups = { }
 	for _, group in ipairs(build.skillsTab.socketGroupList) do
 		local raw = { enabled = group.enabled ~= false, slot = group.slot, count = group.groupCount or 1,
-			main = group.mainActiveSkill or 1, part = group.skillPart, include = group.includeInFullDPS == true, gems = { } }
+			main = group.mainActiveSkill or 1, part = group.skillPart, include = group.includeInFullDPS == true, imbued = group.imbuedSupport, gems = { } }
 		for _, gem in ipairs(group.gemList) do
 			t_insert(raw.gems, { name = gem.nameSpec, id = gem.gemId, skill = gem.skillId, level = gem.level, quality = gem.quality,
 				enabled = gem.enabled ~= false, count = gem.count or 1, global1 = gem.enableGlobal1 ~= false, global2 = gem.enableGlobal2 ~= false,
@@ -270,11 +270,18 @@ function M.SkillSources(build)
 	end
 	return groups
 end
+function M.PartySources(build)
+	local party, controls = { }, build.partyTab and build.partyTab.controls or { }
+	for _, name in ipairs({ "editPartyMemberStats", "editAuras", "editCurses", "editWarcries", "editLinks", "enemyCond", "enemyMods" }) do
+		party[name] = controls[name] and controls[name].buf or ""
+	end
+	return party
+end
 local function sourceStamp(build, baseId)
 	local config = build.configTab
 	local base = config.configSets[baseId or config.activeConfigSetId]
 	local refs = { specObject = build.spec }
-	for _, key in ipairs({ "configTab", "skillsTab", "itemsTab", "partyTab", "spec" }) do
+	for _, key in ipairs({ "configTab", "skillsTab", "itemsTab", "spec" }) do
 		local object = build[key]; refs[key] = object and object.undo and object.undo[1]
 	end
 	local equipment
@@ -288,7 +295,7 @@ local function sourceStamp(build, baseId)
 	return { refs = refs, values = {
 		input = copyTable(base.input), placeholder = copyTable(base.placeholder),
 		custom = copyTable(base.customModsList or { }), equipment = equipment,
-		groups = M.SkillSources(build), spectres = copyTable(build.spectreList or { }), quests = copyTable(build.autoConfigureQuestEvidence or { }),
+		groups = M.SkillSources(build), party = M.PartySources(build), spectres = copyTable(build.spectreList or { }), quests = copyTable(build.autoConfigureQuestEvidence or { }),
 		level = build.characterLevel, main = build.mainSocketGroup, config = base.id,
 		skills = build.skillsTab.activeSkillSetId, items = build.itemsTab.activeItemSetId,
 	} }
@@ -1109,9 +1116,9 @@ local function runRuleRegistries(ctx)
 end
 
 -- Stage 8: an unsupported trigger or cast policy must not approve estimates
--- calculated under it. Incoming event rates and the configured mapping kill
--- rate do not use the main skill's cooldown. Keep hit and charge estimates
--- coupled to the choice, even if part of the generation comes from blocks.
+-- calculated under it. Incoming event rates do not use the main skill's
+-- cooldown, and packs keep dying whichever choice you make. Keep hit and charge
+-- estimates coupled to the choice, even if part of the generation comes from blocks.
 local independentOfCooldown = {
 	conditionBlockedRecently = true, conditionBlockedAttackRecently = true, conditionBlockedSpellRecently = true,
 	conditionBlockedHitFromUniqueEnemyInPast10Sec = true, conditionSuppressedRecently = true, conditionKilledRecently = true,
@@ -1407,7 +1414,10 @@ function M.Preview(suggestions)
 	end
 	table.sort(parts)
 	local signature = t_concat(parts, ";")
-	if signature == state.signature then return state.report end
+	if signature == state.signature then
+		state.previewError = nil
+		return state.report
+	end
 	state.previewing = true
 	local ok, fresh, report = pcall(M.Detect, state.build, state.mapping, state.seconds, plan, state.settings)
 	if not ok then
@@ -1710,7 +1720,7 @@ local function approveSetup(entries, base, editedSet, plan, baseline)
 				if var == "doomBlastSource" and not entry.choiceConfirmed then
 					entry.value, entry.choiceConfirmed, entry.selected = entry.choices[1].val, true, true
 				end
-			elseif not entry.review or savedQuest[var] or var == "resistancePenalty" or profiles.capabilities[var] or entry.useDefault then
+			elseif not entry.review or profiles.capabilities[var] or entry.useDefault then
 				entry.selected = true
 			end
 		end
@@ -1962,13 +1972,11 @@ function M.RecordSettingChecks(config, set, report, applied, settings)
 		local option = optionsByName[var]
 		local chosen = applied and applied[var]
 		local certain = not (entry.unresolved or entry.review or entry.assumption or entry.numeric or entry.choices or entry.useDefault)
-		-- A value the one-click setup would apply without asking (the imported
-		-- quest choice is a fact even when the advanced scan asks for permission
-		-- before replacing a saved choice) is verified by the rule itself when
-		-- nothing was applied: a manual set, or the automatic check. An Apply
-		-- verifies exactly what it chose.
+		-- A value the one-click setup would apply without asking is verified by
+		-- the rule itself when nothing was applied: a manual set, or the
+		-- automatic check. An Apply verifies exactly what it chose.
 		local automatic = not entry.numeric and not entry.unresolved and not entry.choices and not entry.useDefault
-			and (not entry.review or savedQuest[var])
+			and not entry.review
 		local verified = automatic and (chosen or not applied)
 		local chargeCount = entry.assumption and entry.assumption.chargeCount
 		local dependencies = { }

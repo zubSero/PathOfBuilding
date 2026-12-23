@@ -82,7 +82,7 @@ function Events.Detect(context)
 	local ownHit = enabledMain and context.selfHit
 	local hits = policy.HitRate(context, output)
 	local function count(var, rate, reason, review, cap, recentWindow)
-		local window = math.min(seconds, recentWindow or policy.recentWindow)
+		local window = recentWindow or window
 		local expected = math.max(0, rate or 0) * window
 		if expected <= 0 then return end
 		local amount, belowOne
@@ -102,7 +102,7 @@ function Events.Detect(context)
 	end
 	local function event(var, rate, reason, label, recentWindow, review)
 		if (rate or 0) <= 0 then return end
-		local assumption = policy.Rate(context.settings, rate, math.min(seconds, recentWindow or 4))
+		local assumption = policy.Rate(context.settings, rate, recentWindow or math.min(seconds, 4))
 		emit(var, reason, review or not assumption.automatic, label, nil, nil, assumption)
 	end
 	local active = model.ActiveSkills(env)
@@ -111,7 +111,7 @@ function Events.Detect(context)
 	-- The counters follow the same sensitivity decision as the recent block and
 	-- suppression checkboxes.
 	local function belowThreshold(chance, threshold, rate, recentWindow)
-		return not policy.Chance(context.settings, chance, threshold, "", math.min(seconds, recentWindow or policy.recentWindow), rate).automatic
+		return not policy.Chance(context.settings, chance, threshold, "", recentWindow or window, rate).automatic
 	end
 	count("BlockedPast10Sec", incoming.blockRate,
 		string.format("%g incoming hits/s (%s) give %.3f blocks/s.", context.settings.incomingHitRate, incoming.category, incoming.blockRate),
@@ -151,9 +151,11 @@ function Events.Detect(context)
 	local mainUses = useRate(context, main, output)
 	local activity = policy.Activity(context, output)
 	if activity > 0 and canActivate(main) then
+		-- Totems and permanent minions stay, so you do not keep casting them
+		local lasting = main.skillFlags.permanentMinion or main.skillFlags.totem
 		if mainUses > 0 then
 			event("conditionUsedSkillRecently", mainUses,
-				"Main skill: " .. mainName .. ".", "Recent use of your main skill")
+				"Main skill: " .. mainName .. ".", "Recent use of your main skill", nil, lasting)
 		end
 		if main.skillTypes[SkillType.Channel] or main.skillTypes[SkillType.Vaal] then
 			local review = activity < 1 or main.skillTypes[SkillType.Vaal] or seconds > 4
@@ -164,7 +166,7 @@ function Events.Detect(context)
 		else
 			count("multiplierSkillUsedRecently", mainUses,
 				"Main skill: " .. mainName .. ".",
-				main.skillFlags.permanentMinion)
+				lasting)
 		end
 	end
 	local distinct, distinctNames, distinctReview = { }, { }, false
@@ -294,7 +296,7 @@ function Events.Detect(context)
 		local reason = "Warcries used on cooldown: " .. table.concat(warcryNames, ", ") .. "."
 		local assumption = policy.SkillUse(1 / warcryRate)
 		assumption.window = 8
-		assumption.automatic = 1 / warcryRate <= math.min(seconds, 8) + 1 / data.misc.ServerTickRate
+		assumption.automatic = 1 / warcryRate <= 8 + 1 / data.misc.ServerTickRate
 		assumption.description = assumption.description .. " Window: 8 seconds."
 		emit("conditionUsedWarcryInPast8Seconds", reason, not assumption.automatic, "Used an enabled warcry in the past eight seconds", nil, nil, assumption)
 		count("multiplierWarcryUsedRecently", warcryRate, reason, false, 100)
@@ -406,9 +408,12 @@ function Mechanics.ChargeGeneration(context)
 				add(name, rate * perUse(chance), line.source .. "\n" .. line.text)
 			end
 		end
+		-- Not "Close Range", nor an effect for when you lose a charge
+		local loss = text:gsub("^you ", "")
+		local loses = loss:match("^lose ") or loss:find("chance to lose ", 1, true)
 		for _, name in pairs(chargeNames) do
-			if text:find("lose", 1, true) and text:find(name:lower() .. " charge", 1, true) then losses[name] = true end
-			if text == "lose all " .. name:lower() .. " charges on reaching maximum " .. name:lower() .. " charges" then lossesAtMaximum[name] = true end
+			if loses and loss:find(name:lower() .. " charge", 1, true) then losses[name] = true end
+			if loss == "lose all " .. name:lower() .. " charges on reaching maximum " .. name:lower() .. " charges" then lossesAtMaximum[name] = true end
 		end
 	end
 	if hits > 0 then
@@ -520,7 +525,7 @@ function Mechanics.Detect(context)
 		local consumes = not not (losses[charge] or id:match("^Discharge") or consumedCharge == charge)
 		local retainedCap = lossesAtMaximum[charge] and math.max(minimum, cap - 1) or cap
 		local generated, generation = 0
-		if rate > 0 then generated, generation = policy.Charges(rate, duration, retainedCap - minimum, context.pace.wait) end
+		if rate > 0 then generated, generation = policy.Charges(rate, duration, retainedCap - minimum, context.pace) end
 		local burst = chargeBursts[charge]
 		if burst then
 			generated = generated + (model.StackCount(seconds, { rate = burst.rate, perEvent = burst.perEvent, first = burst.first, duration = duration,
@@ -760,7 +765,7 @@ function Timeline.Detect(context)
 						activity < 1 or main.skillTypes[SkillType.Vaal] or seconds > 8,
 						policy.Scenario("One cast in the last 8 seconds."))
 				elseif rate > 0 then
-					local window = math.min(seconds, 8)
+					local window = 8
 					local expected = rate * window
 					value("multiplierCastLast8Seconds", math.max(1, expected),
 						reason .. string.format("\n%.2f casts/s for %.1fs.", rate, window),

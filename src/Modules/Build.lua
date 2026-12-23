@@ -700,7 +700,8 @@ function buildMode:SyncLoadouts()
 
 	local oneSkill = self.skillsTab and #self.skillsTab.skillSetOrderList == 1
 	local oneItem = self.itemsTab and #self.itemsTab.itemSetOrderList == 1
-	local oneConfig = self.configTab and #self.configTab.configSetOrderList == 1
+	local manualConfigs = self.configTab and self.configTab:GetManualSetList()
+	local oneConfig = manualConfigs and #manualConfigs == 1
 
 	if self.treeTab ~= nil and self.itemsTab ~= nil and self.skillsTab ~= nil and self.configTab ~= nil then
 		local transferTable = {}
@@ -759,7 +760,7 @@ function buildMode:SyncLoadouts()
 		end
 		identifyLinks(self.itemsTab.itemSetOrderList, self.itemsTab.itemSets, itemList, self.itemListSpecialLinks, self.treeListSpecialLinks)
 		identifyLinks(self.skillsTab.skillSetOrderList, self.skillsTab.skillSets, skillList, self.skillListSpecialLinks, self.treeListSpecialLinks)
-		identifyLinks(self.configTab.configSetOrderList, self.configTab.configSets, configList, self.configListSpecialLinks, self.treeListSpecialLinks)
+		identifyLinks(manualConfigs, self.configTab.configSets, configList, self.configListSpecialLinks, self.treeListSpecialLinks)
 
 		for id, spec in ipairs(filteredSpecs) do
 			local specTitle = spec.title or "Default"
@@ -801,7 +802,8 @@ function buildMode:SyncLoadouts()
 					local skillMatch = oneSkill or skillName:find(linkMatch, 1, true)
 					local itemName = self.itemsTab.itemSets[self.itemsTab.activeItemSetId].title or "Default"
 					local itemMatch = oneItem or itemName:find(linkMatch, 1, true)
-					local configName = self.configTab.configSets[self.configTab.activeConfigSetId].title or "Default"
+					local activeConfig = self.configTab.configSets[self.configTab.activeConfigSetId]
+					local configName = (self.configTab.configSets[activeConfig.autoBaseId] or activeConfig).title or "Default"
 					local configMatch = oneConfig or configName:find(linkMatch, 1, true)
 
 					if skillMatch and itemMatch and configMatch then
@@ -912,7 +914,7 @@ function buildMode:DeleteLoadout(loadoutName, nextLoadoutName)
 		local index = reverseLookup(self.skillsTab.skillSetOrderList, loadout.skillSetId)
 		self.skillsTab:DeleteSkillSet(loadout.skillSetId, index)
 	end
-	if loadout.configSetId and #self.configTab.configSetOrderList > 1 then
+	if loadout.configSetId and #self.configTab:GetManualSetList() > 1 then
 		local index = reverseLookup(self.configTab.configSetOrderList, loadout.configSetId)
 		self.configTab:DeleteConfigSet(loadout.configSetId, index)
 	end
@@ -975,14 +977,15 @@ function buildMode:GetLoadoutByName(loadoutName)
 
 	local oneSkill = self.skillsTab and #self.skillsTab.skillSetOrderList == 1
 	local oneItem = self.itemsTab and #self.itemsTab.itemSetOrderList == 1
-	local oneConfig = self.configTab and #self.configTab.configSetOrderList == 1
+	local manualConfigs = self.configTab:GetManualSetList()
+	local oneConfig = #manualConfigs == 1
 
 	local specId = findNamedSetId(self.treeTab:GetSpecList(), loadoutName, self.treeListSpecialLinks)
 	local itemId = oneItem and self.itemsTab.itemSetOrderList[1] or findSetId(self.itemsTab.itemSetOrderList, loadoutName, self.itemsTab.itemSets,
 		self.itemListSpecialLinks)
 	local skillId = oneSkill and self.skillsTab.skillSetOrderList[1] or findSetId(self.skillsTab.skillSetOrderList, loadoutName, self.skillsTab.skillSets,
 		self.skillListSpecialLinks)
-	local configId = oneConfig and self.configTab.configSetOrderList[1] or findSetId(self.configTab.configSetOrderList, loadoutName, self.configTab.configSets,
+	local configId = oneConfig and manualConfigs[1] or findSetId(manualConfigs, loadoutName, self.configTab.configSets,
 		self.configListSpecialLinks)
 
 	if not specId and not itemId and not skillId and not configId then
@@ -1017,7 +1020,9 @@ function buildMode:SetActiveLoadout(loadout)
 	if newSkillId ~= self.skillsTab.activeSkillSetId then
 		self.skillsTab:SetActiveSkillSet(newSkillId, true)
 	end
-	if newConfigId ~= self.configTab.activeConfigSetId then
+	-- A generated setup belongs to the loadout of its manual set, so it can stay active
+	local activeConfig = self.configTab.configSets[self.configTab.activeConfigSetId]
+	if newConfigId ~= activeConfig.id and newConfigId ~= activeConfig.autoBaseId then
 		self.configTab:SetActiveConfigSet(newConfigId, false, true)
 	end
 	self:SyncLoadouts()

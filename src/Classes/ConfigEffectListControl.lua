@@ -235,9 +235,11 @@ end
 function EffectList:OnKeyUp(key)
 	if key == "LEFTBUTTON" then
 		local index, action = self:GetHoverIndex()
-		if self.pressed and self.list[index] == self.pressed and self.pressedAction == action then
+		local row = self.list[index]
+		-- A refresh between press and release replaces the rows
+		if self.pressed and row and row.var == self.pressed.var and self.pressedAction == action then
 			self.selIndex = index
-			self.onSelect(self.pressed, action)
+			self.onSelect(row, action)
 		end
 		self.pressed, self.pressedAction = nil, nil
 	elseif self.scrollBar:IsScrollDownKey(key) then

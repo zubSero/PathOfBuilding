@@ -285,7 +285,8 @@ function M.HasNoImpact(config, row)
 	local calcFunc, calcBase = build.calcsTab:GetMiscCalculator()
 	local option = model.optionsByName[row.var]
 	local value, amount, buildFlag = input[row.var], row.amountVar and input[row.amountVar], build.buildFlag
-	input[row.var] = option and option.defaultState and false or nil
+	input[row.var] = nil
+	if option and option.defaultState then input[row.var] = false end
 	if row.amountVar then input[row.amountVar] = nil end
 	local ok, result = pcall(function()
 		config:BuildModList()

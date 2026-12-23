@@ -257,13 +257,8 @@ local function sourceStamp(config, base, set)
 	if spec then
 		for id in pairs(spec.allocNodes) do t_insert(nodes, id) end
 		table.sort(nodes)
-	end
-	local party = { }
-	local partyControls = build.partyTab and build.partyTab.controls
-	if partyControls then
-		for _, name in ipairs({ "editPartyMemberStats", "editAuras", "editCurses", "editWarcries", "editLinks" }) do
-			party[name] = partyControls[name] and partyControls[name].buf or ""
-		end
+		-- Tattoos replace the node but keep its id
+		for id, node in pairs(spec.hashOverrides) do nodes["tattoo" .. id] = node.dn end
 	end
 	return textOf({
 		base.id, base.input, base.placeholder, base.customModsList or { },
@@ -271,7 +266,7 @@ local function sourceStamp(config, base, set)
 		groups, build.skillsTab.activeSkillSetId or 0, build.mainSocketGroup or 0,
 		nodes, spec and spec.masterySelections or { },
 		spec and { spec.treeVersion, spec.curClassId, spec.curAscendClassId, spec.curSecondaryAscendClassId } or { },
-		party, build.spectreList or { }, build.autoConfigureQuestEvidence or { }, build.characterLevel or 0,
+		scanner.PartySources(build), build.spectreList or { }, build.autoConfigureQuestEvidence or { }, build.characterLevel or 0,
 		preferences.Key(preferences.ForSetup(config, set), true),
 	})
 end
@@ -305,7 +300,7 @@ function M.CaptureOverrides(config, set)
 		for var in pairs(baseline.input) do vars[var] = true end
 		for var in pairs(vars) do
 			local value = set.input[var]
-			if value ~= baseline.input[var] then
+			if not model.SameValue(var, value, baseline.input[var]) then
 				overrides[var] = value == nil and CLEARED or value
 			end
 		end

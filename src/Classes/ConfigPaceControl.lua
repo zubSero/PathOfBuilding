@@ -193,7 +193,8 @@ function PaceControl:Draw(viewPort)
 		y = y + 312
 	elseif not pace.tier then
 		text(x, y, 24, "^7No kills assumed")
-		text(x, y + 28, 14, muted .. (pace.packSize == 0 and "Combat pace has no monsters in a pack." or "This setup deals no damage."))
+		text(x, y + 28, 14, muted .. (not pace.packSize and "This setup uses a regular enemy instead of a boss."
+			or pace.packSize == 0 and "Combat pace has no monsters in a pack." or "This setup deals no damage."))
 		y = y + 58
 	else
 		text(x, y, 24, "^7" .. (pace.bossTime and fmt("%s: about %s", self.target, seconds(pace.bossTime + pace.phases * pace.phaseTime)) or self.target))

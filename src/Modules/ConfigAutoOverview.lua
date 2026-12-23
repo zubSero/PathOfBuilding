@@ -180,7 +180,7 @@ local function setRows(view, config)
 	local baseline = state and state.baseline
 	local function edited(var)
 		if not var then return false end
-		if baseline then return baseline.overrides[var] ~= nil or set.input[var] ~= baseline.input[var] end
+		if baseline then return baseline.overrides[var] ~= nil or not model.SameValue(var, set.input[var], baseline.input[var]) end
 		return set.autoOverrides and set.autoOverrides[var] ~= nil
 	end
 	local summary = { }
@@ -334,19 +334,26 @@ function M.New(config, ui)
 	controls.details = new("ButtonControl"):ButtonControl(anchor, { 0, 70, 90, 22 }, "Details...", function() ui.OpenDetails(config) end)
 	controls.details.tooltipText = "See all setup changes and advanced options."
 	-- The same boss types as in All settings. The choice stays with this setup.
-	local bosses = { }
+	local bosses, regular = { }, { }
 	for _, option in ipairs(require("Modules.ConfigOptions")) do
 		if option.var == "enemyIsBoss" then
 			for _, boss in ipairs(option.list) do
-				if boss.val ~= "None" then table.insert(bosses, { label = boss.label, val = boss.val }) end
+				if boss.val ~= "None" then
+					table.insert(bosses, { label = boss.label, val = boss.val })
+					table.insert(regular, bosses[#bosses])
+				end
 			end
 		end
 	end
+	-- Only an edit in All settings can choose this for a boss fight
+	table.insert(regular, { label = "Regular enemy", val = "None" })
 	controls.tier = new("DropDownControl"):DropDownControl(anchor, { 0, 70, 180, 22 }, bosses, function(_, boss)
 		local set = ui.Active(config)
 		if not set or set.input.enemyIsBoss == boss.val then return end
+		local previous = set.input.enemyIsBoss
 		set.input.enemyIsBoss = boss.val
-		ui.Select(config, set.autoActivity, false, true)
+		-- Keep the old boss when the scan fails, but not while the player is asked about settings
+		if not ui.Select(config, set.autoActivity, false, true) and not config.autoAskSettings then set.input.enemyIsBoss = previous end
 	end)
 	controls.tier.shown = function()
 		local set = ui.Active(config)
@@ -399,7 +406,11 @@ function M.New(config, ui)
 		local right = controls.update:IsShown() and 244 or 100
 		controls.tier.width = math.min(180, width - right)
 		controls.tier.x, controls.tier.y = width - right - controls.tier.width, barY
-		if controls.tier:IsShown() and not controls.tier.dropped then controls.tier:SelByValue(ui.Active(config).input.enemyIsBoss, "val") end
+		if controls.tier:IsShown() and not controls.tier.dropped then
+			local boss = ui.Active(config).input.enemyIsBoss
+			controls.tier.list = boss == "None" and regular or bosses
+			controls.tier:SelByValue(boss, "val")
+		end
 		list.y = barY + (short and 30 or 42)
 		list.shown = #list.list > 0
 		list:Layout(width, math.max(48, vp.y + vp.height - y - list.y - 10))
@@ -472,7 +483,7 @@ function M.OpenEffect(config, ui, row, action)
 	local original = row.configured and set.input[amount] or row.amount
 	local function number()
 		local value = tonumber(controls.value.buf)
-		if value and value % 1 == 0 and value >= minimum and (not row.maximum or value <= row.maximum) then return value end
+		if value and (row.percent or value % 1 == 0) and value >= minimum and (not row.maximum or value <= row.maximum) then return value end
 	end
 	local function apply()
 		if config.configSets[config.activeConfigSetId] ~= set then return end
@@ -494,7 +505,7 @@ function M.OpenEffect(config, ui, row, action)
 		if original ~= row.amount then label("Configured as " .. original .. ". PoB uses " .. row.value .. ".", amber) end
 		local range = row.maximum and (minimum .. " to " .. row.maximum) or (minimum .. " or more")
 		local suffix = row.percent and "% effect" or row.name
-		controls.value = new("EditControl"):EditControl(anchor, { 18, y, 76, 22 }, tostring(original), nil, "%D", 10)
+		controls.value = new("EditControl"):EditControl(anchor, { 18, y, 76, 22 }, tostring(original), nil, row.percent and "^%d%." or "%D", 10)
 		controls.value.enterFunc = function() controls.apply:Click() end
 		local onKey = controls.value.OnKeyDown
 		function controls.value:OnKeyDown(key, doubleClick)

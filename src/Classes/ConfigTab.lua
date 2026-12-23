@@ -1234,7 +1234,9 @@ function ConfigTabClass:Draw(viewPort, inputEvents)
 	-- Marker statuses are shared by everything drawn in this pass only
 	self.markerStatusFrame = { }
 	autoSetup.FitMarkers(self)
-	self:DrawControls(viewPort, self.setupView:GetTooltipBlocker())
+	-- Options scrolled under the header must not show their tooltip there
+	local _, cursorY = GetCursorPos()
+	self:DrawControls(viewPort, cursorY < viewPort.y and { hasFocus = true } or self.setupView:GetTooltipBlocker())
 	self.markerStatusFrame = nil
 end
 
@@ -1284,7 +1286,7 @@ function ConfigTabClass:BuildModList()
 
 	-- Keep the accepted lines with their real sources for the setup overview.
 	-- The same parser handles grouped and legacy custom modifiers.
-	self.customModLines = nil
+	local customModLines
 	local function applyCustomMods(text, source, blockIndex)
 		for line in text:gmatch("([^\n]*)\n?") do
 			local strippedLine = StripEscapes(line):match("^%s*(.-)%s*$")
@@ -1293,8 +1295,8 @@ function ConfigTabClass:BuildModList()
 				for i = 1, #mods do
 					if mods[i] then modList:AddMod(modLib.setSource(mods[i], source)) end
 				end
-				self.customModLines = self.customModLines or { }
-				t_insert(self.customModLines, { text = strippedLine, mods = mods, blockIndex = blockIndex })
+				customModLines = customModLines or { }
+				t_insert(customModLines, { text = strippedLine, mods = mods, blockIndex = blockIndex })
 			end
 		end
 	end
@@ -1308,6 +1310,7 @@ function ConfigTabClass:BuildModList()
 	if not hasBlockText and input.customMods and #input.customMods > 0 then
 		applyCustomMods(input.customMods, "Custom")
 	end
+	self.customModLines = customModLines
 end
 
 function ConfigTabClass:ImportCalcSettings()
@@ -1351,7 +1354,7 @@ function ConfigTabClass:CreateUndoState()
 	local configSet = self.configSets[self.activeConfigSetId]
 	local setup = self.autoSetupCache[configSet]
 	return {
-		configSetId = configSet.id,
+		configSet = configSet,
 		autoBaseline = setup and setup.baseline,
 		autoSourceHash = setup and autoSetup.SourceHash(self, configSet),
 		autoBaseModsHash = configSet.autoBaseModsHash,
@@ -1364,13 +1367,13 @@ function ConfigTabClass:CreateUndoState()
 end
 
 function ConfigTabClass:RestoreUndoState(state)
-	if type(state) == "table" and state.configSetId and state.configSetId ~= self.activeConfigSetId then
-		if not self.configSets[state.configSetId] then
-			-- Nothing to restore into; keep the active set as it is
+	if type(state) == "table" and state.configSet then
+		if self.configSets[state.configSet.id] ~= state.configSet then
+			-- The set was deleted, and a new one can have its id. Keep the active set as it is
 			self:UpdateControls()
 			return
 		end
-		self:SetActiveConfigSet(state.configSetId)
+		if state.configSet.id ~= self.activeConfigSetId then self:SetActiveConfigSet(state.configSet.id) end
 	end
 	local configSet = self.configSets[self.activeConfigSetId]
 	if type(state) == "table" and state.input then
@@ -1476,12 +1479,24 @@ function ConfigTabClass:RenameConfigSet(configSetId, newTitle)
 	self.modFlag = true
 end
 
+-- Config sets made by the player. Generated setups follow one of these, so they are no loadout of their own
+function ConfigTabClass:GetManualSetList()
+	local list = { }
+	for _, id in ipairs(self.configSetOrderList) do
+		if not self.configSets[id].autoActivity then t_insert(list, id) end
+	end
+	return list
+end
+
 -- Deletes a config set
 function ConfigTabClass:DeleteConfigSet(configSetId, orderListIndex)
 	t_remove(self.configSetOrderList, orderListIndex)
 	self.configSets[configSetId] = nil
 	for _, set in pairs(self.configSets) do
-		if set.autoBaseId == configSetId then set.autoActivity, set.autoBaseId = nil, nil end
+		if set.autoBaseId == configSetId then
+			set.autoActivity, set.autoBaseId, set.autoOverrides = nil, nil, nil
+			self.autoSetupCache[set] = nil
+		end
 	end
 	self.modFlag = true
 end
