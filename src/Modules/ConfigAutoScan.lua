@@ -584,6 +584,17 @@ local function proposeEntry(ctx, spec)
 	local current = build.configTab.input[var]
 	if value == nil then value = true end
 	if useDefault then value = nil end
+	if ctx.mapping and not review and assumption and assumption.effectRefresh and not assumption.area
+		and (var:match("^conditionEnemy") or var == "conditionChampionIntimidate") then
+		local share, hits = policy.MonsterShare(ctx.pace, assumption.expected / m_max(0.001, m_min(assumption.window, ctx.seconds)))
+		if share < 0.5 then
+			review = true
+			reason = reason .. string.format("\nA monster only takes about %.1f of your hits, so this comes too late.", hits)
+			assumption.automatic = false
+			assumption.calculation = assumption.calculation or { }
+			assumption.calculation.monsterHits = hits
+		end
+	end
 	local selected = not review
 	if requires then
 		local kept = { }
@@ -830,7 +841,7 @@ local function proposeMainSkillEffects(ctx)
 	local selfHit, hitRate, activity, killActor = ctx.selfHit, ctx.hitRate, ctx.activity, ctx.killActor
 	for var, flag in pairs(support.availability) do
 		if mainSkill.skillModList:Flag(nil, flag) or env.player.modDB:Flag(nil, flag) then
-			ctx.propose({ var = var, reason = "Your build can grant this (" .. flag .. "). Include it only while active.",
+			ctx.propose({ var = var, reason = "Your build can grant this. Include it only while active.",
 				review = true, label = "Include this available effect: " .. StripEscapes(optionsByName[var].label) })
 		end
 	end
@@ -1004,13 +1015,14 @@ local function proposeAuxiliarySkills(ctx)
 			end
 			if playerUsesSkill(skill) then
 				for _, effect in ipairs(skill.effectList) do
-					-- The link establishes a source, not how much Fortification the hits sustain.
-					-- https://poedb.tw/us/Fortify_Support
-					if effect.grantedEffect.id == "SupportFortify" and skillActivity > 0 and not skill.skillData.triggered
+					-- This establishes a source, not how much Fortification the hits sustain.
+					-- https://poedb.tw/us/Fortify_Support  https://poedb.tw/us/Vigilant_Strike
+					local fortify = effect.grantedEffect.id == "SupportFortify"
+					if (fortify or effect.grantedEffect.id == "VigilantStrike") and skillActivity > 0 and not skill.skillData.triggered
 						and not ctx.derived.buffFortification then
 						ctx.propose({ var = "buffFortification", review = true,
-							label = "Do you stay Fortified with " .. name .. "?",
-							reason = name .. " is linked to Fortify Support." })
+							label = "Do you keep maximum Fortification with " .. name .. "?",
+							reason = name .. (fortify and " is linked to Fortify Support." or " grants Fortification.") })
 					end
 					if effect.grantedEffect.id == "SupportInfusedChannelling" and skill.skillTypes[SkillType.Channel]
 						and (skill ~= mainSkill or activity > 0) then
@@ -1698,6 +1710,9 @@ end
 -- One-click setup: a generated fight starts from PoB's native defaults and
 -- adds the settings the scan can justify without asking.
 local savedQuest = { bandit = true, pantheonMajorGod = true, pantheonMinorGod = true }
+-- How PoB calculates, not something that happens in the fight
+local keptChoices = { resistancePenalty = true, DisableEHPGainOnBlock = true }
+local partialEnemyLife = { "conditionEnemyLowLife", "conditionEnemyFullLife" }
 local setupOptions
 local function startingSetup(base, settings)
 	if not setupOptions then
@@ -1709,7 +1724,7 @@ local function startingSetup(base, settings)
 	local draft = { id = base.id, input = copyTable(base.input), placeholder = copyTable(base.placeholder),
 		customModsList = copyTable(base.customModsList or { }) }
 	for var, option in pairs(setupOptions) do
-		if not savedQuest[var] and var ~= "resistancePenalty" and not profiles.KeepsSetting(var, settings) then
+		if not savedQuest[var] and not keptChoices[var] and not profiles.KeepsSetting(var, settings) then
 			-- Start from the values a new native config set has, so the set
 			-- computes the same after save and reload: an unset list stays unset
 			-- (Augyre's first entry would grant Elemental Overload), and default
@@ -1730,6 +1745,8 @@ local function startingSetup(base, settings)
 			end
 		end
 	end
+	-- You kill the enemy from full Life, so neither holds for the whole fight
+	for _, var in ipairs(partialEnemyLife) do draft.input[var] = nil end
 	return draft
 end
 local function approveSetup(entries, base, editedSet, plan, baseline)
@@ -1745,11 +1762,10 @@ local function approveSetup(entries, base, editedSet, plan, baseline)
 				elseif var == "bloodSandStance" then
 					preferred = preferred or optionsByName[var].list[1].val
 				elseif choices.bypassSkills[var] and optionsByName[var].defaultState then
-					-- An enabled native default is not proof of sustainable charges.
-					-- Re-scan on the natural cooldown unless the player edited it.
-					preferred = false
-				else
-					-- Random outcomes and player-specific rotation choices stay optional.
+					-- Bypassing is only offered when your charges can pay for it
+					preferred = entry.choices[#entry.choices].val
+				elseif not choices.rotationVars[var] then
+					-- Random outcomes stay optional. Your own cast rotation is kept.
 					preferred = nil
 				end
 				for _, choice in ipairs(entry.choices) do
@@ -1806,6 +1822,10 @@ local function markerEvidence(entry)
 	return first
 end
 
+local function withoutQuestions(text)
+	return (text:gsub("\n[^\n]*%?%f[\n%z]", ""):gsub("\nConfirm [^\n]*", ""))
+end
+
 -- Returns the draft config set, a summary for the setup popup, the report and
 -- the applied entries. The draft is not installed; the caller decides.
 function M.BuildSetup(build, base, mapping, settings, editedSet)
@@ -1837,7 +1857,8 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 	for _, entry in ipairs(entries) do
 		if structural[entry.var] and entry.selected then
 			local value = entry.useDefault and DEFAULT or entry.value
-			if value ~= draft.input[entry.var] or entry.useDefault then plan[entry.var] = value end
+			-- The first scan used the natural cooldown, whatever the default says
+			if value ~= draft.input[entry.var] or entry.useDefault or value == true and choices.bypassSkills[entry.var] then plan[entry.var] = value end
 		end
 	end
 	if next(plan) then
@@ -1888,6 +1909,11 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 			if var == "buffElusive" and not kept and (skipped or applied[var]) and not entry.policyWarning then
 				explanation = entry.reason
 			end
+			if not applied[var] and entry.assumption and entry.assumption.calculation and entry.assumption.calculation.monsterHits then
+				explanation = (evidence or "") .. "\n" .. entry.reason:match("[^\n]*$")
+			end
+			-- A question makes no sense once the effect counts
+			if applied[var] then explanation = withoutQuestions(explanation) end
 			if applied[var] and choices.bypassSkills[var] and entry.value == false then
 				explanation = "Using the natural cooldown. Enable bypass only if you can keep spending charges.\n" .. entry.reason
 			end
@@ -1912,8 +1938,13 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 			local missing = entry.status == "No source detected"
 			if applied[var] or entry.review and proposed and proposed ~= 0 or missing then
 				summary.checked[var] = { on = on, missing = missing, manual = manual and manual ~= 0, requires = entry.requires,
-					choice = entry.choices ~= nil, reason = not missing and entry.reason or nil }
+					choice = entry.choices ~= nil, reason = not missing and ((applied[var] or draft.input[var] == true) and withoutQuestions(entry.reason) or entry.reason) or nil }
 			end
+		end
+	end
+	for _, var in ipairs(partialEnemyLife) do
+		if base.input[var] then
+			summary.checked[var] = { on = true, manual = true, reason = "Only true for part of the fight. Turn it on to see your damage at that moment." }
 		end
 	end
 	return draft, summary, report, applied

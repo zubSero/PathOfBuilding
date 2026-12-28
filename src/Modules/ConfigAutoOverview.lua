@@ -223,7 +223,7 @@ local function setRows(view, config)
 		row.source = sourceText(row)
 		local first = row.sources[1]
 		row.trigger = first and first.trigger or row.active and not row.configured and "Calculated by PoB"
-			or row.configured and "Set in Configuration" or "Conditional"
+			or row.configured and (set.autoActivity and not row.edited and "Filled in automatically" or "Set by you") or "Conditional"
 		actions(row, set, edited)
 		effectTooltip.Describe(row, set, summary)
 		if selection == row.var then list.selIndex = index end
@@ -307,6 +307,12 @@ function M.New(config, ui)
 	end)
 	controls.manual.shown = function() return ui.Enabled() and view.settings and ui.Active(config) ~= nil end
 	controls.manual.tooltipText = "Set everything yourself, without Auto-configure.\nMapping and Boss fight keep their own setup."
+	controls.markers = new("CheckBoxControl"):CheckBoxControl(nil, { 0, 0, 16 }, "Show scan indicators", function(state)
+		main.showAutoConfigureMarkers = state
+		main:SaveSettings()
+	end, "Show what the scan found beside each setting.", main.showAutoConfigureMarkers ~= false)
+	controls.markers.labelRight = true
+	controls.markers.shown = controls.back.shown
 	controls.settings = new("ButtonControl"):ButtonControl(anchor, { 0, 0, 130, 24 }, "All settings", function()
 		view:ShowSettings()
 		chooseView(true)
@@ -408,6 +414,8 @@ function M.New(config, ui)
 		if self.settings then
 			local header = { x = vp.x, y = vp.y, width = vp.width, height = 34 }
 			controls.back.x, controls.back.y = vp.x + 8, vp.y + 6
+			local right = vp.x + vp.width - (ui.Active(config) and 166 or 8)
+			controls.markers.x, controls.markers.y = right - controls.markers.width - controls.markers.labelWidth - 8, vp.y + 9
 			self:ProcessControlsInput(events, header)
 			if self.settings then
 				SetDrawLayer(nil, 10)
@@ -416,8 +424,9 @@ function M.New(config, ui)
 				local set = ui.Active(config)
 				controls.manual.x, controls.manual.y = vp.x + vp.width - 158, vp.y + 6
 				caption(vp.x + 164, vp.y + 8, 16, "All settings" .. muted .. "   "
-					.. (not set and "Manual setup" or set.autoActivity == "maps" and "Mapping" or "Boss fight"), vp.width - 172 - (set and 158 or 0))
+					.. (not set and "Manual setup" or set.autoActivity == "maps" and "Mapping" or "Boss fight"), controls.markers.x - vp.x - 172)
 				controls.back:Draw(header, true)
+				controls.markers:Draw(vp)
 				if set then controls.manual:Draw(vp) end
 				SetDrawLayer(nil, 0)
 				return { x = vp.x, y = vp.y + header.height, width = vp.width, height = vp.height - header.height }

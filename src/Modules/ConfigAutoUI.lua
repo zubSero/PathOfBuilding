@@ -26,7 +26,7 @@
 --
 -- Settings on main: showAutoConfigureUI (Options) turns the whole feature off: no
 -- overview, no markers and no work per frame; showAutoConfigureMarkers ("Show
--- scan indicators") hides only the markers and stops their automatic check.
+-- scan indicators" in All settings) hides only the markers and stops their automatic check.
 local t_insert = table.insert
 local t_concat = table.concat
 local m_min = math.min
@@ -700,24 +700,25 @@ local function inspectSetup(config, set)
 end
 
 -- Shows how the scan turned the build into kills, enemy hits and charges.
-local function paceChart(config, set, summary, rect)
+local function paceChart(config, set, summary, y)
 	local pace, charges = copyTable(summary.pace), { }
 	if pace.tier then pace.bossTime, pace.dps = model.Policy.BossTime(pace, config.build.calcsTab.mainEnv) end
 	for _, row in ipairs(summary) do
 		local name = row.var:match("^use(%a+)Charges$")
 		if name and row.calculation and row.calculation.shares then t_insert(charges, { name = name, calculation = row.calculation }) end
 	end
-	rect[4] = pace.killTime and 464 or 210
-	return new("ConfigPaceControl"):ConfigPaceControl({ "TOPLEFT", nil, "TOPLEFT" }, rect, pace, charges,
-		scanner.SetupValueLabel("enemyIsBoss", set.input, set.placeholder)), rect[4]
+	-- Without kills or charges there is only a short list of numbers to show.
+	local width, height = (pace.killTime or #charges > 0) and 700 or 340, pace.killTime and 464 or 210
+	return new("ConfigPaceControl"):ConfigPaceControl({ "TOPLEFT", nil, "TOPLEFT" }, { 20, y, width, height }, pace, charges,
+		scanner.SetupValueLabel("enemyIsBoss", set.input, set.placeholder)), width, height
 end
 
 -- The same charts in their own window, for screens without room beside the settings.
 function M.OpenPace(config, set, summary)
-	local controls, height = { }
-	controls.chart, height = paceChart(config, set, summary, { 20, 24, 700, 0 })
-	controls.close = new("ButtonControl"):ButtonControl({ "TOPLEFT", nil, "TOPLEFT" }, { 620, height + 38, 100, 22 }, "Close", function() main:ClosePopup() end)
-	main:OpenPopup(740, height + 74, (set.autoActivity == "maps" and "Mapping" or "Boss fight") .. " calculation", controls, nil, nil, "close")
+	local controls, width, height = { }
+	controls.chart, width, height = paceChart(config, set, summary, 24)
+	controls.close = new("ButtonControl"):ButtonControl({ "TOPLEFT", nil, "TOPLEFT" }, { width - 80, height + 38, 100, 22 }, "Close", function() main:ClosePopup() end)
+	main:OpenPopup(width + 40, height + 74, (set.autoActivity == "maps" and "Mapping" or "Boss fight") .. " calculation", controls, nil, nil, "close")
 end
 
 -- Settings are phrased as questions in the full form. Use the name and the
@@ -824,8 +825,12 @@ function M.OpenDetails(config)
 	local summary = state and state.summary
 	local screenW, screenH = main.screenW or 720, main.screenH or 600
 	local wide = summary and summary.pace and screenW >= 1240
+	local chart, chartWidth, chartHeight
+	if wide then
+		chart, chartWidth, chartHeight = paceChart(config, set, summary, 24)
+	end
 	local listWidth = wide and m_min(620, screenW - 784) or m_min(700, screenW - 56)
-	local width = listWidth + (wide and 768 or 40)
+	local width = listWidth + (wide and chartWidth + 68 or 40)
 	controls.title = new("LabelControl"):LabelControl(anchor, { 20, 24, 0, 24 }, not set and "^7No setup yet"
 		or "^7" .. (count == 0 and "Same as your manual setup" or count == 1 and "1 setting differs from Manual" or count .. " settings differ from Manual"))
 	controls.intro = new("LabelControl"):LabelControl(anchor, { 20, 52, 0, 14 }, not set and "Choose Mapping or Boss fight to create a separate setup."
@@ -845,8 +850,7 @@ function M.OpenDetails(config)
 	controls.list.shown = #rows > 0
 	local bodyHeight = #rows > 0 and controls.list.contentHeight + 58 or 40
 	if wide then
-		local chartHeight
-		controls.chart, chartHeight = paceChart(config, set, summary, { listWidth + 48, 24, 700, 0 })
+		controls.chart, chart.x = chart, listWidth + 48
 		controls.divider = new("Control"):Control(anchor, { listWidth + 33, 26, 1, 0 })
 		controls.divider.Draw = function(self)
 			local x, y = self:GetPos()
@@ -868,11 +872,6 @@ function M.OpenDetails(config)
 		M.OpenPace(config, set, summary)
 	end)
 	controls.pace.shown = not wide and summary ~= nil and summary.pace ~= nil
-	controls.markers = new("CheckBoxControl"):CheckBoxControl(anchor, { wide and 164 or 314, footerY + 3, 16 }, "Show scan indicators", function(state)
-		main.showAutoConfigureMarkers = state
-		main:SaveSettings()
-	end, "Show scan markers beside settings.", main.showAutoConfigureMarkers ~= false)
-	controls.markers.labelRight = true
 	controls.retry = new("ButtonControl"):ButtonControl(anchor, { width - 228, lastY, 100, 22 }, "Reset edits", function()
 		local name = set.autoActivity == "maps" and "Mapping" or "Boss fight"
 		local popup = main:OpenConfirmPopup("Reset " .. name .. " edits?",
@@ -1098,11 +1097,6 @@ function M.OpenPopup(configTab)
 		populate(firstScan)
 		firstScan = false
 	end
-	controls.showMarkers = new("CheckBoxControl"):CheckBoxControl(anchor, { width - 328, 45, 16 }, "Show scan indicators", function(state)
-		main.showAutoConfigureMarkers = state
-		main:SaveSettings()
-	end, "Show markers; saved for all builds.", main.showAutoConfigureMarkers ~= false)
-	controls.showMarkers.labelRight = true
 	controls.sensitivity = new("ButtonControl"):ButtonControl(anchor, { width - 152, 42, 140, 22 }, "Sensitivity...", function()
 		M.OpenSensitivity(owner, refresh)
 	end)

@@ -90,6 +90,11 @@ describe("TestConfigAuto", function()
 			assert.is_false(entry.selected)
 			assert.is_truthy(entry.reason:find("Auto Source", 1, true))
 		end
+		-- https://poedb.tw/us/Ashbark_Tincture
+		equip("Cover Full Life Enemies in Ash for 10 seconds on Hit", "Leather Belt")
+		assert.is_true(scan().conditionEnemyCoveredInAsh.review)
+		equip("Cover Enemies in Ash for 10 seconds on Hit", "Iron Hat")
+		assert.is_true(scan().conditionEnemyCoveredInAsh.selected)
 	end)
 
 	it("scans without writing inputs, placeholders, controls, undo, modFlag or the calculation cache", function()
@@ -135,6 +140,12 @@ describe("TestConfigAuto", function()
 		assert.are.equal(modFlag, config.modFlag)
 		assert.are.equal(cache, GlobalCache.cachedData.CALCULATOR)
 		for key in pairs(cache) do assert.is_true(keys[key], "scan leaked into the cache: " .. tostring(key)) end
+		-- Measuring a left out setting tries it on the real inputs
+		local impact = require("Modules.ConfigAutoSources").Impact(config, { var = "overrideFrenzyCharges", name = "Frenzy Charges", on = 3, requires = { "useFrenzyCharges" } })
+		assert.is_true(impact.off)
+		assert.are.same(inputs, set.input)
+		assert.are.same(modList, config.modList)
+		assert.are.equal(env, build.calcsTab.mainEnv)
 		local job = auto.StartDetect(build, true)
 		assert.is_false(auto.ResumeDetect(job, 0))
 		build.skillsTab.socketGroupList[1].gemList[1].skillPart = 2
@@ -256,6 +267,8 @@ describe("TestConfigAuto", function()
 
 		gems("Flicker Strike 20/0  1")
 		assert.is_true(scan(true, 4).conditionKilledRecently.selected)
+		-- Too few hits to pay for skipping the cooldown
+		main.autoConfigureSettings.mappingMonstersPerHit = 3
 		local ui = require("Modules.ConfigAutoUI")
 		ui.Select(config, "maps")
 		assert.is_false(config.input.FlickerStrikeBypassCD)
@@ -381,7 +394,8 @@ describe("TestConfigAuto", function()
 		auto.Detect(build)
 		for _, stat in ipairs(scanOnly) do assert.is_number(scanned[stat], stat) end
 		build.configTab.input.enemyIsBoss = "None"
-		build.configTab.input.enemyLevel = 1
+		-- Monsters that survive long enough to benefit from Chill
+		build.configTab.input.enemyLevel = 68
 		build.configTab:BuildModList()
 		local entries = auto.Detect(build, true, 4, nil, { askAllAssumptions = true })
 		local review = { }

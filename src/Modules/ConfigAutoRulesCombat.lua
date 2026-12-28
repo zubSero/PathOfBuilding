@@ -377,6 +377,17 @@ function Mechanics.RageSource(text)
 	return rage, qualifier, interval
 end
 
+-- Skills that can spend a charge instead of waiting for their cooldown
+Mechanics.bypassSkills = { ColdSnapBypassCD = "Cold Snap", ConcPathBypassCD = "Consecrated Path of Endurance", FlickerStrikeBypassCD = "Flicker Strike",
+	VigilantStrikeBypassCD = "Vigilant Strike" }
+
+-- You mark the boss, not every pack.
+function Mechanics.TargetMarked(context)
+	if context.mapping then return false end
+	for _, curse in ipairs(context.env.curseSlots or { }) do if curse.isMark then return true end end
+	return false
+end
+
 -- Shared with cooldown-bypass profiles: capacity and minimum charges are not
 -- spendable generation. Keep actor, chance and loss checks in one place.
 function Mechanics.ChargeGeneration(context)
@@ -386,6 +397,7 @@ function Mechanics.ChargeGeneration(context)
 	-- Charges outlast one pack, so count your hits over the travel time as well.
 	local hits = context.selfHit and model.SkillEnabled(main) and policy.HitRate(context, out) * context.pace.fighting or 0
 	local ownDamage = model.OwnDamage(main, out)
+	local onLoss, loseAll = { }, { }
 	-- Every monster hit can roll the charge, for at most one charge per use.
 	-- PoeDb states this for one source; assume the same for the others.
 	-- https://poedb.tw/us/Power_Charge_On_Critical_Support
@@ -435,7 +447,14 @@ function Mechanics.ChargeGeneration(context)
 		local loss = text:gsub("^you ", "")
 		local loses = loss:match("^lose ") or loss:find("chance to lose ", 1, true)
 		for _, name in pairs(chargeNames) do
-			if loses and loss:find(name:lower() .. " charge", 1, true) then losses[name] = true end
+			local whole = loss:match("^lose all " .. name:lower() .. " charges (.+)$")
+			local lossRate = whole == "on critical strike" and hits * (out.CritChance or 0) / 100
+				or whole == "when you block" and policy.Incoming(context.settings, out, context.env.configInput.enemyDamageType).blockRate
+			if lossRate then
+				loseAll[name] = (loseAll[name] or 0) + lossRate
+			elseif loses and loss:find(name:lower() .. " charge", 1, true) then losses[name] = true end
+			local gained = text:match("^gain an? (%a+) charge when you lose an? " .. name:lower() .. " charge$")
+			if gained and chargeNames[gained] then t_insert(onLoss, { gained = chargeNames[gained], lost = name, reason = line.source .. "\n" .. line.text }) end
 			if loss == "lose all " .. name:lower() .. " charges on reaching maximum " .. name:lower() .. " charges" then lossesAtMaximum[name] = true end
 		end
 	end
@@ -450,6 +469,49 @@ function Mechanics.ChargeGeneration(context)
 			if effect.grantedEffect.id == "SupportPowerChargeOnCritical" then
 				add("Power", hits * (out.CritChance or 0) / 100 * perUse(effectStats(effect)["add_power_charge_on_critical_strike_%"] or 0),
 					"Compatible Power Charge on Critical on the main player's skill.")
+			end
+		end
+		-- A Mark gives the attacker the charge. While mapping you rarely mark the pack.
+		-- https://poedb.tw/us/Assassins_Mark  https://poedb.tw/us/Warlords_Mark
+		if Mechanics.TargetMarked(context) then
+			for _, skill in ipairs(model.ActiveSkills(context.env)) do
+				if isDirect(skill) and skill.skillTypes[SkillType.Mark] then
+					for key, name in pairs(chargeNames) do
+						local chance = skillStats(skill)["grant_attacker_" .. key .. "_charge_when_hit_%_chance"] or 0
+						add(name, hits * math.min(100, chance) / 100, string.format("%s: %g%% chance when you hit the marked enemy.",
+							skill.activeEffect.grantedEffect.name, chance))
+					end
+				end
+			end
+		end
+	end
+	-- Charges from your other skills. You keep using the skill that triggers your
+	-- main skill; only you know how often you use the rest.
+	for _, skill in ipairs(model.ActiveSkills(context.env)) do
+		if skill ~= main and isDirect(skill) and skill.skillFlags.hit and not skill.minion then
+			local skillName = skill.activeEffect.grantedEffect.name
+			local trigger = main.skillData.triggerSourceUUID and cacheSkillUUID(skill, context.env) == main.skillData.triggerSourceUUID
+			local probe = trigger and probeOutput(context, skill)
+			local uses = probe and policy.RawHitRate(probe) * policy.Activity(context, out) * context.pace.fighting or 0
+			local function other(name, chance, critical, source)
+				if chance <= 0 then return end
+				if uses > 0 then
+					add(name, uses * (critical and (probe.CritChance or 0) / 100 or 1) * perUse(chance), source .. "\nThis skill triggers your main skill.")
+				else
+					t_insert(questions[name], source .. "\nOnly while you also use " .. skillName .. ".")
+				end
+			end
+			if skill.activeEffect.grantedEffect.id == "Frenzy" then other("Frenzy", 100, false, skillName .. ": one Frenzy Charge on hit") end
+			for _, effect in ipairs(skill.effectList) do
+				local stats = effectStats(effect)
+				local source = skillName .. (effect ~= skill.activeEffect and " with " .. effect.grantedEffect.name .. " Support" or "")
+				for key, name in pairs(chargeNames) do
+					local onHit = (stats["add_" .. key .. "_charge_on_skill_hit_%"] or 0)
+						+ (context.mapping and 0 or stats["chance_to_gain_" .. key .. "_charge_on_rare_or_unique_enemy_hit_%"] or 0)
+					local onCrit = stats["add_" .. key .. "_charge_on_critical_strike_%"] or 0
+					other(name, onHit, false, string.format("%s: %g%% chance on hit", source, onHit))
+					other(name, onCrit, true, string.format("%s: %g%% chance on Critical Strike", source, onCrit))
+				end
 			end
 		end
 	end
@@ -484,7 +546,11 @@ function Mechanics.ChargeGeneration(context)
 			end
 		end
 	end
-	return rates, reasons, losses, lossesAtMaximum, bursts, blocks, onBlock, questions, fill
+	-- Discharge loses every charge you gain
+	for _, entry in ipairs(main.activeEffect.grantedEffect.id:match("^Discharge") and onLoss or { }) do
+		add(entry.gained, rates[entry.lost], entry.reason)
+	end
+	return rates, reasons, losses, lossesAtMaximum, bursts, blocks, onBlock, questions, fill, loseAll
 end
 
 function Mechanics.Detect(context)
@@ -494,15 +560,16 @@ function Mechanics.Detect(context)
 	local seconds, hits = policy.FightSeconds(context), policy.HitRate(context, env.player.output)
 	local ownHit = context.selfHit and model.SkillEnabled(main)
 	local function weaponFits(pattern)
-		local used = false
+		-- With two different weapons, hits alternate between them
+		local used, fits = 0, 0
 		for index = 1, 2 do
 			if main.skillFlags["weapon" .. index .. "Attack"] then
 				local weapon = env.player["weaponData" .. index]
-				if not weapon or not tostring(weapon.type):lower():match(pattern) then return false end
-				used = true
+				used = used + 1
+				if weapon and tostring(weapon.type):lower():match(pattern) then fits = fits + 1 end
 			end
 		end
-		return used
+		return fits > 0 and (main.skillData.doubleHitsWhenDualWielding and 1 or fits / used) or 0
 	end
 	local active = model.ActiveSkills(env)
 	local function stacks(var, amount, reason, review, requires, calculation)
@@ -514,7 +581,7 @@ function Mechanics.Detect(context)
 		assumption.calculation = calculation
 		emit(var, reason, review, countLabel(context, var, amount), amount, requires, assumption)
 	end
-	local chargeRates, chargeReasons, losses, lossesAtMaximum, chargeBursts, blocks, onBlock, chargeQuestions, chargeFill = Mechanics.ChargeGeneration(context)
+	local chargeRates, chargeReasons, losses, lossesAtMaximum, chargeBursts, blocks, onBlock, chargeQuestions, chargeFill, loseAll = Mechanics.ChargeGeneration(context)
 	local rageHitAmount, rageCritAmount, rageHitInterval, corrosionChance = 0, 0, 0.5, 0
 	local rageReasons, rageQuestions, rageOther = { }, { }, 0
 	-- https://poedb.tw/us/Rage_Support
@@ -540,13 +607,15 @@ function Mechanics.Detect(context)
 		end
 		if rage and ownHit and main.skillFlags.attack then
 			local critical = qualifier == "critical strike with attacks"
+			local share = qualifier == "hit with axes or swords" and math.min(1, weaponFits("axe") + weaponFits("sword"))
+				or qualifier == "hit with axes" and weaponFits("axe") or 1
 			local valid = qualifier == "attack hit" or qualifier == "hit with attacks"
 				or qualifier == "melee hit" and main.skillTypes[SkillType.Melee]
 				or qualifier == "melee weapon hit" and main.skillTypes[SkillType.Melee] and not db:GetCondition("Unarmed")
-				or qualifier == "hit with axes or swords" and (weaponFits("axe") or weaponFits("sword"))
-				or qualifier == "hit with axes" and weaponFits("axe")
+				or qualifier == "hit with axes or swords" and share > 0
+				or qualifier == "hit with axes" and share > 0
 			if valid or critical then
-				if critical then rageCritAmount = rageCritAmount + tonumber(rage) else rageHitAmount = rageHitAmount + tonumber(rage) end
+				if critical then rageCritAmount = rageCritAmount + tonumber(rage) else rageHitAmount = rageHitAmount + tonumber(rage) * share end
 				rageHitInterval = math.max(rageHitInterval, tonumber(interval) or 0.5); t_insert(rageReasons, reason)
 			end
 		end
@@ -562,10 +631,18 @@ function Mechanics.Detect(context)
 			or charge == "Endurance" and db:Flag(nil, "EnduranceChargesConvertToBrutalCharges")
 		local id = main.activeEffect.grantedEffect.id
 		local consumedCharge = (main.activeEffect.grantedEffect.description or ""):match("bypassed by expending an? (%a+) Charge")
-		local consumes = not not (losses[charge] or id:match("^Discharge") or consumedCharge == charge)
+		local discharge = id:match("^Discharge") ~= nil
+		-- On its natural cooldown the skill spends no charges
+		local bypassing, bypassVar = false
+		if consumedCharge == charge then
+			for var, name in pairs(Mechanics.bypassSkills) do
+				if main.activeEffect.grantedEffect.name:sub(1, #name) == name then bypassing, bypassVar = env.configInput[var] ~= false, var end
+			end
+		end
+		local consumes = losses[charge] and not discharge or bypassing
 		local retainedCap = lossesAtMaximum[charge] and math.max(minimum, cap - 1) or cap
 		local generated, generation = 0
-		if rate > 0 then generated, generation = policy.Charges(rate, duration, retainedCap - minimum, context.pace) end
+		if rate > 0 then generated, generation = policy.Charges(rate, duration, retainedCap - minimum, context.pace, loseAll[charge]) end
 		if generation and chargeFill[charge] then
 			-- One gain that fills you up counts for as long as the charges last
 			local full = 1 - math.exp(-rate * math.min(1, chargeFill[charge]) * duration)
@@ -575,14 +652,39 @@ function Mechanics.Detect(context)
 			generation.automatic = generated > 0
 		end
 		local burst = chargeBursts[charge]
-		if burst then
+		if discharge and (rate > 0 or burst) then
+			-- Each Discharge removes every charge, before its own hit grants new ones,
+			-- so it only has what you gained since the last one. https://poedb.tw/us/Discharge
+			local uses = (out.Speed or 0) * policy.Activity(context, out) * context.pace.fighting
+			local kept = math.min(99, skillStats(main)["discharge_chance_not_to_consume_charges_%"] or 0) / 100
+			local filled = math.min(1, chargeFill[charge] or 0)
+			local room = math.max(0, cap - minimum)
+			local gains = rate * (1 - filled + filled * room) + (burst and burst.rate * burst.perEvent or 0)
+			local average = uses > 0 and math.min(room, gains / uses / (1 - kept)) or 0
+			generated = math.floor(average + 0.5)
+			generation = { rule = "charge-average", average = average, automatic = generated > 0,
+				description = string.format("Discharge removes your charges. You gain about %.1f between two casts, %.2fs apart.", average,
+					uses > 0 and 1 / uses or 0) }
+		elseif bypassing and rate > 0 then
+			-- A use that the cooldown already allows spends nothing
+			local natural = context.probeConfig({ [bypassVar] = false })
+			local cooldown = natural and natural.player.output.Cooldown or 0
+			local uses = useRate(context, main, out)
+			local spend = uses > 0 and cooldown > 0 and math.max(0, 1 - 1 / cooldown / uses) or 1
+			local average = uses > 0 and policy.SpentCharges(rate / uses, spend, math.max(0, retainedCap - minimum)) or 0
+			generated = math.floor(average + 0.5)
+			generation = { rule = "charge-average", average = average, automatic = generated > 0,
+				description = string.format("%.1f uses per second spend about %.1f charges and gain %.1f. About %.1f charges left on average.", uses,
+					uses * spend, rate, average) }
+			consumes = losses[charge]
+		elseif burst then
 			generated = generated + (model.StackCount(seconds, { rate = burst.rate, perEvent = burst.perEvent, first = burst.first, duration = duration,
 				refresh = true, cap = math.max(0, retainedCap - minimum) }) or 0)
 		end
 		local amount = math.min(retainedCap, minimum + generated)
 		if retainedCap > 0 and (minimum > 0 or rate > 0 or burst) then
-			if burst and not (generation and generation.automatic) then generation = burst.assumption end
-			local review = amount < 1 or consumes or (minimum < amount and not generation.automatic)
+			if burst and not discharge and not (generation and generation.automatic) then generation = burst.assumption end
+			local review = amount < 1 or consumes and true or (minimum < amount and not generation.automatic)
 			amount = math.max(1, amount)
 			if burst then t_insert(chargeReasons[charge], burst.reason) end
 			local reason = table.concat(chargeReasons[charge], "\n")
@@ -598,7 +700,7 @@ function Mechanics.Detect(context)
 			assumption.chargeCount = { kind = charge, value = amount }
 			assumption.calculation = {
 				seconds = seconds, rate = rate, minimum = minimum, retained = math.min(retainedCap, minimum + generated),
-				blocks = blocks, onBlock = onBlock[charge], consumes = consumes, burst = burst and burst.perEvent,
+				blocks = blocks, onBlock = onBlock[charge], consumes = consumes or nil, burst = burst and burst.perEvent,
 				loseAtMax = lossesAtMaximum[charge], duration = duration, average = assumption.average and minimum + assumption.average, shares = assumption.shares,
 				cooldown = assumption.rule == "skill-use" and assumption.cooldown or nil, window = assumption.window,
 			}
@@ -625,9 +727,27 @@ function Mechanics.Detect(context)
 	local rageHitRate = rageHitAmount > 0 and hits or hits * crit
 	local ragePerHit = rageHitAmount + rageCritAmount * (rageHitAmount > 0 and crit or 1)
 	local rageRate = rageRegen + rageOther + ragePerHit * math.min(rageHitRate, 1 / rageHitInterval)
-	local spendingRage = (out.RagePerSecondCost or 0) > 0 or main.activeEffect.grantedEffect.id:match("^RageVortex") ~= nil
+	local spender = (out.RagePerSecondCost or 0) > 0 and { perSecond = out.RagePerSecondCost } or nil
+	if main.skillData.MaxRageVortexSacrificePercentage and (out.Speed or 0) > 0 then
+		spender = spender or { }
+		-- The Ragestorm lasts, so you send the next one when it ends
+		spender.uses = main.skillPart == 2 and (out.Duration or 0) > 0 and 1 / out.Duration or useRate(context, main, out)
+		spender.share = main.skillData.MaxRageVortexSacrificePercentage / 100
+		if spender.uses <= 0 then spender.share = nil end
+	end
 	for _, skill in ipairs(active) do
-		if skill.activeEffect.grantedEffect.name == "Berserk" then spendingRage = true end
+		if skill.activeEffect.grantedEffect.name == "Berserk" then
+			local stats, probe = skillStats(skill), probeOutput(context, skill)
+			spender = spender or { }
+			spender.berserk = {
+				minimum = stats.berserk_minimum_rage or 5, cooldown = probe and probe.Cooldown or 5, growth = 1 + (stats["berserk_rage_loss_+%_per_second"] or 20) / 100,
+				loss = stats.berserk_base_rage_loss_per_second or 5,
+			}
+			for _, line in ipairs(context.lines) do
+				local reduced = tonumber(model.NormalizeLine(line.text):match("^berserk has ([%d%.]+)%% reduced rage loss per second$"))
+				if reduced then spender.berserk.loss = spender.berserk.loss * (1 - reduced / 100) end
+			end
+		end
 	end
 	local rageCap = out.MaximumRage or 0
 	local rageMinimum = math.min(rageCap, db:Sum("BASE", nil, "MinimumRage"))
@@ -635,26 +755,52 @@ function Mechanics.Detect(context)
 		local delay = out.InherentRageLossDelay or 2
 		local gainRate = math.min(rageHitRate, 1 / rageHitInterval)
 		local frequent = rageRegen > 0 or ragePerHit > 0 and gainRate * delay >= 1
-		local review = spendingRage or (out.InherentRageLoss or 10) > 0 and rageRate > 0 and not frequent
+		local review = (out.InherentRageLoss or 10) > 0 and rageRate > 0 and not frequent
 		-- You lose Rage only after the delay without a gain: https://poedb.tw/us/Rage
 		-- During a boss fight it rises to the maximum when you gain more than you lose.
 		local loss = rageRegen > 0 and 0 or (out.InherentRageLoss or 10) * math.exp(-gainRate * delay)
-		local full = not context.mapping and not review and rageRate > loss
+		local full = not context.mapping and not review and not spender and rageRate > loss
 		local amount = full and rageCap or math.min(rageCap, rageMinimum + rageRate * seconds)
 		local fullAfter = full and math.ceil((rageCap - rageMinimum) / (rageRate - loss))
-		local buildUp = full and string.format("full after about %gs", fullAfter)
+		local kept = not review and spender and policy.SpentRage(rageRate * context.pace.fighting, rageCap, rageMinimum, spender)
+		if kept then amount, full, fullAfter = context.mapping and math.min(amount, kept) or kept, false end
+		local buildUp = kept and string.format("about %.0f on average after what you spend", amount) or full and string.format("full after about %gs", fullAfter)
 			or string.format("counted for %gs", seconds)
 		stacks("multiplierRage", amount,
 			table.concat(rageReasons, "\n")
 				.. string.format("\nGeneration %.2f Rage/s, %s; minimum %g, maximum %g; once per %.2fs on hit.", rageRate, buildUp,
 					rageMinimum, rageCap, rageHitInterval), review, nil, {
 				seconds = seconds, rate = rageRate, minimum = rageMinimum, interval = rageHitInterval,
-				hits = rageHitRate, perHit = ragePerHit, regen = rageRegen, spending = spendingRage, frequent = frequent, fullAfter = fullAfter,
+				hits = rageHitRate, perHit = ragePerHit, regen = rageRegen, spending = spender and not kept or nil, frequent = frequent, fullAfter = fullAfter, average = kept or nil,
+				unit = "Rage", retained = kept and math.floor(kept) or nil,
 			})
 	end
 
 	if rageCap > 0 and rageQuestions[1] then
 		stacks("multiplierRage", 1, table.concat(rageQuestions, "\n"), true)
+	end
+
+	-- A Leech ends when the pool it fills is full, which is the same for Life, Mana and
+	-- Energy Shield: https://poedb.tw/us/Leech
+	if ownHit and hits > 0 then
+		local taken = 0
+		for _, kind in ipairs(policy.Incoming(context.settings, out, env.configInput.enemyDamageType).categories) do taken = taken + kind.rate end
+		local shield = out.EnergyShield or 0
+		for _, pool in ipairs({ "Mana", "Life", "EnergyShield" }) do
+			if (out[pool .. "LeechGainRate"] or 0) > 0 then
+				local name = pool == "EnergyShield" and "Energy Shield" or pool
+				local spent = (out[pool .. "PerSecondCost"] or 0) > 0
+				-- Hits only reach your Life when one of them breaks your Energy Shield
+				local hurt = pool == "EnergyShield" or pool == "Life" and shield <= (out.totalTakenHit or 0)
+				local assumption = policy.Rate(context.settings, spent and useRate(context, main, out) or hurt and taken or 0)
+				emit("conditionLeeching", string.format("%s leeches %s.\n%s", main.activeEffect.grantedEffect.name, name,
+					spent and "Each use spends " .. name .. ", so it isn't full." or hurt and "Enemies keep hitting you, so your " .. name .. " isn't full."
+					or "Only while your " .. name .. " isn't full."), not assumption.automatic, "Leeching", nil, nil, assumption)
+				if assumption.automatic and pool ~= "Mana" then
+					emit("conditionLeeching" .. pool, "Your " .. name .. " isn't full while you fight.", false, "Leeching " .. name, nil, nil, assumption)
+				end
+			end
+		end
 	end
 
 	if ownHit then
@@ -1171,8 +1317,11 @@ function Windows.Detect(context)
 			local interval = output and (output.Speed or 0) > 0 and 1 / output.Speed or 0
 			if maximum > 0 and interval > 0 then
 				local channelTime = seconds * policy.Activity(context, output)
-				number("configSnipeStages", math.min(maximum, channelTime / interval + 0.5), string.format("Snipe: stage interval %gs, cap %g; %gs "
-					.. "channel.", interval, maximum, channelTime), true)
+				local stages = channelTime / interval + 0.5
+				-- PoB already counts the time that the stages take
+				local using = stages >= maximum and (skill == main or main.skillData.triggeredBySnipe)
+				number("configSnipeStages", math.min(maximum, stages), string.format("Snipe: a stage every %.2fs, maximum %g. You release at the maximum.",
+					interval, maximum), not using)
 			end
 		elseif id == "VoltaxicBurst" and isDirect(skill) then
 			local output = probeOutput(context, skill)

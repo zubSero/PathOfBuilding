@@ -202,8 +202,12 @@ function PaceControl:Draw(viewPort)
 		text(x, y + 28, 14, muted .. parts)
 		y = y + 58
 	end
-	self:DrawCharges(x, y, half, 152)
-	self:DrawNumbers(x + half + 30, y, half)
+	if pace.killTime or #self.charges > 0 then
+		self:DrawCharges(x, y, half, 152)
+		self:DrawNumbers(x + half + 30, y, half)
+	else
+		self:DrawNumbers(x, y, w)
+	end
 	local hover = self.hover
 	if hover then
 		self.tooltip:Clear()

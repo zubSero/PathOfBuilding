@@ -6,6 +6,7 @@
 local model = require("Modules.ConfigAutoModel")
 local mechanics = require("Modules.ConfigAutoRulesCombat").Mechanics
 local scan = require("Modules.ConfigAutoScan")
+local grants = require("Modules.ConfigAutoGrants")
 local ailments = require("Modules.ConfigAutoRulesBuild").Advanced.ailments
 local t_insert = table.insert
 local M = { }
@@ -20,6 +21,9 @@ local function sourceName(build, source)
 	local node = build.spec.nodes[tonumber(source:match("^Tree:(%d+)"))]
 	if item then return item.name end
 	if node then return node.dn end
+	local id = source:match("^Skill:(.+)")
+	local skill = build.data.skills[id]
+	if skill then return skill.name .. (id:match("^Support") and " Support" or "") end
 	if not source:match("^Tree:") and not source:match("^Item:") then return (source:gsub("^Skill:", ""):gsub("^Pantheon:", "Pantheon: ")) end
 end
 
@@ -156,6 +160,11 @@ local function stackSources(build, env, rows, lines)
 		end
 		if source then source.nodeId, source.itemId = line.nodeId, line.itemId end
 	end
+	for _, found in ipairs(grants.FortifySources(env, lines)) do
+		local line = found.line
+		local source = add(rows.buffFortification, line.name, found.kill and "After a kill" or "On hit", found.kill and "KilledRecently" or nil, line.location, line.text)
+		source.nodeId, source.itemId = line.nodeId, line.itemId
+	end
 	if #rage.sources == 0 then modifierSources(build, rage, db, "Condition:CanGainRage") end
 	modifierSources(build, rage, db, "RageRegen", "Regeneration")
 	modifierSources(build, rage, db, "MinimumRage", "Minimum")
@@ -193,6 +202,10 @@ local function skillSources(env, rows)
 					-- https://poedb.tw/us/Fortify_Support
 					grant(rows.buffFortification, "Linked to Fortify Support",
 						"Linked to Fortify Support" .. (link.level and " (level " .. link.level .. ")" or ""))
+				elseif id == "VigilantStrike" then
+					grant(rows.buffFortification, "On hit")
+				elseif id == "SupportOverheat" then
+					rows.buffFortification.spentBy = effect.name
 				elseif id == "SupportPowerChargeOnCritical" then
 					grant(rows.usePowerCharges, "Power Charge on Critical")
 				elseif id == "SupportArcaneSurge" or id == "SupportLifetap" then
@@ -589,6 +602,13 @@ function M.Collect(config, edited)
 			for _, source in ipairs(row.sources) do
 				identify(build, source, mods, skills)
 				if source.custom then row.custom = true end
+			end
+			if config.configSets[config.activeConfigSetId].autoActivity == "boss" then
+				-- A boss gives no kills, so name the sources that work first
+				local sources, onKill = { }, { }
+				for _, source in ipairs(row.sources) do t_insert(source.condition == "KilledRecently" and onKill or sources, source) end
+				for _, source in ipairs(onKill) do t_insert(sources, source) end
+				row.sources = sources
 			end
 			if row.limit then
 				identify(build, row.limit, mods, skills)

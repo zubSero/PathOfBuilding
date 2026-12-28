@@ -234,7 +234,9 @@ function Advanced.Detect(context)
 			local probe = context.probeSkill(source)
 			local out = probe and probe.player.output or { }
 			local interval = out.Cooldown or out.Time or 0
-			return source.activeEffect.grantedEffect.name, policy.Refresh(context.settings, interval > 0 and 1 / interval or 0, out.Duration or 0, seconds)
+			local assumption = policy.Refresh(context.settings, interval > 0 and 1 / interval or 0, out.Duration or 0, seconds)
+			assumption.area = true
+			return source.activeEffect.grantedEffect.name, assumption
 		end
 	end
 	for _, rule in ipairs(Advanced.ailments) do
@@ -382,7 +384,7 @@ function Advanced.Detect(context)
 					local count = math.min(15, math.floor(rate * math.min(seconds, out.Duration or 0)))
 					if count > 0 then
 						emit("multiplierWitheredStackCount", "Enabled Wither: " .. string.format("%.2f", rate) .. " applications/s, "
-							.. string.format("%.2f", out.Duration or 0) .. "s duration, " .. seconds .. "s window; capped at 15.", true, "Maintain " .. count
+							.. string.format("%.2f", out.Duration or 0) .. "s duration, " .. seconds .. "s window; capped at 15.", not active.skillFlags.totem, "Maintain " .. count
 							.. " Withered stacks using Wither?", count)
 					end
 				end
@@ -484,7 +486,10 @@ function Advanced.Detect(context)
 				end
 			end
 		elseif kind == "ChampionIntimidate" and context.selfHit then
-			emit("conditionChampionIntimidate", reason, true, "Did you hit it while on full Life?")
+			-- Your first hit lands on full Life, and the effect is permanent. https://poedb.tw/us/Champion
+			local assumption = policy.Refresh(context.settings, rate, math.huge, seconds)
+			assumption.automatic = true
+			emit("conditionChampionIntimidate", trigger.source .. "\nYour first hit on an enemy is on full Life.", false, "Champion: Intimidate", nil, nil, assumption)
 		elseif kind == "SacrificeMinionOnAttack" and selfCast
 			and main.skillTypes[SkillType.Attack] and main.skillTypes[SkillType.Projectile] and otherMinion then
 			emit("conditionSacrificeMinion", reason, true, "Do you keep minions for bow sacrifices?")
@@ -1242,8 +1247,7 @@ rotation("ruthlessSupportMode", "AVERAGE",
 		{ val = "MAX", label = "Count only Ruthless hits at their native reduced frequency" } },
 		reason = string.format("One Ruthless hit every %g attacks.", count, rate, facts.seconds, count) }
 end, true)
-Choices.bypassSkills = { ColdSnapBypassCD = "Cold Snap", ConcPathBypassCD = "Consecrated Path of Endurance", FlickerStrikeBypassCD = "Flicker Strike",
-	VigilantStrikeBypassCD = "Vigilant Strike" }
+Choices.bypassSkills = mechanics.bypassSkills
 for var, skillName in pairs(Choices.bypassSkills) do
 	rotation(var, false,
 		"The actual personal main " .. skillName .. " uses charges to skip its cooldown.",
@@ -1277,9 +1281,11 @@ for var, skillName in pairs(Choices.bypassSkills) do
 				actor.output[charge .. "ChargesDuration"] or 0
 			local converted = actor.modDB:Flag(nil, charge .. "ChargesConvertTo"
 				.. ({ Power = "Absorption", Frenzy = "Affliction", Endurance = "Brutal" })[charge] .. "Charges")
-			reason = reason .. string.format("\n%.3f %s Charges/s vs %.3f uses/s.\n", rate, charge, demand, math.max(0, maximum - minimum), duration)
+			-- One use per cooldown is free
+			demand = math.max(0, demand - 1 / out.Cooldown)
+			reason = reason .. string.format("\n%.3f %s Charges/s vs %.3f uses/s that need one.\n", rate, charge, demand)
 				.. table.concat(reasons[charge], "\n")
-			if maximum > minimum and not converted and not losses[charge] and demand > 0 and rate + 1e-8 >= demand
+			if maximum > minimum and not converted and not losses[charge] and rate + 1e-8 >= demand
 				and rate * math.min(duration, facts.seconds) >= 1 then
 				t_insert(allowed, { val = true, label = "Confirm continuous charge generation covers cooldown bypass" })
 				reason = reason .. "\nGeneration covers one charge per use."

@@ -66,7 +66,7 @@ local prose = {
 	},
 	heraldOfAgonyVirulenceStack = {
 		condition = "Zero only if nothing can Poison.",
-		explanation = "Zero Virulence if you cannot Poison.",
+		explanation = "Comes from how often you poison. If PoB cannot tell, enter the number on the buff.",
 		zero = "No enabled skill can Poison.",
 	},
 	heraldOfTheHivePressure = {
@@ -375,7 +375,9 @@ end
 -- PoB shows your damage while you attack, so for a boss count the charges at that
 -- time. Until one duration after a phase, part of that duration had no gains.
 -- PoB needs a whole number, so use the average rounded to the nearest charge.
-function Policy.Charges(rate, duration, cap, pace)
+-- `loseAll` is how often per second you lose every charge at once. You then have n
+-- again only when n gains arrive before the next loss.
+function Policy.Charges(rate, duration, cap, pace, loseAll)
 	local average, shares, up, steps = 0, { }, { [0] = 1 }, 50
 	local function kept(window, n) return (1 - math.exp(-rate * window)) ^ n end
 	for n = 1, cap do
@@ -388,6 +390,7 @@ function Policy.Charges(rate, duration, cap, pace)
 			end
 			up[n] = (up[n] + pace.phases * after) / (pace.phases + 1)
 		end
+		if loseAll then up[n] = up[n] * (rate / (rate + loseAll)) ^ n end
 	end
 	for n = 0, cap do
 		if n > 0 then average = average + up[n] end
@@ -398,6 +401,84 @@ function Policy.Charges(rate, duration, cap, pace)
 		rule = "charge-average", average = average, shares = shares, automatic = amount > 0,
 		description = string.format(prose.chargeAverage, 1 / rate, duration, average),
 	}
+end
+
+-- Every monster in a pack is a new target, so an effect from your hits only helps the
+-- later hits on the same monster. Returns the share of those hits that benefit.
+function Policy.MonsterShare(pace, rate)
+	if not pace.volleyTime or pace.speed <= 0 then return 1 end
+	local hits = m_max(1, pace.volleyTime * pace.speed)
+	local chance = m_min(1, rate / pace.speed)
+	if chance <= 0 then return 0, hits end
+	return 1 - (1 - (1 - chance) ^ hits) / (chance * hits), hits
+end
+
+-- Average charges of a skill that spends them: each use spends one with the given
+-- chance and then grants a random number, `gain` on average.
+function Policy.SpentCharges(gain, spend, cap)
+	local grants, left = { }, 1
+	local chance = math.exp(-gain)
+	for n = 0, cap - 1 do grants[n], left, chance = chance, left - chance, chance * gain / (n + 1) end
+	grants[cap] = m_max(0, left)
+	local shares = { [0] = 1 }
+	for _ = 1, 300 do
+		local after = { }
+		for held = 0, cap do
+			local share = shares[held] or 0
+			for used = 0, 1 do
+				local chanceUsed = used == 1 and spend or 1 - spend
+				local rest = m_max(0, held - used)
+				for n = 0, cap do
+					local total = m_min(cap, rest + n)
+					after[total] = (after[total] or 0) + share * chanceUsed * grants[n]
+				end
+			end
+		end
+		shares = after
+	end
+	local average = 0
+	for held = 1, cap do average = average + held * shares[held] end
+	return average
+end
+
+-- Average Rage of a build that spends it, from second to second in steady combat.
+-- spender.perSecond: Rage lost all the time. spender.uses and spender.share: each use
+-- sacrifices that share while you have 10 or more. spender.berserk: Berserk starts
+-- whenever it is ready and ends without Rage.
+-- https://poedb.tw/us/Rage_Vortex  https://poedb.tw/us/Berserk
+function Policy.SpentRage(rate, cap, minimum, spender)
+	local step, warmUp, length = 1 / data.misc.ServerTickRate, 60, 180
+	local rage, total, samples, berserk, ready, use = minimum, 0, 0, nil, 0, 0
+	for tick = 1, math.floor((warmUp + length) / step) do
+		local time = tick * step
+		local loss = spender.perSecond or 0
+		if spender.berserk then
+			if not berserk and time >= ready and rage >= spender.berserk.minimum then berserk = time end
+			if berserk then loss = loss + spender.berserk.loss * spender.berserk.growth ^ (time - berserk) end
+		end
+		rage = m_min(cap, rage + (rate - loss) * step)
+		if spender.share and time >= use then
+			use = time + 1 / spender.uses
+			if rage >= 10 then rage = rage * (1 - spender.share) end
+		end
+		if rage <= minimum then
+			rage = minimum
+			-- Its cooldown does not recover while Berserk is active
+			if berserk then berserk, ready = nil, time + spender.berserk.cooldown end
+		end
+		if time > warmUp then total, samples = total + rage, samples + 1 end
+	end
+	return total / samples
+end
+
+-- Virulence drops one at a time, after 533ms with none and 12.5ms sooner for each
+-- one you have, at least 33ms. PoeDb gives no number: https://poedb.tw/us/Herald_of_Agony
+-- These come from https://www.poewiki.net/wiki/Herald_of_Agony
+function Policy.Virulence(rate, cap, slower)
+	for count = 0, cap - 1 do
+		if rate * m_max(33, 533 - 12.5 * count) / 1000 * slower < 1 then return count end
+	end
+	return cap
 end
 
 -- You gain one Intensity per cast and lose one every 0.5 seconds while moving,
@@ -1156,6 +1237,31 @@ end)
 define("heraldOfAgonyVirulenceStack", prose.heraldOfAgonyVirulenceStack.condition, prose.heraldOfAgonyVirulenceStack.explanation, function(facts)
 	if facts.Find("HeraldOfAgony") and noApplyingHit(facts, function(out) return (out.PoisonDPS or 0) > 0 and (out.PoisonChance or 0) > 0 end) then
 		return zero(prose.heraldOfAgonyVirulenceStack.zero)
+	end
+	local herald = facts.Find("HeraldOfAgony")
+	local poison, poisoner = herald and facts.Ailment("Poison"), facts.context.mainSkill
+	if herald and not poison and not facts.MainHit() then
+		-- The Agony Crawler needs your own poisons, so count your skill that poisons most often
+		for _, skill in ipairs(facts.Active()) do
+			local probe = not skill.minion and skill.skillFlags.hit and not skill.skillTypes[SkillType.Vaal] and facts.Probe(skill)
+			local rate = probe and M.AilmentRate(facts.env, probe.player.output, Policy.RawHitRate(probe.player.output), "Poison") or 0
+			if rate > (poison and poison.rate or 0) then poison, poisoner = { rate = rate }, skill end
+		end
+	end
+	local cap = facts.env.player.modDB:Sum("BASE", nil, "Multiplier:VirulenceStacksMax")
+	if not poison or cap <= 0 then return end
+	local slower = 1
+	for _, line in ipairs(facts.Lines()) do
+		local percent, direction = line.text:match("^you lose virulence ([%d%.]+)%% (%a+)$")
+		if percent then slower = slower * (direction == "slower" and 1 / m_max(0.01, 1 - percent / 100) or 1 / (1 + percent / 100)) end
+	end
+	-- Virulence rises within a second or two, so travel time matters more than the start
+	local rate = poison.rate * facts.context.pace.fighting * (facts.context.pace.perHit or 1)
+	local amount = Policy.Virulence(rate, cap, slower)
+	if amount > 0 then
+		return { amount = amount, reason = string.format("%s poisons about %.1f times per second. That keeps about %d Virulence, maximum %d.",
+			poisoner.activeEffect.grantedEffect.name, rate, amount, cap),
+			assumption = Policy.Scenario("You keep poisoning enemies.") }
 	end
 end)
 define("heraldOfTheHivePressure", prose.heraldOfTheHivePressure.condition, prose.heraldOfTheHivePressure.explanation, function(facts)

@@ -30,8 +30,10 @@ local function omission(row, set)
 	if row.saved then return "Saved setup", "The saved setup leaves this out. Update setup checks it against the current build." end
 	if row.noKills then return "Needs a kill", "Boss fight assumes no kills, so this on-kill effect is off." end
 	if info and info.ask then return "Needs confirmation", "Your scan preferences require confirmation before using estimates." end
-	if row.var == "buffFortification" and row.sources[1] and row.sources[1].trigger == "Linked to Fortify Support" then
-		return "Uptime unknown", "The link can grant Fortification. PoB cannot tell how many stacks you keep between hits."
+	if row.var == "buffFortification" and #row.sources > 0 then
+		-- https://poedb.tw/us/Fortify  https://poedb.tw/us/Overheat_Support
+		if row.spentBy then return "Spent by Overheat", fmt("%s uses up your Fortification with Overheat. Enter how much you keep between uses.", row.spentBy) end
+		return "How much do you keep?", "Harder hits give more Fortification, but the game does not say how much. Enter the number you see on the buff in game."
 	end
 	if calc and calc.resource then
 		if calc.paidByShield then return "Mana cost uncertain", "Energy Shield can pay this cost, so the mana spent is uncertain." end
@@ -40,6 +42,9 @@ local function omission(row, set)
 	end
 	if calc and calc.cooldown and calc.window and calc.cooldown > calc.window then
 		return "Long cooldown", fmt("The %ss cooldown exceeds the %gs window for regular use.", number(calc.cooldown), calc.window)
+	end
+	if calc and calc.monsterHits then
+		return "Monsters die too fast", fmt("A monster only takes about %.1f of your hits, so this effect comes too late to help.", calc.monsterHits)
 	end
 	if calc and calc.consumes then return "Charges can be spent", "Your build can spend or lose these charges. Confirm the number you keep." end
 	if calc and calc.spending then return "Rage can be spent", "Your build can spend Rage. Confirm the amount you keep." end
@@ -120,6 +125,9 @@ local function explainEstimate(row, line)
 		local start = calc.minimum > 0 and (number(calc.minimum) .. " + ") or ""
 		if calc.fullAfter then
 			line(fmt("Gains %s Rage/s. Full after about %gs of attacking.", number(calc.rate), calc.fullAfter))
+			return
+		elseif calc.average then
+			line(fmt("Gains %s Rage/s. About %s on average while you attack.", number(calc.rate), number(calc.average)))
 			return
 		elseif calc.regen == 0 and calc.perHit > 0 then
 			line(fmt("%s%s Rage x %s gains/s x %gs = %s Rage.", start, number(calc.perHit), number(math.min(calc.hits, 1 / calc.interval)), calc.seconds, number(total)))

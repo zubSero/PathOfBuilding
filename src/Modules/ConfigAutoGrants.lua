@@ -41,8 +41,8 @@ local selfEffects = {
 	{ "phasing", "buffPhasing", "Phasing" },
 	{ "tailwind", "buffTailwind", "Tailwind" },
 	{ "elusive", "buffElusive", "Elusive", 4 }, -- https://poedb.tw/us/Elusive
-	{ "fortify", "buffFortification", "Fortification", ask = "The damage of your hits decides how much Fortification you get." },
 }
+local fortification = { "fortify", "buffFortification", "Fortification" }
 local charges = { power = "Power", frenzy = "Frenzy", endurance = "Endurance" }
 
 -- The same effects as a stat of a skill or Support Gem. The value is the chance.
@@ -86,6 +86,7 @@ local triggers = {
 	{ "when you hit an enemy", "hit" },
 	{ "when you hit a unique enemy", "hit", "against unique enemies" },
 	{ "when you hit a rare or unique enemy", "hit", "against rare or unique enemies" },
+	{ "when you hit your marked enemy", "hit", "against marked enemy" },
 	{ "when you hit a (%a+) enemy", "hit", "against %1 enemies" },
 	{ "on hit", "hit" },
 	{ "on block", "block" },
@@ -133,7 +134,9 @@ local function parse(text)
 		clauses[1], rest = opening, body
 	end
 	opening = text:match("^%a+ ring slot: ")
-	if opening then rest = text:sub(#opening + 1) end
+	if opening then
+		grant.slot, rest = opening:match("^left") and "Ring 1" or "Ring 2", text:sub(#opening + 1)
+	end
 	rest = rest:gsub("^also ", ""):gsub("^permanently ", function() grant.duration = math.huge return "" end)
 		:gsub("enemies you hit that are on full life", "enemies on hit against enemies that are on full life")
 		:gsub("^blind (%a+) enemies on hit", "blind enemies on hit against %1 enemies"):gsub("^attacks with this weapon ", "attacks ")
@@ -202,8 +205,11 @@ local function parse(text)
 					lead = first and rest:sub(1, first - 1)
 				end
 				if lead and (lead == "" or lead:match("^inflicts? [upto ]*%d* ?$") or lead:match("^creates? $")
-					or lead:match("^covers? [%a ]*$") or lead:match("^gains? $") or lead == "grant ") then
+					or lead:match("^covers? [%a ]-enemies $") or lead:match("^gains? $") or lead == "grant ") then
 					t_insert(grant.effects, effect)
+					-- "Cover Full Life Enemies in Ash" only works on some enemies
+					local who = lead:match("^covers? (.+) enemies $")
+					if who then t_insert(clauses, who == "full life" and "against enemies that are on full life" or "against " .. who .. " enemies") end
 					tail = m_max(tail or 0, last)
 				end
 			end
@@ -353,9 +359,31 @@ function Grants.Rate(context, grant)
 	return rate and rate * grant.chance / 100, ask, event == "time" or event == "warcry"
 end
 
+-- The game does not tell how much Fortification a hit gives, so every source is a question.
+-- https://poedb.tw/us/Fortify
+function Grants.FortifySources(env, lines)
+	local melee, using, sources = false, { }, { }
+	for _, skill in ipairs(model.ActiveSkills(env)) do
+		if model.Personal(skill) then
+			using[skill.activeEffect.grantedEffect.name:lower()] = true
+			melee = melee or skill.skillTypes[SkillType.Melee] or false
+		end
+	end
+	for _, line in ipairs(lines) do
+		local text = model.NormalizeLine(line.text)
+		-- "Hits with Cleave Fortify" names the skill it needs
+		local named = text:match("in radius, hits with (.-) fortify")
+		if named and using[named] or not named and melee and text:find("%f[%w]fortify%f[^%w]") and not text:find("supported by", 1, true)
+			or text:find("gain %d+ fortification") then
+			t_insert(sources, { line = line, kill = text:find(" kill", 1, true) ~= nil })
+		end
+	end
+	return sources
+end
+
 -- One proposal per effect, from all of its sources together.
 function Grants.Detect(context)
-	local found, order = { }, { }
+	local found, order, native = { }, { }, { }
 	local function add(var, effect, source, rate, duration, ask, steady)
 		if not context.options[var] or context.derived and context.derived[var] then return end
 		local entry = found[var]
@@ -364,7 +392,6 @@ function Grants.Detect(context)
 			found[var] = entry
 			t_insert(order, var)
 		end
-		ask = ask or effect.ask
 		if ask or not rate or not duration then
 			t_insert(entry.questions, source .. "\n" .. (ask or "PoB can't tell how long this lasts."))
 		elseif rate > 0 then
@@ -379,11 +406,13 @@ function Grants.Detect(context)
 	for _, line in ipairs(lines) do
 		for part in (StripEscapes(line.text) .. "\n"):gmatch("([^\n]+)\n") do
 			local grant = Grants.Parse(model.NormalizeLine(part))
-			if grant and grant.effects[1] then
+			if grant and grant.effects[1] and (not grant.slot or grant.slot == line.location) then
 				local rate, ask, steady = Grants.Rate(context, grant)
 				if rate or ask then
 					for _, effect in ipairs(grant.effects) do
 						local source = line.source .. "\n" .. part
+						-- PoB turns some of these on by itself, such as Onslaught after a kill
+						for _, mod in ipairs(line.mods or { }) do if mod.name:match("^Condition:") then native[effect[2]] = true end end
 						-- "Minions created Recently" keep the effect for as long as they count as recent
 						local duration = grant.duration or effect[4] or grant.clause == "created recently" and policy.recentWindow
 							or grant.event == "hit" and effect[2]:match("^conditionEnemy") and 1
@@ -397,6 +426,10 @@ function Grants.Detect(context)
 				end
 			end
 		end
+	end
+	for _, source in ipairs(Grants.FortifySources(context.env, lines)) do
+		add("buffFortification", fortification, source.line.source .. "\n" .. source.line.text, nil, nil, source.kill and not context.mapping
+			and "Needs a kill, and a boss may have nothing else to kill." or "How much Fortification do you keep?")
 	end
 	for _, line in ipairs(lines) do
 		local text = model.NormalizeLine(line.text)
@@ -421,7 +454,10 @@ function Grants.Detect(context)
 						rate, ask = Grants.Rate(context, { event = "hit", chance = chance, effects = { }, actor = skill.minion and "minion" or "player" })
 					else
 						local probe = context.probeSkill(skill)
-						if probe and skill.minion and probe.minion then
+						if skill.activeEffect.grantedEffect.id == "AnimateGuardiansWeapon" and not context.mapping then
+							-- https://poedb.tw/us/Animate_Guardians_Weapon
+							ask = "Your Animated Guardian only gets these weapons from kills."
+						elseif probe and skill.minion and probe.minion then
 							rate = policy.RawHitRate(probe.minion.output) * m_max(1, probe.player.output.ActiveMinionLimit or 1) * m_min(100, chance) / 100
 						else
 							ask = "Only while " .. name .. " keeps hitting the enemy."
@@ -437,15 +473,19 @@ function Grants.Detect(context)
 		local effect, cap = entry.effect, entry.effect[5]
 		if entry.rate > 0 and cap then
 			-- Every application has its own duration, so the average number is rate times duration
+			local hits = context.mapping and select(2, policy.MonsterShare(context.pace, entry.rate))
+			-- Each monster starts without any, and gains them evenly until it dies
+			if hits then entry.expected = m_min(entry.expected, entry.rate / context.pace.speed * (hits - 1) / 2) end
 			local amount = m_min(cap, math.floor(entry.expected + 0.5))
 			local assumption = policy.Scenario("You keep hitting the enemy.")
 			assumption.automatic = amount >= 1
+			if hits and amount < 1 then assumption.calculation = { monsterHits = hits } end
 			context.suggest(var, table.concat(entry.sources, "\n") .. string.format("\n%.2f applications per second, about %.1f on average, maximum %d.",
 				entry.rate, m_min(cap, entry.expected), cap), amount < 1, effect[3] .. ": " .. m_max(1, amount), m_max(1, amount), nil, assumption)
 		elseif entry.rate > 0 then
 			local assumption = policy.Refresh(context.settings, entry.rate, entry.expected / entry.rate, context.seconds)
 			assumption.uptime = m_max(entry.steady, 1 - math.exp(-entry.expected))
-			assumption.automatic = assumption.automatic or entry.steady == 1
+			assumption.automatic = assumption.automatic or not native[var] and assumption.uptime >= 0.8
 			context.suggest(var, table.concat(entry.sources, "\n") .. string.format("\nActive about %.0f%% of the time.", assumption.uptime * 100),
 				not assumption.automatic, effect[3], nil, nil, assumption)
 		end
