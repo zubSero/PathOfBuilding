@@ -852,7 +852,6 @@ function ConfigTabClass:ConfigTab(build)
 		self:UpdateCustomModsControls()
 	end
 
-	self:ResetUndo()
 	return self
 end
 
