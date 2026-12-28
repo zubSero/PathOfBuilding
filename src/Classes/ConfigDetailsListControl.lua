@@ -11,10 +11,10 @@ local gold, green, amber, muted = "^xE9C686", "^x87DAC2", "^xEDBE74", "^xB3BABF"
 local groups = {
 	{ key = "outdated", label = "Out of date", colour = amber },
 	{ key = "edited", label = "Your edits", colour = gold, compact = true, hint = "Kept when the setup updates" },
-	{ key = "changed", label = "Adjusted to your build", colour = green },
-	{ key = "omitted", label = "Not counted", colour = muted, compact = true, note = true, hint = "Set in your manual setup" },
-	{ key = "unused", label = "Not used by your build now", colour = muted, compact = true, folded = true },
-	{ key = "same", label = "Checked, no change", colour = muted, compact = true, folded = true },
+	{ key = "changed", label = "Set by Auto-configure", colour = green, hint = "Your manual setup  >  this setup" },
+	{ key = "omitted", label = "Not counted in your stats", colour = muted, compact = true, note = true, hint = "Your manual setup  >  this setup" },
+	{ key = "unused", label = "Your build does not use these", colour = muted, compact = true, folded = true },
+	{ key = "same", label = "Same as your manual setup", colour = muted, compact = true, folded = true },
 }
 local headerHeight, compactHeight, rowHeight = 30, 24, 44
 

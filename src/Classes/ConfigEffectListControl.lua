@@ -33,6 +33,26 @@ local icons = {
 	minionsConditionLowLife = "IgnorePain", minionsConditionLeechingEnergyShield = "liferegentoenergyshield",
 }
 
+-- Settings without an icon of their own share one with their subject.
+local subjects = {
+	{ "Crit", "MeleeCriticalStrikesNotable" }, { "Block", "GenericBlockNotable1" }, { "Suppressed", "SpellSupressionNotable1" },
+	{ "Killed", "HiredKiller2" }, { "BeenHit", "AntiStunNotable" }, { "LowLife", "LifeRegenerationLowlifeBonusNotable" },
+	{ "Focused", "CombatFocusNotable" }, { "Corpse", "CorpsesNotable" }, { "Warcr", "IncreasedWarcryNotable" }, { "Banner", "BannersNotable" },
+	{ "Taunt", "Champion/AnETaunt" }, { "Intimidate", "Champion/AnETaunt" }, { "Wither", "Occultist/WitheringPresence" }, { "Brand", "BrandDmgNotable" },
+	{ "Mine", "MineAreaOfEffectNotable" }, { "Golem", "GolemsNotable" }, { "Totem", "RangedTotemOffensive" }, { "[mM]inion", "Necromancer/GenericMinionNotable" },
+	{ "Mana", "ManaNotable" }, { "Movement", "MovementSpeedandEvasionPassive" }, { "Shocked", "Elementalist/ShockSpecialisation" },
+	{ "Chill", "ChillThemedNotable" }, { "Ignite", "IgniteAshNotable" }, { "Poison", "AttackPoisonNotable" }, { "Impale", "TwoHandedweaponImpalesNotable" },
+}
+local function iconOf(var)
+	if icons[var] == nil then
+		icons[var] = "ElementalDominion2"
+		for _, subject in ipairs(subjects) do
+			if var:find(subject[1]) then icons[var] = subject[2] break end
+		end
+	end
+	return icons[var]
+end
+
 local function art(tree, name, x, y, size)
 	local set = tree.spriteMap and tree.spriteMap["Art/2DArt/SkillIcons/passives/" .. name .. ".png"]
 	local sprite = set and (set.notableActive or set.keystoneActive or set.normalActive)
@@ -42,13 +62,15 @@ local function art(tree, name, x, y, size)
 	end
 end
 
-local function text(x, y, size, label, width)
+-- The tail stays visible when the label is too long
+local function text(x, y, size, label, width, tail)
 	SetDrawColor(1, 1, 1)
-	if DrawStringWidth(size, "VAR", label) > width then
-		local last = DrawStringCursorIndex(size, "VAR", label, width - DrawStringWidth(size, "VAR", "..."), 0)
+	tail = tail or ""
+	if DrawStringWidth(size, "VAR", label .. tail) > width then
+		local last = DrawStringCursorIndex(size, "VAR", label, width - DrawStringWidth(size, "VAR", "..." .. tail), 0)
 		label = label:sub(1, last - 1) .. "..."
 	end
-	DrawString(x, y, "LEFT", size, "VAR", label)
+	DrawString(x, y, "LEFT", size, "VAR", label .. tail)
 end
 
 local function drawEffect(tree, x, y, w, h, row, hover, action)
@@ -62,28 +84,28 @@ local function drawEffect(tree, x, y, w, h, row, hover, action)
 	local ix, iy = x + 12, y + m_floor((h - icon) / 2)
 	SetDrawColor(row.active and "^x937D55" or "^x4B4C4D")
 	DrawImage(nil, ix - 1, iy - 1, icon + 2, icon + 2)
-	art(tree, icons[row.var] or "ElementalDominion2", ix, iy, icon)
+	art(tree, iconOf(row.var), ix, iy, icon)
 	local left, right = ix + icon + 12, x + w - 14
 	local width = right - left
-	local value = row.value .. (row.percent and " effect" or "")
+	local value = row.value
 	local valueWidth = DrawStringWidth(18, "VAR", value)
-	text(left, top + 8, 18, "^7" .. row.name, width - valueWidth - 10)
+	text(left, top + 8, 18, "^7" .. row.title, width - valueWidth - 10)
 	DrawString(right, top + 8, "RIGHT_X", 18, "VAR", tint .. value)
-	-- The gain replaces the basis, which stays in the tooltip. An edit or warning remains.
-	-- An effect that is left out shows what you miss.
-	local label, gain = row.badge, row.gain
-	if gain then
-		label = (label ~= "" and label ~= "Estimated" and label .. "   " or "") .. (row.active and "^x87DAC2" .. gain or "^xE9C686" .. effectTooltip.Missed(row))
-	end
+	-- Every card uses the same places: what it is and its value, where it comes
+	-- from and how sure that is, why it counts or not and what it is worth.
+	local label = row.gain and (row.active and "^x87DAC2" .. row.gain or "^xE9C686" .. effectTooltip.Missed(row))
+		or row.active and (row.small and "^xAAAFB3Under 0.5% damage and EHP" or row.unmeasured and "^xAAAFB3Gain not measured") or ""
 	local labelWidth = DrawStringWidth(14, "VAR", label)
-	local sourceWidth = width - (row.meter and 76 or 0)
+	local meter = row.meter and 76 or 0
+	if row.badge ~= "" then DrawString(right - meter, top + 32, "RIGHT_X", 14, "VAR", (row.attention and "^xEDBE74" or "^xB6C5CE") .. row.badge) end
+	local sourceWidth = width - meter - (row.badge ~= "" and DrawStringWidth(14, "VAR", row.badge) + 10 or 0)
 	local icon = sourceWidth >= 148 and row.sources[1] and effectTooltip.DrawIcon(row.sources[1], left, top + 30, 16)
 	local offset = icon and 21 or 0
 	local link = action == "source"
-	text(left + offset, top + 30, 16, (link and "^xFFE1A8" or "^xD7C8B3") .. row.source, sourceWidth - offset)
+	text(left + offset, top + 30, 16, (link and "^xFFE1A8" or "^xD7C8B3") .. row.source, sourceWidth - offset, row.more)
 	if link then
 		SetDrawColor("^xD7B57A")
-		DrawImage(nil, left + offset, top + 46, row.linkWidth - offset, 1)
+		DrawImage(nil, left + offset, top + 46, m_min(row.linkWidth, sourceWidth) - offset, 1)
 	end
 	local triggerWidth = width - labelWidth - 8
 	if row.killToggle then
@@ -96,11 +118,11 @@ local function drawEffect(tree, x, y, w, h, row, hover, action)
 			SetDrawColor(colour)
 			main:DrawCheckMark(left + 7, top + 57, 11)
 		end
-		text(left + 19, top + 50, 14, colour .. "Killed Recently", triggerWidth - 19)
+		text(left + 19, top + 50, 14, colour .. "You've Killed Recently", triggerWidth - 19)
 	else
 		text(left, top + 50, 14, "^xAAAFB3" .. row.trigger, triggerWidth)
 	end
-	DrawString(right, top + 50, "RIGHT_X", 14, "VAR", (row.attention and "^xEDBE74" or "^xB6C5CE") .. label)
+	DrawString(right, top + 50, "RIGHT_X", 14, "VAR", label)
 	if row.meter then
 		local steps = row.maximum <= 10 and row.maximum or 1
 		local size = m_floor(64 / steps)
@@ -151,7 +173,7 @@ function EffectList:Layout(width, height)
 		row.x, row.width = cell * row.column, cell - 10
 		row.meter = row.amount and row.maximum and row.maximum > 0 and not row.percent
 		if row.link or #row.targets > 1 then
-			row.linkWidth = m_min(row.width - 80 - (row.meter and 76 or 0), 21 + DrawStringWidth(16, "VAR", row.source))
+			row.linkWidth = m_min(row.width - 80 - (row.meter and 76 or 0), 21 + DrawStringWidth(16, "VAR", row.source .. row.more))
 		end
 		if self.reveal == row.var then bar:ScrollIntoView(row.y, row.height) end
 	end
@@ -171,7 +193,7 @@ function EffectList:GetHoverIndex()
 		if cx >= row.x and cx < row.x + row.width and cy >= row.y and cy < row.y + row.height then
 			local dx, dy = cx - row.x - 66, cy - row.y - m_floor((row.height - 74) / 2)
 			if dx >= 0 and dy >= 28 and dy < 48 and row.linkWidth and dx < row.linkWidth then return index, "source" end
-			if dx >= 0 and dy >= 48 and dy < 66 and row.killToggle and dx < 21 + DrawStringWidth(14, "VAR", "Killed Recently") then
+			if dx >= 0 and dy >= 48 and dy < 66 and row.killToggle and dx < 21 + DrawStringWidth(14, "VAR", "You've Killed Recently") then
 				return index, "kills"
 			end
 			return index
@@ -185,12 +207,12 @@ function EffectList:Draw(viewPort, noTooltip)
 	local hover, action = self:GetHoverIndex()
 	SetViewport(x, y, self.contentWidth, self.height)
 	for _, group in ipairs(self.groups) do
-		local label = (group.active and "Included" or "Not counted") .. "   " .. group.size
+		local label = (group.active and "Counted in your stats" or "Not counted in your stats") .. "   " .. group.size
 		local w = DrawStringWidth(18, "VAR", label)
 		text(0, group.y - top + 3, 18, (group.active and "^x87DAC2" or "^xB3BABF") .. label, self.contentWidth)
 		local right = self.contentWidth
-		local hint = group == self.groups[1] and "Hover for details. Click to inspect or edit."
-			or not group.active and "Not in your numbers. Turn one on if you keep it active."
+		local hint = group == self.groups[1] and group.active and "Hover a card to see why. Click it to check or change it."
+			or not group.active and "Is one of these active in your fights? Click it to count it."
 		if hint and right > w + DrawStringWidth(14, "VAR", hint) + 32 then
 			DrawString(right, group.y - top + 5, "RIGHT_X", 14, "VAR", "^xB3B3B3" .. hint)
 			right = right - DrawStringWidth(14, "VAR", hint) - 12

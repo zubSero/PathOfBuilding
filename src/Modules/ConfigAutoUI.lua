@@ -722,23 +722,32 @@ function M.OpenPace(config, set, summary)
 	main:OpenPopup(width + 40, height + 74, (set.autoActivity == "maps" and "Mapping" or "Boss fight") .. " calculation", controls, nil, nil, "close")
 end
 
--- Settings are phrased as questions in the full form. Use the name and the
--- short reason from the overview when the effect has a card there.
-local questions = { "^Are you always on ", "^Are you ", "^Do you have an? ", "^Do you have ", "^Do you use ", "^Have you ", "^# of " }
+-- Use the name and the short reason from the overview when the effect has a
+-- card there.
 local function describeRow(config, row)
 	-- For a skipped setting, the open question says more than its source.
 	local question = row.status == "Left out" and (row.reason .. "\n"):match("([^\n]*%?)\n")
 	row.note = question or row.reason and row.reason:match("^[^\n]*"):gsub("^No source found for this setting%.$", "No source found") or ""
 	for _, effect in ipairs(config.setupView.controls.effects.list) do
 		if effect.var == row.var then
-			row.name = effect.name
-			if row.status == "Left out" and not effect.active then row.note = effect.trigger end
+			row.name = effect.title
+			if row.status == "Left out" and not effect.active then
+				row.note = effect.trigger
+			elseif row.status ~= "Left out" and effect.active and effect.trigger ~= "" then
+				row.note = effect.source .. effect.more .. ". " .. effect.trigger
+			end
 			return
 		end
 	end
-	local name = row.label:gsub("^Is the enemy ", "Enemy "):gsub("^Is (.+) active$", "%1")
-	for _, question in ipairs(questions) do name = name:gsub(question, "") end
-	row.name = name:sub(1, 1):upper() .. name:sub(2)
+	-- The name of a source does not say why the setting is left out
+	if row.status == "Left out" and not question and row.reason then
+		if row.reason:find("A monster only takes", 1, true) then
+			row.note = "Monsters die before it helps"
+		elseif row.note:match("^%a[%a ]*%d*: ") then
+			row.note = "PoB can't tell. Is it active in your fights?"
+		end
+	end
+	row.name = require("Modules.ConfigAutoSources").SettingName(row.label)
 end
 
 function M.OpenDetails(config)
@@ -821,7 +830,7 @@ function M.OpenDetails(config)
 		return a.label < b.label
 	end)
 	local count = 0
-	for _, row in ipairs(rows) do if row.changed and not row.unused then count = count + 1 end end
+	for _, row in ipairs(rows) do if row.changed then count = count + 1 end end
 	-- The calculation sits beside the settings when the screen has room for both.
 	local summary = state and state.summary
 	local screenW, screenH = main.screenW or 720, main.screenH or 600
@@ -833,7 +842,7 @@ function M.OpenDetails(config)
 	local listWidth = wide and m_min(620, screenW - 784) or m_min(700, screenW - 56)
 	local width = listWidth + (wide and chartWidth + 68 or 40)
 	controls.title = new("LabelControl"):LabelControl(anchor, { 20, 24, 0, 24 }, not set and "^7No setup yet"
-		or "^7" .. (count == 0 and "Same as your manual setup" or count == 1 and "1 setting differs from Manual" or count .. " settings differ from Manual"))
+		or "^7" .. (count == 0 and "Same as your manual setup" or count == 1 and "1 setting differs from your manual setup" or count .. " settings differ from your manual setup"))
 	controls.intro = new("LabelControl"):LabelControl(anchor, { 20, 52, 0, 14 }, not set and "Choose Mapping or Boss fight to create a separate setup."
 		or not summary and colorCodes.WARNING .. "Scan failed. Your saved setup is unchanged. Try Update setup."
 		or state.outdated and colorCodes.WARNING .. "A fresh scan found changes. Use Update setup to keep your edits."
@@ -842,7 +851,7 @@ function M.OpenDetails(config)
 	controls.list = new("ConfigDetailsListControl"):ConfigDetailsListControl(anchor, { 20, 82, listWidth, 0 }, rows, function(tooltip, row)
 		M.AddWrappedTooltip(tooltip, row.label, 16, 480)
 		if row.manual and row.manual ~= row.value then
-			M.AddWrappedTooltip(tooltip, "Manual   " .. row.manual .. "      Now   " .. row.value, 14, 480)
+			M.AddWrappedTooltip(tooltip, "Your manual setup: " .. row.manual .. "      This setup: " .. row.value, 14, 480)
 		end
 		tooltip:AddSeparator(6)
 		M.AddWrappedTooltip(tooltip, row.reason, 14, 480)

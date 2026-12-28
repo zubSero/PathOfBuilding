@@ -15,6 +15,64 @@ local function words(id)
 	return (id:gsub("(%l)(%u)", "%1 %2"))
 end
 
+-- What each ailment does to the enemy, so a percentage explains itself.
+-- https://poedb.tw/us/Shock  https://poedb.tw/us/Chill  https://poedb.tw/us/Scorch
+-- https://poedb.tw/us/Brittle  https://poedb.tw/us/Sap
+local ailmentTexts = {
+	Shock = { "Enemy Shocked", "Takes +%g%% damage" },
+	Chill = { "Enemy Chilled", "%g%% slower" },
+	Scorch = { "Enemy Scorched", "-%g%% Resistances" },
+	Brittle = { "Enemy Brittle", "+%g%% base crit chance" },
+	Sap = { "Enemy Sapped", "Deals %g%% less damage" },
+	Bleed = { "Enemy Bleeding" }, Poison = { "Enemy Poisoned" }, Ignite = { "Enemy Ignited" }, Freeze = { "Enemy Frozen" },
+	["Fire Exposure"] = { "Enemy Fire Exposure" }, ["Cold Exposure"] = { "Enemy Cold Exposure" }, ["Lightning Exposure"] = { "Enemy Lightning Exposure" },
+}
+
+-- Settings are phrased as questions. A name without "you" or "enemy" does not
+-- say who it is about: "Hit Recently" can be read both ways.
+local questions = {
+	{ "^Have your [mM]inions been (.+)$", "Your Minions were " }, { "^Impaled (.+)$", "You've Impaled " }, { "^Is Banner (.+)$", "Banner " },
+	{ "^Have you been (.+)$", "You've been " }, { "^Have you (.+)$", "You've " }, { "^Have your (.+)$", "Your " },
+	{ "^Are you always on (.+)$", "You're on " }, { "^Are you (.+)$", "You're " }, { "^Do you always (.+)$", "You always " },
+	{ "^Is the enemy (.+)$", "Enemy " }, { "^Is enemy (.+)$", "Enemy " }, { "^Is (.+) active$" },
+	{ "^Are your [mM]inions always on (.+)$", "Minions on " }, { "^Are your [mM]inions (.+)$", "Minions " },
+	{ "^Do your [mM]inions have (.+)$", "Minion " }, { "^Do your [mM]inions use (.+)$", "Minion " },
+	{ "^Do you use (.+)$" }, { "^Do you have an? (.+)$" }, { "^Do you have (.+)$" },
+}
+function M.SettingName(label)
+	local name = StripEscapes(label):gsub("%s+", " "):gsub("^# of times you have ", "Times you've "):gsub("^# of times ", "Times "):gsub("^# of ", "")
+		:gsub("[?: ]+$", ""):gsub(" %(if not maximum%)", "")
+	for _, question in ipairs(questions) do
+		local rest = name:match(question[1])
+		if rest then return ((question[2] or "") .. rest):gsub("^%l", string.upper) .. "", true end
+	end
+	return (name:gsub("^%l", string.upper))
+end
+
+-- "CritRecently" becomes "If you've Crit Recently", in the words of its setting.
+local special = { UsingFlask = "While a Flask is active", RareOrUnique = "Against Rare or Unique enemies", ChampionIntimidate = "Your hits on full Life enemies",
+	Fortified = "While you have Fortification" }
+local function when(condition, negated)
+	local affected = condition:match("^AffectedBy(.+)$")
+	local option = model.optionsByName["condition" .. condition]
+	local label = option and StripEscapes(option.label):gsub("[?: ]+$", "")
+	if negated then
+		if condition == "UsingFlask" then return "While no Flask is active" end
+		return "Not while: " .. (affected and "affected by " .. words(affected) or label and label:gsub("^%a+ you ", "") or words(condition))
+	end
+	if special[condition] then return special[condition] end
+	if affected then return "While affected by " .. words(affected) end
+	if label then
+		local rest = label:match("^Have you (.+)$")
+		if rest then return "If you've " .. rest end
+		rest = label:match("^Are you (.+)$")
+		if rest then return "While you're " .. rest:gsub("^always ", "") end
+		rest = label:match("^Do you have (.+)$")
+		if rest then return "While you have " .. rest end
+	end
+	return (condition:match("Recently$") and "If " or "While ") .. words(condition)
+end
+
 local function sourceName(build, source)
 	if type(source) ~= "string" or source == "" or source == "Base" or source == "Config" then return end
 	local item = build.itemsTab.items[tonumber(source:match("^Item:(%d+)"))]
@@ -121,19 +179,25 @@ end
 
 local function modifierSources(build, row, db, stat, trigger)
 	for _, mod in ipairs(db.mods[stat] or { }) do
-		local when, condition
+		local text, condition
+		local idle = false
+		if stat:match("ExposureChance$") and type(mod.value) == "number" and mod.value < 100 then text = mod.value .. "% chance when you hit" end
 		for _, tag in ipairs(mod) do
 			if tag.type == "Condition" and tag.var and tag.var ~= "Combat" and tag.var ~= "Effective" then
+				idle = not db:GetCondition(tag.var) == not tag.neg
 				condition = not tag.neg and tag.var
-				when = condition == "KilledRecently" and "After a kill" or (tag.neg and "Without " or "") .. words(tag.var)
+				text = condition == "KilledRecently" and "After a kill" or when(tag.var, tag.neg)
 				break
 			end
 		end
 		-- A Nightblade link is shown next to its supported skill below.
 		local name = mod.source ~= "Skill:SupportNightblade" and sourceName(build, mod.source)
-		local source = add(row, name, when or trigger, condition, mod.sourceSlot)
+		local source = add(row, name, text or trigger, condition, mod.sourceSlot)
 		if source then
 			source.id, source.stat = mod.source, stat
+			-- One modifier that works is enough
+			source.idle = idle and source.idle ~= false
+			source.minimum = stat:match("^Minimum") or stat:match("ChargesMin$")
 			if stat == row.name .. "Override" and mod.type == "BASE" and type(mod.value) == "number" then
 				source.detail = string.format("Applies %g%% %s.", mod.value, row.name)
 			end
@@ -156,22 +220,22 @@ local function stackSources(build, env, rows, lines)
 			source = add(rows["use" .. kind .. "Charges"], line.name, (chance < 100 and chance .. "% chance " or "") .. trigger,
 				trigger == "on kill" and "KilledRecently" or nil, line.location, line.text)
 		elseif amount then
-			source = add(rage, line.name, "+" .. amount .. " on " .. qualifier, nil, line.location, line.text)
+			source = add(rage, line.name, "+" .. amount .. " Rage on " .. qualifier, nil, line.location, line.text)
 		end
 		if source then source.nodeId, source.itemId = line.nodeId, line.itemId end
 	end
 	for _, found in ipairs(grants.FortifySources(env, lines)) do
 		local line = found.line
-		local source = add(rows.buffFortification, line.name, found.kill and "After a kill" or "On hit", found.kill and "KilledRecently" or nil, line.location, line.text)
+		local source = add(rows.buffFortification, line.name, found.kill and "After a kill" or "When you hit", found.kill and "KilledRecently" or nil, line.location, line.text)
 		source.nodeId, source.itemId = line.nodeId, line.itemId
 	end
 	if #rage.sources == 0 then modifierSources(build, rage, db, "Condition:CanGainRage") end
-	modifierSources(build, rage, db, "RageRegen", "Regeneration")
-	modifierSources(build, rage, db, "MinimumRage", "Minimum")
+	modifierSources(build, rage, db, "RageRegen", "Regenerates Rage")
+	modifierSources(build, rage, db, "MinimumRage", "Sets a minimum amount")
 	for _, kind in ipairs(model.Policy.chargeTypes) do
 		local stat = kind .. "Charges"
 		local row = rows["use" .. stat]
-		modifierSources(build, row, db, stat .. "Min", "Minimum")
+		modifierSources(build, row, db, stat .. "Min", "Sets a minimum amount")
 		if (output[stat .. "Min"] or 0) > 0 then row.minimum = output[stat .. "Min"] end
 		for _, mod in ipairs(db.mods[stat .. "Max"] or { }) do
 			local name = sourceName(build, mod.source)
@@ -192,29 +256,29 @@ local function skillSources(env, rows)
 			add(row, effect.name, trigger, nil, nil, detail, skill)
 		end
 		if model.Personal(skill) then
-			if effect.id == "Frenzy" then grant(rows.useFrenzyCharges, "On hit") end
+			if effect.id == "Frenzy" then grant(rows.useFrenzyCharges, "When you hit") end
 			-- https://poedb.tw/us/Enduring_Cry
-			if effect.id == "EnduringCry" then grant(rows.useEnduranceCharges, "From Warcry Power") end
+			if effect.id == "EnduringCry" then grant(rows.useEnduranceCharges, "When you use the Warcry") end
 			for _, link in ipairs(skill.effectList) do
 				local id = link.grantedEffect.id
 				if id == "SupportFortify" then
 					-- The link identifies a source even when uptime is unknown.
 					-- https://poedb.tw/us/Fortify_Support
-					grant(rows.buffFortification, "Linked to Fortify Support",
-						"Linked to Fortify Support" .. (link.level and " (level " .. link.level .. ")" or ""))
+					grant(rows.buffFortification, "Supported by Fortify",
+						"Fortify Support" .. (link.level and ", level " .. link.level or ""))
 				elseif id == "VigilantStrike" then
-					grant(rows.buffFortification, "On hit")
+					grant(rows.buffFortification, "When you hit")
 				elseif id == "SupportOverheat" then
 					rows.buffFortification.spentBy = effect.name
 				elseif id == "SupportPowerChargeOnCritical" then
-					grant(rows.usePowerCharges, "Power Charge on Critical")
+					grant(rows.usePowerCharges, "Supported by Power Charge on Critical")
 				elseif id == "SupportArcaneSurge" or id == "SupportLifetap" then
 					-- https://poedb.tw/us/Arcane_Surge_Support  https://poedb.tw/us/Lifetap_Support
 					local row = id == "SupportArcaneSurge" and rows.buffArcaneSurge or rows.buffLifetap
-					grant(row, "Linked to " .. row.name,
-						"Linked to " .. row.name .. " Support" .. (link.level and " (level " .. link.level .. ")" or ""))
+					grant(row, "Supported by " .. row.name,
+						row.name .. " Support" .. (link.level and ", level " .. link.level or ""))
 				elseif id == "SupportNightblade" then
-					grant(rows.buffElusive, "Linked to Nightblade Support")
+					grant(rows.buffElusive, "Supported by Nightblade")
 				end
 			end
 		end
@@ -234,8 +298,8 @@ local function ailmentSources(build, env, effect)
 		-- skill deals no damage capable of inflicting the ailment.
 		local chance = output[ailment .. "Chance"] or output[ailment .. "ChancePerHit"] or (ailment == "Chill" and 100 or 0)
 		if hitting and capable and chance > 0 and not model.AilmentImmune(env, ailment) then
-			local trigger = chance < 0.1 and "<0.1% chance on hit" or string.format("%.1f%% chance on hit", chance):gsub("%.0%%", "%%")
-			add(row, name, chance >= 100 and "On hit" or trigger, nil, nil, nil, main)
+			local trigger = chance < 0.1 and "<0.1% chance when you hit" or string.format("%.1f%% chance when you hit", chance):gsub("%.0%%", "%%")
+			add(row, name, chance >= 99.95 and "When you hit" or trigger, nil, nil, nil, main)
 		end
 	end
 	for _, rule in ipairs(ailments) do
@@ -300,7 +364,7 @@ end
 
 -- What an effect adds on top of everything else: damage first, then survival.
 local function gain(before, after)
-	for _, stat in ipairs({ { "damage", M.Damage }, { "survivability", function(output) return output.TotalEHP or 0 end } }) do
+	for _, stat in ipairs({ { "damage", M.Damage }, { "Effective Hit Pool", function(output) return output.TotalEHP or 0 end } }) do
 		local with, without = stat[2](before), stat[2](after)
 		local change = without > 0 and without < math.huge and with < math.huge and (with / without - 1) * 100 or 0
 		if math.abs(change) >= 0.5 then
@@ -342,7 +406,7 @@ function M.Impact(config, row)
 		if not sameResults(calcBase, env.player.output, counters(row)) then
 			local text, damage, change
 			if off then text, damage, change = gain(env.player.output, calcBase) else text, damage, change = gain(calcBase, env.player.output) end
-			return { text = text, damage = damage, change = change, off = off }
+			return { text = text, damage = damage, change = change, off = off, small = not off and not text }
 		end
 		if off then return { none = true, off = true } end
 		if not calcBase.FullDPS then return { none = true } end
@@ -366,7 +430,7 @@ function M.Sort(list, damage)
 		if a.noImpact ~= b.noImpact then return a.noImpact == true end
 		local first, second = damage[a.var] or 0, damage[b.var] or 0
 		if first ~= second then return first > second end
-		return a.name < b.name
+		return a.title < b.title
 	end)
 	return list
 end
@@ -375,15 +439,10 @@ end
 local function settingName(option, env)
 	local spec = model.Conditions[option.var]
 	local condition = spec and spec.flag:match("^Condition:(.+)$")
-	if condition then return (spec.actor == "minion" and "Minion " or spec.actor == "enemy" and "Enemy " or "") .. words(condition) end
-	local name = StripEscapes(option.label):gsub("^# of ", ""):gsub("[?:]+$", ""):gsub(" %(if not maximum%)", "")
-	for _, question in ipairs({ { "^Is the enemy (.+)$", "Enemy " }, { "^Is (.+) active$" }, { "^Do your minions have (.+)$", "Minion " },
-		{ "^Do your [mM]inions use (.+)$", "Minion " }, { "^Do you use (.+)$" }, { "^Do you have an? (.+)$" }, { "^Do you have (.+)$" },
-		{ "^Are you (.+)$" }, { "^Have you been (.+)$" }, { "^Have you (.+)$" }, { "^Have your (.+)$" } }) do
-		local rest = name:match(question[1])
-		if rest then name = (question[2] or "") .. rest:gsub("^(%a+) been ", "%1 ") break end
+	local name, question = M.SettingName(option.label)
+	if condition and not question then
+		return (spec.actor == "minion" and "Minion " or spec.actor == "enemy" and "Enemy " or "") .. words(condition)
 	end
-	name = name:gsub("^%l", string.upper)
 	-- "Enable buffs" and the like only make sense together with their skill.
 	for _, skill in ipairs(type(option.ifSkill) == "table" and option.ifSkill or { option.ifSkill }) do
 		if env.skillsUsed[skill] and not name:find(skill, 1, true) then return skill .. ": " .. name end
@@ -463,10 +522,13 @@ function M.Others(config, edited, summary, rows)
 			local value = config.input[var]
 			local on = value ~= nil and value ~= false and value ~= 0
 			if option.type == "list" then on = value == checked.on end
-			local row = { var = var, name = settingName(option, env), other = true, active = on, configured = on, edited = edited(var), sources = { },
+			local name = settingName(option, env)
+			local row = { var = var, name = name, title = name, other = true, active = on, configured = on, edited = edited(var), sources = { },
 				on = checked.on, requires = checked.requires, choice = checked.choice, manualValue = checked.manual }
 			if option.type ~= "check" and option.type ~= "list" then row.amountVar, row.amount, row.requested = var, on and value or 0, on and value or nil end
-			row.value = row.amount and tostring(row.amount) or on and "On" or "Off"
+			-- https://poedb.tw/us/Trinity_Support  https://poedb.tw/us/Unholy_Trinity_Support
+			row.maximum = var:match("ResonanceCount$") and 50 or nil
+			row.value = row.amount and row.amount .. (row.maximum and " / " .. row.maximum or "") or on and "On" or "Off"
 			row.reason = checked.reason
 			if row.reason then
 				scanSource(row, row.reason, lines, skills)
@@ -518,7 +580,7 @@ function M.Collect(config, edited)
 			row.multiplier = "Multiplier:" .. name
 			add(row, mainName, trigger, nil, nil, nil, skill)
 		end
-		intensity("intensifyIntensity", "Intensity", skill.skillModList:Sum("BASE", skill.skillCfg, "Multiplier:IntensityLimit"), "One per cast")
+		intensity("intensifyIntensity", "Intensity", skill.skillModList:Sum("BASE", skill.skillCfg, "Multiplier:IntensityLimit"), "+1 Intensity per cast")
 		for _, link in ipairs(skill.effectList) do
 			if link.grantedEffect.id == "SupportOverloadedIntensity" then
 				intensity("OverloadedIntensity", "OverloadedIntensity", 3, "After losing 6 Intensity")
@@ -539,8 +601,8 @@ function M.Collect(config, edited)
 		end
 		add(row, sourceName(build, env.enemy.output[stat .. "Source"]))
 		modifierSources(build, row, enemy, stat)
-		modifierSources(build, row, db, stat .. "Chance", "On hit")
-		if #row.sources == 0 and mainName and skill.skillFlags["apply" .. stat] then add(row, mainName, "On hit", nil, nil, nil, skill) end
+		modifierSources(build, row, db, stat .. "Chance", "When you hit")
+		if #row.sources == 0 and mainName and skill.skillFlags["apply" .. stat] then add(row, mainName, "When you hit", nil, nil, nil, skill) end
 	end
 	for var, spec in pairs(model.Conditions) do
 		if env[spec.actor] and (var:match("^buff") or spec.actor ~= "player" or var == "conditionFullLife" or var == "conditionLeeching") then
@@ -548,6 +610,7 @@ function M.Collect(config, edited)
 			local condition = spec.flag:match("^Condition:(.+)$") or spec.flag
 			local prefix = spec.actor == "minion" and "Minion " or spec.actor == "enemy" and "Enemy " or ""
 			local name = prefix .. words(condition)
+			if not var:match("^buff") and model.optionsByName[var] then name = settingName(model.optionsByName[var], env) end
 			local row = rows[var] or effect(var, name, actorDB:GetCondition(condition))
 			row.actor, row.flag = spec.actor, condition
 			modifierSources(build, row, actorDB, spec.flag)
@@ -573,7 +636,7 @@ function M.Collect(config, edited)
 	-- Condition modifier. Follow the same provider as the active calculation.
 	-- https://poedb.tw/us/Chaos_Inoculation  https://poedb.tw/us/Essentia_Sanguis
 	if out.ChaosInoculation then
-		modifierSources(build, rows.conditionFullLife, db, "ChaosInoculation", "Maximum Life is 1")
+		modifierSources(build, rows.conditionFullLife, db, "ChaosInoculation", "Your maximum Life is 1")
 	end
 	if db:Flag(nil, "CanLeechEnergyShieldOnFullEnergyShield") then
 		modifierSources(build, rows.conditionLeeching, db, "CanLeechEnergyShieldOnFullEnergyShield", "Even at full Energy Shield")
@@ -586,9 +649,8 @@ function M.Collect(config, edited)
 		local source = add(rows.conditionEnemyBurning, "Ignite", "Enemy is ignited")
 		source.target, source.effect = "Configuration", "conditionEnemyIgnited"
 	end
-	rows.conditionEnemyCursed.name = "Enemy curse"
 	for _, curse in ipairs(env.curseSlots or { }) do
-		add(rows.conditionEnemyCursed, curse.name, curse.isMark and "Active mark" or "Active curse")
+		add(rows.conditionEnemyCursed, curse.name, curse.isMark and "This Mark is on the enemy" or "This Curse is on the enemy")
 	end
 	skillSources(env, rows)
 	local list = { }
@@ -603,26 +665,34 @@ function M.Collect(config, edited)
 				identify(build, source, mods, skills)
 				if source.custom then row.custom = true end
 			end
-			if config.configSets[config.activeConfigSetId].autoActivity == "boss" then
-				-- A boss gives no kills, so name the sources that work first
-				local sources, onKill = { }, { }
-				for _, source in ipairs(row.sources) do t_insert(source.condition == "KilledRecently" and onKill or sources, source) end
-				for _, source in ipairs(onKill) do t_insert(sources, source) end
-				row.sources = sources
+			-- Name the source that provides the effect now. A boss gives no kills.
+			local boss, sources = config.configSets[config.activeConfigSetId].autoActivity == "boss", { }
+			row.atMinimum = row.active and row.minimum and row.amount == row.minimum
+			local function rank(source)
+				return boss and source.condition == "KilledRecently" and 4 or row.active and source.idle and 3
+					or source.minimum and (row.atMinimum and 0 or 2) or 1
 			end
+			for place = 0, 4 do
+				for _, source in ipairs(row.sources) do
+					if rank(source) == place then t_insert(sources, source) end
+				end
+			end
+			row.sources = sources
 			if row.limit then
 				identify(build, row.limit, mods, skills)
 				row.limit.location = (row.limit.location or "") .. "  Maximum only"
 			end
 			if row.exposure then
-				row.value = string.format("%g%%", row.exposure)
+				row.value = string.format("%g%% Resistance", row.exposure)
 			elseif row.percent then
-				row.value = row.amount .. "%"
+				row.value = row.active and string.format(ailmentTexts[row.name][2], row.amount) or "Off"
 			elseif row.amount then
 				row.value = row.amount .. (row.maximum and (" / " .. row.maximum) or "")
 			else
 				row.value = row.active and "On" or "Off"
 			end
+			-- The short name also finds the matching modifiers and results
+			row.title = ailmentTexts[row.name] and ailmentTexts[row.name][1] or row.name
 			t_insert(list, row)
 		end
 	end

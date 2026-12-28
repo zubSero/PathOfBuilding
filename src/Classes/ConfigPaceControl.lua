@@ -104,18 +104,18 @@ function PaceControl:DrawLimit(x, y, w)
 	local action, damage = pace.speed > 0 and 1 / pace.speed or 0, pace.life / pace.dps
 	text(x, y, 16, title .. "What limits each kill")
 	self:DrawBars(x, y + 26, w, {
-		{ name = "Time for one attack", value = action, colour = action >= damage and fightColour, "Time for one attack: " .. fmt("%.3fs", action),
+		{ name = "Time between your hits", value = action, colour = action >= damage and fightColour, "Time between your hits: " .. fmt("%.3fs", action),
 			fmt("%.2f hits per second, after your chance to hit.", pace.speed) },
-		{ name = "Damage for one monster", value = damage, colour = damage > action and fightColour, "Damage for one monster: " .. fmt("%.3fs", damage),
+		{ name = "Dealing one monster's life", value = damage, colour = damage > action and fightColour, "Dealing one monster's life: " .. fmt("%.3fs", damage),
 			fmt("%s life / %s damage per second.", count(pace.life), count(pace.dps)) },
 	})
-	text(x, y + 112, 14, muted .. (action >= damage and "Your hits kill at once. More attack speed kills faster."
+	text(x, y + 112, 14, muted .. (action >= damage and "Your hits kill at once. Hitting more often kills faster."
 		or "Monsters survive a hit. More damage kills faster."))
 end
 
 -- Share of the fight spent at each number of charges.
 function PaceControl:DrawCharges(x, y, w, h)
-	text(x, y, 16, title .. "Charges you keep" .. muted .. (self.pace.tier and "  (% of the time you attack)" or "  (% of the time)"))
+	text(x, y, 16, title .. "Charges you have" .. muted .. (self.pace.tier and "  (taller = more of the time you attack)" or "  (taller = more of the time)"))
 	if #self.charges == 0 then
 		text(x, y + 28, 14, muted .. "No charges depend on this estimate.")
 		return
@@ -125,7 +125,7 @@ function PaceControl:DrawCharges(x, y, w, h)
 	for index, charge in ipairs(self.charges) do
 		local sx = x + (index - 1) * slot
 		local calc, shares = charge.calculation, charge.calculation.shares
-		text(sx, y + 22, 14, fmt("^7%s: %.1f average", charge.name, calc.average))
+		text(sx, y + 22, 14, fmt("^7%s: %.1f on average, counts as %d", charge.name, calc.average, calc.retained))
 		box(grid, sx, bottom, slot - 14, 1)
 		local step = (slot - 14) / #shares
 		for n, share in ipairs(shares) do
@@ -143,24 +143,24 @@ end
 function PaceControl:DrawNumbers(x, y, w)
 	local pace = self.pace
 	text(x, y, 16, title .. "Numbers used")
-	local rows = { { "Enemy hits at you", fmt("%.1f/s", pace.incoming), "Combat pace" } }
+	local rows = { { "Enemy hits at you", fmt("%.1f/s", pace.incoming), "Assumed" } }
 	if pace.tier then
 		rows = {
-			{ "Average boss life (level " .. pace.enemyLevel .. ")", count(pace.life), "Estimate" },
+			{ "Average boss life (level " .. pace.enemyLevel .. ")", count(pace.life), "Assumed" },
 			{ "Your damage per second", count(pace.dps), "PoB" },
-			{ "Waiting during phases", pace.phases .. " x " .. pace.phaseTime .. "s", "Estimate" },
-			{ "Enemy hits at you", fmt("%.1f/s", pace.incoming), "Combat pace" },
+			{ "Waiting during phases", pace.phases .. " x " .. pace.phaseTime .. "s", "Assumed" },
+			{ "Enemy hits at you", fmt("%.1f/s", pace.incoming), "Assumed" },
 			{ "Cannot be blocked", fmt("%.0f%%", pace.unblockable * 100), "Boss skills" },
 		}
 	elseif pace.killTime then
 		rows = {
 			{ "Monster life (level " .. pace.enemyLevel .. ")", count(pace.life), "Game data" },
 			{ "Your damage before effects", count(pace.dps), "PoB" },
-			{ "Your hits per second", fmt("%.2f", pace.speed), "PoB" },
+			{ "Hits per second before effects", fmt("%.2f", pace.speed), "PoB" },
 			{ "Your movement speed", fmt("%.1f m/s", pace.walkSpeed), "PoB" },
-			{ "Monsters in a pack", count(pace.packSize), "Combat pace" },
-			{ "Monsters hit by each attack", count(pace.perHit), "Combat pace" },
-			{ "Enemy hits at you", fmt("%.1f/s", pace.incoming), "Estimate" },
+			{ "Monsters in a pack", count(pace.packSize), "Assumed" },
+			{ "Monsters hit by each attack", count(pace.perHit), "Assumed" },
+			{ "Enemy hits at you", fmt("%.1f/s", pace.incoming), "Assumed" },
 		}
 	end
 	for i, row in ipairs(rows) do

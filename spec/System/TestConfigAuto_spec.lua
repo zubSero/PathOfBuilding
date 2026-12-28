@@ -507,7 +507,7 @@ describe("TestConfigAuto", function()
 			assert.is_falsy(config.input.buffFortification)
 			local effect = effects().buffFortification
 			assert.is_false(effect.active)
-			assert.are.equal("Leap Slam", effect.source)
+			assert.are.equal("From Leap Slam", effect.source)
 			local tooltip = config.setupView.controls.effects.tooltip
 			require("Modules.ConfigEffectTooltip").Fill(tooltip, effect, 380)
 			local lines = { }

@@ -11,14 +11,6 @@ local gold = "^xE9C686"
 local muted = "^xB3B3B3"
 local amber = "^xEDBE74"
 
-local function sourceText(row)
-	local first = row.sources[1]
-	if first then
-		return StripEscapes(first.name):gsub("%s+", " ") .. (#row.sources > 1 and (" +" .. (#row.sources - 1)) or "")
-	end
-	return row.configured and "Configuration" or "Build"
-end
-
 local function openSource(config, source)
 	local build = config.build
 	if source.target == "Items" then
@@ -110,8 +102,8 @@ local function status(config, ui)
 		return config.build.skillsTab.socketGroupList[1] and "Using Default Attack. Check your main skill." or "Add your main skill in Skills to get started."
 	end
 	if not set then return narrow and "Choose what you want to check." or "Choose Mapping or Boss fight. PoB fills in the settings from your gear, passives and skills." end
-	local target = ({ None = "Regular enemy", Pinnacle = "Pinnacle boss", Uber = "Uber Pinnacle boss" })[set.input.enemyIsBoss]
-	return (target and (target .. ". ") or "") .. (narrow and "Auto-update is on." or "Updates with your gear and skills.")
+	local target = ({ None = "regular monster", Boss = "map boss", Pinnacle = "Pinnacle boss", Uber = "Uber Pinnacle boss" })[set.input.enemyIsBoss]
+	return (target and ("Enemy: " .. target .. ". ") or "") .. (narrow and "Updates by itself." or "Updates by itself when you change your build.")
 end
 
 local function caption(x, y, height, text, width, align)
@@ -155,7 +147,10 @@ local function drawChoice(self, viewPort, noTooltip)
 	local top = y + math.floor(height / 2)
 	local labelSize = small and 16 or 21
 	caption(left, small and top - 8 or top - 24, labelSize, (selected and gold or "^7") .. self.label, width - (left - x) - 6)
-	if not small then caption(left, top + 5, 15, muted .. (wide and self.description or self.short), width - (left - x) - 8) end
+	if not small then
+		local space = width - (left - x) - (selected and width > 264 and 40 or 8)
+		caption(left, top + 5, 15, muted .. (DrawStringWidth(15, "VAR", self.description) <= space and self.description or self.short), space)
+	end
 	if selected then
 		SetDrawColor(gold)
 		DrawImage(nil, x + 1, y + height - 3, width - 2, 2)
@@ -194,7 +189,7 @@ local function setRows(view, config)
 		local result = results[row.var]
 		if result and (result.off or false) == not row.configured then
 			if not result.none then
-				row.gain = result.text
+				row.gain, row.small = result.text, result.small
 			elseif row.configured and row.active then
 				row.active, row.noImpact = false, true
 			end
@@ -205,7 +200,7 @@ local function setRows(view, config)
 	for _, row in ipairs(view.others) do
 		local result = results[row.var]
 		if result and (result.off or false) == not row.configured then
-			row.gain = result.text
+			row.gain, row.small = result.text, result.small
 			-- A choice that only costs damage is not something you miss.
 			local worse = not row.configured and row.choice and (result.change or 0) < 0
 			if row.gain and not worse then
@@ -219,13 +214,18 @@ local function setRows(view, config)
 	sources.Sort(list.list, view.impact.set == set and view.impact.damage)
 	for index, row in ipairs(list.list) do
 		row.saved = set.autoActivity and not current
+		-- PoB can only leave out what a setting turns on
+		local result = results[row.var]
+		if row.active and not row.gain and not row.small and (result or not row.configured) then
+			row.unmeasured = result and result.none == false and "This only changes another skill in your Full DPS."
+				or "PoB can't show how much this adds, because your build also has it without this setting."
+		end
 		row.manual = row.configured and not set.autoActivity
-		row.source = sourceText(row)
 		local first = row.sources[1]
-		row.trigger = first and first.trigger or row.active and not row.configured and "Calculated by PoB"
-			or row.configured and (set.autoActivity and not row.edited and "Filled in automatically" or "Set by you") or "Conditional"
+		row.trigger = first and first.trigger
 		actions(row, set, edited)
 		effectTooltip.Describe(row, set, summary)
+		row.source, row.more = effectTooltip.Source(row)
 		if selection == row.var then list.selIndex = index end
 	end
 	if view.set ~= set then list.scrollBar:SetOffset(0) end
@@ -359,8 +359,8 @@ function M.New(config, ui)
 		button.Draw, button.short, button.description = drawChoice, short, description
 		return button
 	end
-	controls.maps = activity("maps", "Mapping", "memoryicon", "Regular kills", "Regular enemies and kills")
-	controls.boss = activity("boss", "Boss fight", "exarchicon", "No kills", "One boss, no kills")
+	controls.maps = activity("maps", "Mapping", "memoryicon", "On-kill effects count", "Packs of regular monsters. On-kill effects count.")
+	controls.boss = activity("boss", "Boss fight", "exarchicon", "No on-kill effects", "One boss. On-kill effects don't count.")
 	controls.update = new("ButtonControl"):ButtonControl(anchor, { 0, 70, 134, 22 }, "Update setup", function()
 		selectActivity(ui.Active(config).autoActivity)
 	end)
@@ -373,7 +373,7 @@ function M.New(config, ui)
 	end
 	controls.update.tooltipText = "Check your build again and keep your edits."
 	controls.details = new("ButtonControl"):ButtonControl(anchor, { 0, 70, 90, 22 }, "Details...", function() ui.OpenDetails(config) end)
-	controls.details.tooltipText = "See all setup changes and advanced options."
+	controls.details.tooltipText = "See every setting that differs from your manual setup, and how your fights are estimated."
 	-- The window keeps its rows, so wait until the setup matches the build.
 	controls.details.enabled = function() return not config.build.buildFlag and not config.autoSetupPending end
 	-- The same boss types as in All settings. The choice stays with this setup.
@@ -454,7 +454,7 @@ function M.New(config, ui)
 		controls.details.x, controls.details.y = width - 90, barY
 		controls.update.x, controls.update.y = width - 232, barY
 		local right = controls.update:IsShown() and 244 or 100
-		controls.tier.width = math.min(180, width - right)
+		controls.tier.width = math.min(210, width - right)
 		controls.tier.x, controls.tier.y = width - right - controls.tier.width, barY
 		if controls.tier:IsShown() and not controls.tier.dropped then
 			local boss = ui.Active(config).input.enemyIsBoss
@@ -478,7 +478,20 @@ function M.New(config, ui)
 			local amount = "^7" .. (damage >= 1e6 and string.format("%.1f million", damage / 1e6) or formatNumSep(string.format("%.0f", damage)))
 			caption(x, y + barY - 3, 26, amount, space)
 			local used = DrawStringWidth(26, "VAR", amount) + 10
-			if space > used + 60 then caption(x + used, y + barY + 5, 16, muted .. "damage per second with " .. title, space - used) end
+			local label = "damage per second with " .. title
+			local life = env.player.output.TotalEHP or 0
+			local pool = life > 0 and life < math.huge and formatNumSep(string.format("%.0f", life))
+			-- The skill name makes way for the second total
+			local second = pool and DrawStringWidth(26, "VAR", pool) + DrawStringWidth(16, "VAR", "Effective Hit Pool") + 34 or 0
+			local need = DrawStringWidth(16, "VAR", "damage per second") + second
+			if DrawStringWidth(16, "VAR", label) + (need <= space - used and second or 0) > space - used then label = "damage per second" end
+			local wide = used + DrawStringWidth(16, "VAR", label) + 24
+			if space > used + 60 then caption(x + used, y + barY + 5, 16, muted .. label, space - used) end
+			-- The cards compare with both totals
+			if pool and space > wide + DrawStringWidth(26, "VAR", pool) + 10 + DrawStringWidth(16, "VAR", "Effective Hit Pool") then
+				caption(x + wide, y + barY - 3, 26, "^7" .. pool)
+				caption(x + wide + DrawStringWidth(26, "VAR", pool) + 10, y + barY + 5, 16, muted .. "Effective Hit Pool")
+			end
 		elseif space > 130 then
 			caption(x, y + barY + 1, 18, title, space)
 		end
@@ -563,7 +576,7 @@ function M.OpenEffect(config, ui, row, action)
 	if canEdit and amount then
 		if original ~= row.amount then label("Configured as " .. original .. ". PoB uses " .. row.value .. ".", amber) end
 		local range = row.maximum and (minimum .. " to " .. row.maximum) or (minimum .. " or more")
-		local suffix = row.percent and "% effect" or row.name
+		local suffix = row.percent and "% effect" or row.title
 		controls.value = new("EditControl"):EditControl(anchor, { 18, y, 76, 22 }, tostring(original), nil, row.percent and "^%d%." or "%D", 10)
 		controls.value.enterFunc = function() controls.apply:Click() end
 		local onKey = controls.value.OnKeyDown
@@ -577,7 +590,7 @@ function M.OpenEffect(config, ui, row, action)
 		end)
 		y = y + 38
 	elseif canEdit then
-		local title = row.killToggle and "Killed Recently" or "Assume this effect is active"
+		local title = row.killToggle and "You've Killed Recently" or "This is active in my fights"
 		controls.value = new("CheckBoxControl"):CheckBoxControl(anchor, { 18, y, 20 }, title, nil, nil, checked)
 		controls.value.labelRight = true
 		if row.killToggle then
@@ -610,7 +623,7 @@ function M.OpenEffect(config, ui, row, action)
 		main:ClosePopup()
 		openSource(config, source)
 	end)
-	main:OpenPopup(width, height, row.name .. "   " .. row.value, controls, canEdit and "apply" or "close",
+	main:OpenPopup(width, height, row.title .. "   " .. row.value, controls, canEdit and "apply" or "close",
 		canEdit and amount and "value", "close")
 end
 
