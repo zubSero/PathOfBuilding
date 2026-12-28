@@ -3703,7 +3703,7 @@ function calcs.offence(env, actor, activeSkill)
 					totalCritMin = totalCritMin + damageTypeHitMin
 					totalCritMax = totalCritMax + damageTypeHitMax
 				else
-					if env.mode == "CALCS" then
+					if env.mode == "CALCS" or env.ailmentEstimates then
 						output[damageType.."Min"] = damageTypeHitMin
 						output[damageType.."Max"] = damageTypeHitMax
 					end

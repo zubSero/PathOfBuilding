@@ -170,7 +170,7 @@ local skillQuestions = {
 	{ skills = { "Summon Greater Harbinger of Time" }, var = "greaterHarbingerOfTimeSlipstream", question = "Are you in your Slipstream?" },
 	{ skills = { "Summon Harbinger of Time" }, var = "harbingerOfTimeSlipstream", question = "Are you in your Harbinger's Slipstream?" },
 	{ skills = { "Fresh Meat" }, var = "freshMeatBuffs", minion = true,
-		question = "Are minions in Fresh Meat's window?" },
+		question = "Are minions in the first 10% of their duration?" },
 	{ skills = { "Meat Shield" }, var = "meatShieldEnemyNearYou", minion = true, question = "Does your minion fight near you?" },
 	{ skills = { "Eldritch Blasphemy" }, var = "conditionEnemyMalignantMadness", question = "Is this enemy in Malignant Madness?" },
 	{ skills = { "Misty Reflection" }, var = "enemyHitMistyReflection", question = "Does Misty Reflection hit this enemy?" },
@@ -200,8 +200,8 @@ capability("channellingCycloneCheck", "automatic", "Detects self-used Cyclone.")
 capability("useSiphoningCharges useChallengerCharges useBlitzCharges minionsUsePowerCharges minionsUseFrenzyCharges minionsUseEnduranceCharges buffHerEmbrace "
 	.. "buffDivinity conditionChampionIntimidate conditionInsane changedStance linkedToMinion", "assisted",
 	"Needs a source; confirm the window.")
-capability("intensifyIntensity", "assisted", "Stages from your cast rate; stay still.")
-capability("OverloadedIntensity", "assisted", "Confirm losing six Intensity recently.")
+capability("intensifyIntensity", "assisted", "Average from your cast rate and movement.")
+capability("OverloadedIntensity", "assisted", "Average from the Intensity you lose.")
 capability("multiplierWitheredStackCount", "assisted", "Stacks from your Wither sources.")
 capability("sigilOfPowerStages", "assisted", text.sigilOfPowerStages.method)
 capability("conditionSacrificeMinion conditionBleeding conditionPoisoned multiplierPoisonOnSelf", "assisted", "Needs the exact source; confirm use.")
@@ -410,20 +410,34 @@ function Advanced.Detect(context)
 	local selfCast = mainEnabled and activity > 0 and not main.skillData.triggered and not main.skillFlags.totem and not main.skillFlags.trap
 		and not main.skillFlags.mine and not main.minion
 	if selfCast and main.skillTypes[SkillType.GainsIntensity] then
-		local casts = math.floor((mainOutput.Speed or 0) / math.max(1, mainOutput.Repeats or 1) * seconds * activity)
+		-- Repeats are not counted, as no source confirms that they grant Intensity.
+		local casts = (mainOutput.Speed or 0) / math.max(1, mainOutput.Repeats or 1) * activity
 		local cap = main.skillModList:Sum("BASE", main.skillCfg, "Multiplier:IntensityLimit")
-		local count = math.min(cap, casts)
-		if count > 0 then
-			emit("intensifyIntensity", "Your main skill gains Intensity.\n" .. seconds .. "s of casting, capped at " .. cap
-				.. ". Moving removes it.", true, "Stand still and build " .. count .. " Intensity?", count)
+		local loss = 0
+		for _, line in ipairs(context.lines) do
+			local interval = tonumber(model.NormalizeLine(line.text):match("^spells which have gained intensity recently lose 1 intensity every ([%d%.]+) seconds$"))
+			if interval and interval > 0 then loss = loss + 1 / interval end
 		end
-		for _, effect in ipairs(main.effectList) do
-			if effect.grantedEffect.id == "SupportOverloadedIntensity" then
-				local stats = calcLib.buildSkillInstanceStats(effect, effect.grantedEffect)
-				local duration = (stats.gain_overloaded_intensity_for_x_ms_after_losing_6_intensity or 0) / 1000
-				emit("OverloadedIntensity", "Overloaded Intensity: one stack for " .. duration
-					.. " seconds.", true,
-					"Include 1 Overloaded Intensity after losing six Intensity in the past " .. duration .. " seconds?", 1)
+		local function stacks(var, name, average, maximum, reason, rate)
+			local amount = math.min(maximum, math.floor(average + 0.5))
+			local assumption = policy.Scenario(context.mapping and "You lose Intensity while travelling between packs." or "You stand still while casting.")
+			assumption.calculation = { average = average, retained = amount, minimum = 0, rate = rate, unit = name }
+			emit(var, reason .. string.format("\nAbout %.1f on average, maximum %d.", average, maximum), amount < 1,
+				name .. ": " .. math.max(1, amount), math.max(1, amount), nil, assumption)
+		end
+		if casts > 0 and cap > 0 then
+			local average, lost = policy.Intensity(casts, loss, cap, context.pace)
+			stacks("intensifyIntensity", "Intensity", average, cap, string.format("One Intensity per cast, %.1f casts per second.", casts)
+				.. (loss > 0 and string.format("\nYou lose %g per second while casting.", loss) or ""), casts)
+			for _, effect in ipairs(main.effectList) do
+				if effect.grantedEffect.id == "SupportOverloadedIntensity" and lost > 0 then
+					-- https://poedb.tw/us/Overloaded_Intensity_Support
+					local stats = calcLib.buildSkillInstanceStats(effect, effect.grantedEffect)
+					local duration = (stats.gain_overloaded_intensity_for_x_ms_after_losing_6_intensity or 0) / 1000
+					local _, charges = policy.Charges(lost / 6, duration, 3, context.pace)
+					stacks("OverloadedIntensity", "Overloaded Intensity", charges.average, 3,
+						string.format("One stack for %gs after losing 6 Intensity. You lose about %.1f Intensity per second.", duration, lost), lost / 6)
+				end
 			end
 		end
 	end
@@ -1637,14 +1651,23 @@ placement("multiplierNearbyCorpse", "amount", text.multiplierNearbyCorpse.condit
 				if cost > (out.ManaUnreserved or 0) or lifeCost >= (out.LifeUnreserved or 0) then uses = 0 end
 				local count = math.min(cap, uses * perUse)
 				if count > 0 and (not best or count > best.amount) then
-					best = { amount = count, reason = string.format("%s: %g uses in %gs, %g corpses each.", skill.activeEffect.grantedEffect.name, uses,
+					best = { amount = count, review = true, reason = string.format("%s: %g uses in %gs, %g corpses each.", skill.activeEffect.grantedEffect.name, uses,
 						facts.seconds, perUse, cap) }
 				end
 			end
 		end
 	end
+	-- A pack takes several hits, so the first monsters leave corpses next to the rest
+	local pace = facts.context.pace
+	if not best then
+		if (pace.volleys or 0) >= 2 then
+			return { amount = 1, reason = string.format("You need about %.0f hits to kill a pack, so there are corpses while you fight.", pace.volleys) }
+		end
+		return { amount = 1, review = true, reason = facts.context.mapping and "A pack can die in one hit, before there are corpses."
+			or "Needs a corpse, and a boss may have nothing else to kill." }
+	end
 	return best
-end)
+end, "automatic")
 local function link(facts)
 	local skill
 	for _, active in ipairs(facts.Active()) do if active.skillTypes[SkillType.Link] and model.IsDirect(active) then skill = active break end end

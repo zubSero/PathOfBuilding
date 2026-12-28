@@ -69,7 +69,12 @@ local function drawEffect(tree, x, y, w, h, row, hover, action)
 	local valueWidth = DrawStringWidth(18, "VAR", value)
 	text(left, top + 8, 18, "^7" .. row.name, width - valueWidth - 10)
 	DrawString(right, top + 8, "RIGHT_X", 18, "VAR", tint .. value)
-	local label = row.badge
+	-- The gain replaces the basis, which stays in the tooltip. An edit or warning remains.
+	-- An effect that is left out shows what you miss.
+	local label, gain = row.badge, row.gain
+	if gain then
+		label = (label ~= "" and label ~= "Estimated" and label .. "   " or "") .. (row.active and "^x87DAC2" .. gain or "^xE9C686" .. effectTooltip.Missed(row))
+	end
 	local labelWidth = DrawStringWidth(14, "VAR", label)
 	local sourceWidth = width - (row.meter and 76 or 0)
 	local icon = sourceWidth >= 148 and row.sources[1] and effectTooltip.DrawIcon(row.sources[1], left, top + 30, 16)
@@ -128,7 +133,7 @@ function EffectList:Layout(width, height)
 	for _, row in ipairs(self.list) do
 		if not group or group.active ~= row.active then
 			if group then y = y + 12 end
-			group = { active = row.active, y = y, size = 0, manual = 0 }
+			group = { active = row.active, y = y, size = 0 }
 			table.insert(self.groups, group)
 			y = y + 32
 		end
@@ -136,7 +141,6 @@ function EffectList:Layout(width, height)
 		if row.column == 0 then y = y + cardHeight + gap end
 		row.y, row.height = y - cardHeight - gap, cardHeight
 		group.size = group.size + 1
-		if row.previous then group.manual = group.manual + 1 end
 	end
 	local bar = self.scrollBar
 	bar.height = height
@@ -185,8 +189,8 @@ function EffectList:Draw(viewPort, noTooltip)
 		local w = DrawStringWidth(18, "VAR", label)
 		text(0, group.y - top + 3, 18, (group.active and "^x87DAC2" or "^xB3BABF") .. label, self.contentWidth)
 		local right = self.contentWidth
-		local hint = not group.active and group.manual > 0 and group.manual .. " enabled in manual"
-			or group == self.groups[1] and "Hover for details. Click to inspect or edit."
+		local hint = group == self.groups[1] and "Hover for details. Click to inspect or edit."
+			or not group.active and "Not in your numbers. Turn one on if you keep it active."
 		if hint and right > w + DrawStringWidth(14, "VAR", hint) + 32 then
 			DrawString(right, group.y - top + 5, "RIGHT_X", 14, "VAR", "^xB3B3B3" .. hint)
 			right = right - DrawStringWidth(14, "VAR", hint) - 12

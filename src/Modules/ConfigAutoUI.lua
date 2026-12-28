@@ -700,19 +700,43 @@ local function inspectSetup(config, set)
 end
 
 -- Shows how the scan turned the build into kills, enemy hits and charges.
-function M.OpenPace(config, set, summary)
-	local pace = copyTable(summary.pace)
+local function paceChart(config, set, summary, rect)
+	local pace, charges = copyTable(summary.pace), { }
 	if pace.tier then pace.bossTime, pace.dps = model.Policy.BossTime(pace, config.build.calcsTab.mainEnv) end
-	local charges, controls, anchor = { }, { }, { "TOPLEFT", nil, "TOPLEFT" }
 	for _, row in ipairs(summary) do
 		local name = row.var:match("^use(%a+)Charges$")
 		if name and row.calculation and row.calculation.shares then t_insert(charges, { name = name, calculation = row.calculation }) end
 	end
-	local height = pace.killTime and 464 or 210
-	controls.chart = new("ConfigPaceControl"):ConfigPaceControl(anchor, { 20, 24, 700, height }, pace, charges,
-		scanner.SetupValueLabel("enemyIsBoss", set.input, set.placeholder))
-	controls.close = new("ButtonControl"):ButtonControl(anchor, { 620, height + 38, 100, 22 }, "Close", function() main:ClosePopup() end)
+	rect[4] = pace.killTime and 464 or 210
+	return new("ConfigPaceControl"):ConfigPaceControl({ "TOPLEFT", nil, "TOPLEFT" }, rect, pace, charges,
+		scanner.SetupValueLabel("enemyIsBoss", set.input, set.placeholder)), rect[4]
+end
+
+-- The same charts in their own window, for screens without room beside the settings.
+function M.OpenPace(config, set, summary)
+	local controls, height = { }
+	controls.chart, height = paceChart(config, set, summary, { 20, 24, 700, 0 })
+	controls.close = new("ButtonControl"):ButtonControl({ "TOPLEFT", nil, "TOPLEFT" }, { 620, height + 38, 100, 22 }, "Close", function() main:ClosePopup() end)
 	main:OpenPopup(740, height + 74, (set.autoActivity == "maps" and "Mapping" or "Boss fight") .. " calculation", controls, nil, nil, "close")
+end
+
+-- Settings are phrased as questions in the full form. Use the name and the
+-- short reason from the overview when the effect has a card there.
+local questions = { "^Are you always on ", "^Are you ", "^Do you have an? ", "^Do you have ", "^Do you use ", "^Have you ", "^# of " }
+local function describeRow(config, row)
+	-- For a skipped setting, the open question says more than its source.
+	local question = row.status == "Left out" and (row.reason .. "\n"):match("([^\n]*%?)\n")
+	row.note = question or row.reason and row.reason:match("^[^\n]*"):gsub("^No source found for this setting%.$", "No source found") or ""
+	for _, effect in ipairs(config.setupView.controls.effects.list) do
+		if effect.var == row.var then
+			row.name = effect.name
+			if row.status == "Left out" and not effect.active then row.note = effect.trigger end
+			return
+		end
+	end
+	local name = row.label:gsub("^Is the enemy ", "Enemy "):gsub("^Is (.+) active$", "%1")
+	for _, question in ipairs(questions) do name = name:gsub(question, "") end
+	row.name = name:sub(1, 1):upper() .. name:sub(2)
 end
 
 function M.OpenDetails(config)
@@ -758,6 +782,17 @@ function M.OpenDetails(config)
 			end
 		end
 	end
+	-- A scan only reports the settings it looked at. List every other difference
+	-- too, so the same two setups always give the same list.
+	for var, option in pairs(set and optionsByName or { }) do
+		if not listed[var] and overrides[var] == nil and support.IsInScope(var) and (base.input[var] ~= nil or set.input[var] ~= nil) then
+			local value = scanner.SetupValueLabel(var, set.input, set.placeholder)
+			if value ~= scanner.SetupValueLabel(var, base.input, base.placeholder) then
+				t_insert(rows, { var = var, label = StripEscapes(option.label):gsub("[?:]$", ""), value = value, status = "Left out",
+					reason = "Not filled in automatically." })
+			end
+		end
+	end
 	if set and hasCustomModsOverride(set) then
 		t_insert(rows, { var = "customModsList", label = "Custom modifiers", status = "Edited", value = "Local",
 			reason = "Update setup keeps the modifier groups you edited in this setup." })
@@ -767,9 +802,13 @@ function M.OpenDetails(config)
 	for _, row in ipairs(rows) do
 		if optionsByName[row.var] then
 			row.manual = scanner.SetupValueLabel(row.var, base.input, base.placeholder)
-			row.changed = base.input[row.var] ~= nil and row.manual ~= row.value
-				and row.status ~= "Calculated" and row.var ~= "enemyIsBoss"
+			row.changed = row.manual ~= row.value and row.status ~= "Calculated"
+			-- PoB hides a setting from the form when nothing in the build uses it.
+			local control = config.varControls[row.var]
+			row.unused = row.status == "Left out" and control and control.meetsRequirements and not control.meetsRequirements()
 		end
+		if row.var == "enemyIsBoss" and set.input.enemyIsBoss == "None" then row.value = "Regular enemy" end
+		describeRow(config, row)
 	end
 	local order = { Outdated = 1, Edited = 2, Activity = 3, Estimated = 5, Calculated = 6, ["Left out"] = 8 }
 	table.sort(rows, function(a, b)
@@ -779,58 +818,62 @@ function M.OpenDetails(config)
 		if first ~= second then return first < second end
 		return a.label < b.label
 	end)
-	-- Show whole rows, including calculated effects, while leaving room for
-	-- the title and actions on a short screen.
-	local visible = m_min(#rows, 14, math.max(1, math.floor(((main.screenH or 600) - 180) / 22)))
-	local listHeight = 22 + 22 * visible
-	local footerY = #rows > 0 and listHeight + 54 or 44
-	controls.intro = new("LabelControl"):LabelControl(anchor, { 12, 14, 0, 16 }, not set and "Choose Mapping or Boss fight to create a separate setup."
-		or not (state and state.summary) and colorCodes.WARNING .. "Scan failed. Your saved setup is unchanged. Try Update setup."
-		or state and state.outdated and colorCodes.WARNING .. "A fresh scan found changes. Use Update setup to keep your edits."
-		or #rows > 0 and "Compare with your manual setup. Hover a setting to see why it changed."
+	local count = 0
+	for _, row in ipairs(rows) do if row.changed and not row.unused then count = count + 1 end end
+	-- The calculation sits beside the settings when the screen has room for both.
+	local summary = state and state.summary
+	local screenW, screenH = main.screenW or 720, main.screenH or 600
+	local wide = summary and summary.pace and screenW >= 1240
+	local listWidth = wide and m_min(620, screenW - 784) or m_min(700, screenW - 56)
+	local width = listWidth + (wide and 768 or 40)
+	controls.title = new("LabelControl"):LabelControl(anchor, { 20, 24, 0, 24 }, not set and "^7No setup yet"
+		or "^7" .. (count == 0 and "Same as your manual setup" or count == 1 and "1 setting differs from Manual" or count .. " settings differ from Manual"))
+	controls.intro = new("LabelControl"):LabelControl(anchor, { 20, 52, 0, 14 }, not set and "Choose Mapping or Boss fight to create a separate setup."
+		or not summary and colorCodes.WARNING .. "Scan failed. Your saved setup is unchanged. Try Update setup."
+		or state.outdated and colorCodes.WARNING .. "A fresh scan found changes. Use Update setup to keep your edits."
+		or #rows > 0 and "^xB3BABFYour manual setup stays unchanged. Hover a setting for the full reason."
 		or "PoB used the standard settings.")
-	controls.list = new("ListControl"):ListControl(anchor, { 12, 42, 576, listHeight }, 22, "VERTICAL", false, rows)
-	controls.list.colList = { { width = 258, label = "Setting" }, { width = 102, label = "Manual input" },
-		{ width = 102, label = "Now" }, { width = 94, label = "Basis" } }
-	controls.list.colLabels = true
-	controls.list.showRowSeparators = true
-	controls.list.OnAnyKeyDown = closeListOnEscape
-	function controls.list:GetRowValue(column, _, row)
-		if column == 1 then return row.label end
-		if column == 2 or column == 3 then
-			local value = column == 2 and (row.manual or "") or row.value
-			if row.var == "enemyIsBoss" then
-				local target = (column == 2 and base or set).input.enemyIsBoss
-				return ({ None = "Regular", Pinnacle = "Pinnacle", Uber = "Uber Pinnacle" })[target] or value
-			end
-			return column == 2 and not row.changed and "^8" .. value or value
-		end
-		return (row.status == "Outdated" and "^xEDBE74" or row.status == "Left out" and "^8" or "^7") .. row.status
-	end
-	function controls.list:AddValueTooltip(tooltip, _, row)
-		tooltip:Clear()
+	controls.list = new("ConfigDetailsListControl"):ConfigDetailsListControl(anchor, { 20, 82, listWidth, 0 }, rows, function(tooltip, row)
 		M.AddWrappedTooltip(tooltip, row.label, 16, 480)
 		if row.manual and row.manual ~= row.value then
-			M.AddWrappedTooltip(tooltip, "Manual input   " .. row.manual .. "      Now   " .. row.value, 14, 480)
+			M.AddWrappedTooltip(tooltip, "Manual   " .. row.manual .. "      Now   " .. row.value, 14, 480)
 		end
 		tooltip:AddSeparator(6)
 		M.AddWrappedTooltip(tooltip, row.reason, 14, 480)
-	end
+	end)
+	controls.scrollBar = controls.list.scrollBar
 	controls.list.shown = #rows > 0
-	controls.advanced = new("ButtonControl"):ButtonControl(anchor, { 12, footerY, 130, 22 }, "Advanced scan...", function()
+	local bodyHeight = #rows > 0 and controls.list.contentHeight + 58 or 40
+	if wide then
+		local chartHeight
+		controls.chart, chartHeight = paceChart(config, set, summary, { listWidth + 48, 24, 700, 0 })
+		controls.divider = new("Control"):Control(anchor, { listWidth + 33, 26, 1, 0 })
+		controls.divider.Draw = function(self)
+			local x, y = self:GetPos()
+			SetDrawColor("^x45433B")
+			DrawImage(nil, x, y, 1, self.height)
+		end
+		bodyHeight = math.max(bodyHeight, chartHeight)
+	end
+	bodyHeight = m_min(bodyHeight, math.max(120, screenH - (width < 700 and 140 or 110)))
+	controls.list:SetHeight(bodyHeight - 58)
+	if wide then controls.divider.height = bodyHeight - 4 end
+	local footerY = bodyHeight + 38
+	local lastY = width < 700 and footerY + 30 or footerY
+	controls.advanced = new("ButtonControl"):ButtonControl(anchor, { 20, footerY, 130, 22 }, "Advanced scan...", function()
 		main:ClosePopup()
 		M.OpenPopup(config)
 	end)
-	controls.pace = new("ButtonControl"):ButtonControl(anchor, { 152, footerY, 140, 22 }, "Show calculation...", function()
-		M.OpenPace(config, set, state.summary)
+	controls.pace = new("ButtonControl"):ButtonControl(anchor, { 160, footerY, 140, 22 }, "Show calculation...", function()
+		M.OpenPace(config, set, summary)
 	end)
-	controls.pace.shown = state ~= nil and state.summary ~= nil and state.summary.pace ~= nil
-	controls.markers = new("CheckBoxControl"):CheckBoxControl(anchor, { 310, footerY + 2, 16 }, "Show scan indicators", function(state)
+	controls.pace.shown = not wide and summary ~= nil and summary.pace ~= nil
+	controls.markers = new("CheckBoxControl"):CheckBoxControl(anchor, { wide and 164 or 314, footerY + 3, 16 }, "Show scan indicators", function(state)
 		main.showAutoConfigureMarkers = state
 		main:SaveSettings()
 	end, "Show scan markers beside settings.", main.showAutoConfigureMarkers ~= false)
 	controls.markers.labelRight = true
-	controls.retry = new("ButtonControl"):ButtonControl(anchor, { 12, footerY + 32, 130, 22 }, "Reset edits", function()
+	controls.retry = new("ButtonControl"):ButtonControl(anchor, { width - 228, lastY, 100, 22 }, "Reset edits", function()
 		local name = set.autoActivity == "maps" and "Mapping" or "Boss fight"
 		local popup = main:OpenConfirmPopup("Reset " .. name .. " edits?",
 			"Remove your edits and custom modifiers from this setup?\nYour manual setup and other activities stay unchanged.",
@@ -843,8 +886,9 @@ function M.OpenDetails(config)
 	end)
 	controls.retry.tooltipText = "Rebuild this setup without your edits. Your manual setup stays unchanged."
 	controls.retry.shown = set ~= nil and (next(overrides) ~= nil or hasCustomModsOverride(set))
-	controls.close = new("ButtonControl"):ButtonControl(anchor, { 488, footerY + 32, 100, 22 }, "Done", function() main:ClosePopup() end)
-	main:OpenPopup(600, footerY + 68, "Setup details", controls, nil, nil, "close")
+	controls.close = new("ButtonControl"):ButtonControl(anchor, { width - 120, lastY, 100, 22 }, "Done", function() main:ClosePopup() end)
+	-- An empty scroll function lets the popup pass the mouse wheel to the list.
+	main:OpenPopup(width, lastY + 36, "Setup details", controls, nil, nil, "close", function() end)
 end
 
 -- ============================================================================

@@ -400,6 +400,33 @@ function Policy.Charges(rate, duration, cap, pace)
 	}
 end
 
+-- You gain one Intensity per cast and lose one every 0.5 seconds while moving,
+-- or all of it when you teleport: https://poedb.tw/us/Intensify_Support
+-- `loss` is what you lose each second while standing still. Returns the average
+-- a cast benefits from, not counting its own gain, and the total lost per second.
+function Policy.Intensity(rate, loss, cap, pace)
+	local average, lost = cap, 0
+	if loss > 0 then
+		-- Gains and losses at random moments, between zero and the maximum
+		local sum, total, weight = 0, 0, 1
+		for n = 0, cap do
+			sum, total = sum + weight, total + n * weight
+			weight = weight * rate / loss
+		end
+		average, lost = total / sum, loss * (1 - 1 / sum)
+	end
+	if pace.killTime then
+		local start = pace.blink and 0 or m_max(0, average - pace.travel / 0.5)
+		local casts, total = m_max(1, math.floor(pace.killTime * rate + 1e-8)), 0
+		local building = m_min(casts, math.ceil(cap))
+		for cast = 1, building do total = total + m_min(average, start + cast - 1) end
+		local highest = m_min(average, start + casts)
+		lost = lost * pace.fighting + (highest - start) / (pace.killTime + pace.travel)
+		average = (total + (casts - building) * average) / casts
+	end
+	return average, lost
+end
+
 function Policy.Refresh(settings, rate, duration, seconds)
 	local result = Policy.Rate(settings, rate, m_min(duration or 0, seconds or math.huge), settings.effectRefreshThreshold)
 	result.effectRefresh = true
@@ -1290,6 +1317,8 @@ local function describe(info, option, settings)
 		return "From your defences and how often enemies hit you."
 	elseif has(var,"Recently") or has(var,"Past") or has(var,"Last") then
 		return string.format(prose.recentEvents, settings.expectedEventThreshold)
+	elseif has(var,"Intensity") or has(var,"ResonanceCount") then
+		return "The average while you keep using your main skill."
 	elseif has(var,"Stacks") or has(var,"Stages") or has(var,"multiplier") or option
 		and (option.type == "count" or option.type == "countAllowZero" or option.type == "float") then
 		return "How many at the moment you calculate?"

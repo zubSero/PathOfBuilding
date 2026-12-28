@@ -10,6 +10,7 @@ local t_insert = table.insert
 
 local M = { }
 local model = require("Modules.ConfigAutoModel")
+local grants = require("Modules.ConfigAutoGrants")
 local policy = model.Policy
 local canActivate, isDirect, useRate, personal = model.CanActivate, model.IsDirect, model.UseRate, model.Personal
 
@@ -336,9 +337,11 @@ function Events.Detect(context)
 	if bestCorpseRate > 0 then count("multiplierCorpseConsumedRecently", bestCorpseRate, corpseReason) end
 
 	if enabledMain and main.minion and not main.skillFlags.permanentMinion then
-		event("minionsConditionCreatedRecently", mainUses,
-			"Main temporary minion: " .. mainName .. ".",
-			"Recently created your temporary main minions", 4, hasOtherMinion)
+		-- A minion that lasts longer than this was created recently for only part of its life.
+		local older = hasOtherMinion and (output.Duration or math.huge) > 4
+		event("minionsConditionCreatedRecently", mainUses, "Main temporary minion: " .. mainName .. "."
+			.. (older and output.Duration and string.format("\nEach lasts %.1fs, so many are older than 4 seconds.", output.Duration) or ""),
+			"Recently created your temporary main minions", 4, older)
 		if (output.Duration or 0) > 0 and seconds >= output.Duration then
 			event("conditionMinionsDiedRecently", mainUses, "Main temporary minion: " .. mainName .. ". Its "
 				.. string.format("%.2f", output.Duration) .. "s lifetime ends in the fight (expiry).",
@@ -379,7 +382,7 @@ end
 function Mechanics.ChargeGeneration(context)
 	local main, out = context.mainSkill, (context.combatEnv or context.env).player.output
 	local rates, reasons, losses, lossesAtMaximum = { Power = 0, Frenzy = 0, Endurance = 0 }, { Power = { }, Frenzy = { }, Endurance = { } }, { }, { }
-	local onBlock, onKill = { }, { }
+	local onBlock, onKill, other, questions, fill = { }, { }, { }, { Power = { }, Frenzy = { }, Endurance = { } }, { }
 	-- Charges outlast one pack, so count your hits over the travel time as well.
 	local hits = context.selfHit and model.SkillEnabled(main) and policy.HitRate(context, out) * context.pace.fighting or 0
 	local ownDamage = model.OwnDamage(main, out)
@@ -393,6 +396,11 @@ function Mechanics.ChargeGeneration(context)
 	for _, line in ipairs(context.lines) do
 		local text = model.NormalizeLine(line.text)
 		local name, chance, trigger = Mechanics.ChargeSource(text)
+		local filled, kind = text:match("^([%d%.]+)%% chance that if you would gain (%a+) charges, you instead gain up to")
+		if filled and chargeNames[kind] then
+			fill[chargeNames[kind]] = (fill[chargeNames[kind]] or 0) + tonumber(filled) / 100
+			t_insert(reasons[chargeNames[kind]], line.source .. "\n" .. line.text)
+		end
 		if name then
 			local rate = trigger == "on hit" and hits or trigger == "on critical strike" and hits * (out.CritChance or 0) / 100 or 0
 			local probability = math.min(100, chance) / 100
@@ -404,8 +412,23 @@ function Mechanics.ChargeGeneration(context)
 			elseif trigger == "on kill" and ownDamage and policy.KillRate(context, "player") > 0 then
 				onKill[name] = math.min(1, (onKill[name] or 0) + probability)
 				t_insert(reasons[name], line.source .. "\n" .. line.text)
-			else
+			elseif rate > 0 then
 				add(name, rate * perUse(chance), line.source .. "\n" .. line.text)
+			end
+		end
+		-- Every other trigger, such as a timer, a Warcry or a hit on a certain enemy
+		local plain = trigger == "on hit" or trigger == "on critical strike" or trigger == "when you block" or trigger == "on kill"
+		local grant = not plain and grants.Parse(text)
+		if grant and grant.charges and grant.actor == "player" then
+			local rate, ask = grants.Rate(context, grant)
+			if grant.full then ask = ask or "PoB can't tell how often this happens." end
+			for _, kind in ipairs(grant.charges) do
+				if ask then
+					t_insert(questions[kind], line.source .. "\n" .. line.text .. "\n" .. ask)
+				elseif rate and rate > 0 then
+					other[kind] = (other[kind] or 0) + rate * grant.amount / (grant.all and 1 or #grant.charges)
+					t_insert(reasons[kind], line.source .. "\n" .. line.text)
+				end
 			end
 		end
 		-- Not "Close Range", nor an effect for when you lose a charge
@@ -433,7 +456,7 @@ function Mechanics.ChargeGeneration(context)
 	-- Several lines can contribute to one chance stat. Never count more than
 	-- one generated charge of each type per hit plus one per personal kill.
 	for name, rate in pairs(rates) do
-		rates[name] = math.min(rate, hits) + (onKill[name] or 0) * policy.KillRate(context, "player")
+		rates[name] = math.min(rate, hits) + (onKill[name] or 0) * policy.KillRate(context, "player") + (other[name] or 0)
 	end
 	local blocks
 	if next(onBlock) then
@@ -461,7 +484,7 @@ function Mechanics.ChargeGeneration(context)
 			end
 		end
 	end
-	return rates, reasons, losses, lossesAtMaximum, bursts, blocks, onBlock
+	return rates, reasons, losses, lossesAtMaximum, bursts, blocks, onBlock, questions, fill
 end
 
 function Mechanics.Detect(context)
@@ -491,13 +514,30 @@ function Mechanics.Detect(context)
 		assumption.calculation = calculation
 		emit(var, reason, review, countLabel(context, var, amount), amount, requires, assumption)
 	end
-	local chargeRates, chargeReasons, losses, lossesAtMaximum, chargeBursts, blocks, onBlock = Mechanics.ChargeGeneration(context)
+	local chargeRates, chargeReasons, losses, lossesAtMaximum, chargeBursts, blocks, onBlock, chargeQuestions, chargeFill = Mechanics.ChargeGeneration(context)
 	local rageHitAmount, rageCritAmount, rageHitInterval, corrosionChance = 0, 0, 0.5, 0
-	local rageReasons = { }
+	local rageReasons, rageQuestions, rageOther = { }, { }, 0
+	-- https://poedb.tw/us/Rage_Support
+	for _, skill in ipairs(active) do
+		for _, link in ipairs(skill.effectList) do
+			local amount = isDirect(skill) and effectStats(link).gain_x_rage_on_attack_hit or 0
+			if amount > 0 then
+				local reason = skill.activeEffect.grantedEffect.name .. " with " .. link.grantedEffect.name .. " Support"
+				if skill == main and ownHit then rageHitAmount = rageHitAmount + amount; t_insert(rageReasons, reason)
+				else t_insert(rageQuestions, reason .. "\nOnly while you hit with this skill.") end
+			end
+		end
+	end
 	for _, line in ipairs(context.lines) do
 		local text = model.NormalizeLine(line.text)
 		local reason = line.source .. "\n" .. line.text
 		local rage, qualifier, interval = Mechanics.RageSource(text)
+		local grant = not rage and grants.Parse(text)
+		if grant and grant.rage then
+			local rate, ask = grants.Rate(context, grant)
+			if ask or not rate then t_insert(rageQuestions, reason .. (ask and "\n" .. ask or ""))
+			elseif rate > 0 then rageOther = rageOther + rate * grant.rage; t_insert(rageReasons, reason) end
+		end
 		if rage and ownHit and main.skillFlags.attack then
 			local critical = qualifier == "critical strike with attacks"
 			local valid = qualifier == "attack hit" or qualifier == "hit with attacks"
@@ -526,6 +566,14 @@ function Mechanics.Detect(context)
 		local retainedCap = lossesAtMaximum[charge] and math.max(minimum, cap - 1) or cap
 		local generated, generation = 0
 		if rate > 0 then generated, generation = policy.Charges(rate, duration, retainedCap - minimum, context.pace) end
+		if generation and chargeFill[charge] then
+			-- One gain that fills you up counts for as long as the charges last
+			local full = 1 - math.exp(-rate * math.min(1, chargeFill[charge]) * duration)
+			generation.average = full * (retainedCap - minimum) + (1 - full) * generation.average
+			generation.shares = nil
+			generated = math.floor(generation.average + 0.5)
+			generation.automatic = generated > 0
+		end
 		local burst = chargeBursts[charge]
 		if burst then
 			generated = generated + (model.StackCount(seconds, { rate = burst.rate, perEvent = burst.perEvent, first = burst.first, duration = duration,
@@ -561,6 +609,8 @@ function Mechanics.Detect(context)
 			emit("use" .. charge .. "Charges",
 				"You lose all " .. charge .. " Charges on reaching the maximum of one.", false,
 				"Do not retain " .. charge .. " Charges after the forced loss", false)
+		elseif retainedCap > 0 and chargeQuestions[charge][1] then
+			emit("use" .. charge .. "Charges", table.concat(chargeQuestions[charge], "\n"), true, "Do you maintain " .. charge .. " Charges?")
 		end
 		if not converted and cap > minimum and rate > 0 and charge ~= "Endurance" then
 			local assumption = policy.Rate(context.settings, rate, math.min(4, seconds))
@@ -574,7 +624,7 @@ function Mechanics.Detect(context)
 	local crit = math.max(0, math.min(1, (out.CritChance or 0) / 100))
 	local rageHitRate = rageHitAmount > 0 and hits or hits * crit
 	local ragePerHit = rageHitAmount + rageCritAmount * (rageHitAmount > 0 and crit or 1)
-	local rageRate = rageRegen + ragePerHit * math.min(rageHitRate, 1 / rageHitInterval)
+	local rageRate = rageRegen + rageOther + ragePerHit * math.min(rageHitRate, 1 / rageHitInterval)
 	local spendingRage = (out.RagePerSecondCost or 0) > 0 or main.activeEffect.grantedEffect.id:match("^RageVortex") ~= nil
 	for _, skill in ipairs(active) do
 		if skill.activeEffect.grantedEffect.name == "Berserk" then spendingRage = true end
@@ -591,15 +641,20 @@ function Mechanics.Detect(context)
 		local loss = rageRegen > 0 and 0 or (out.InherentRageLoss or 10) * math.exp(-gainRate * delay)
 		local full = not context.mapping and not review and rageRate > loss
 		local amount = full and rageCap or math.min(rageCap, rageMinimum + rageRate * seconds)
-		local buildUp = full and string.format("full after about %.0fs", math.ceil((rageCap - rageMinimum) / (rageRate - loss)))
+		local fullAfter = full and math.ceil((rageCap - rageMinimum) / (rageRate - loss))
+		local buildUp = full and string.format("full after about %gs", fullAfter)
 			or string.format("counted for %gs", seconds)
 		stacks("multiplierRage", amount,
 			table.concat(rageReasons, "\n")
 				.. string.format("\nGeneration %.2f Rage/s, %s; minimum %g, maximum %g; once per %.2fs on hit.", rageRate, buildUp,
 					rageMinimum, rageCap, rageHitInterval), review, nil, {
 				seconds = seconds, rate = rageRate, minimum = rageMinimum, interval = rageHitInterval,
-				hits = rageHitRate, perHit = ragePerHit, regen = rageRegen, spending = spendingRage, frequent = frequent,
+				hits = rageHitRate, perHit = ragePerHit, regen = rageRegen, spending = spendingRage, frequent = frequent, fullAfter = fullAfter,
 			})
+	end
+
+	if rageCap > 0 and rageQuestions[1] then
+		stacks("multiplierRage", 1, table.concat(rageQuestions, "\n"), true)
 	end
 
 	if ownHit then
@@ -797,14 +852,15 @@ function Timeline.Detect(context)
 						policy.Scenario("You resummon this golem in this window."))
 				end
 			end
-			if id == "ArcaneCloak" then
-				local result = probeOutput(context, skill)
-				local fraction = skill.skillModList:Sum("BASE", skill.skillCfg, "Multiplier:ArcaneCloakConsumedMana")
-				if result and (result.ManaUnreserved or 0) > 0 and fraction > 0 then
-					emit("arcaneCloakUsedRecentlyCheck", "Arcane Cloak spends " .. string.format("%.1f", fraction * 100) .. "% of current mana.", true,
-						"Include a recent Arcane Cloak use at full mana?", nil, nil,
-						policy.Scenario("You use Arcane Cloak at full mana in the last 4 seconds."))
-				end
+		end
+		-- Automation can also use it for you
+		if skill.activeEffect.grantedEffect.id == "ArcaneCloak" and model.SkillEnabled(skill) then
+			local result = probeOutput(context, skill)
+			local fraction = skill.skillModList:Sum("BASE", skill.skillCfg, "Multiplier:ArcaneCloakConsumedMana")
+			if result and (result.ManaUnreserved or 0) > 0 and fraction > 0 then
+				emit("arcaneCloakUsedRecentlyCheck", "Arcane Cloak spends " .. string.format("%.1f", fraction * 100) .. "% of current mana.", true,
+					"Include a recent Arcane Cloak use at full mana?", nil, nil,
+					policy.Scenario("You use Arcane Cloak at full mana in the last 4 seconds."))
 			end
 		end
 	end
@@ -2199,6 +2255,60 @@ end
 local function hitType(out, name)
 	return (out[name .. "HitAverage"] or 0) + ((out.MainHand or { })[name .. "HitAverage"] or 0) + ((out.OffHand or { })[name .. "HitAverage"] or 0)
 end
+-- How often each damage type is the highest of a hit. Every type rolls its own
+-- damage between a minimum and a maximum, so wide ranges take turns on top.
+local function highestShares(out)
+	local shares, hands = { }, { }
+	for _, hand in ipairs({ out.MainHand or { }, out.OffHand or { }, out }) do
+		if (hand.TotalMax or 0) > 0 and (hand ~= out or #hands == 0) then t_insert(hands, hand) end
+	end
+	for _, hand in ipairs(hands) do
+		local ranges = { }
+		for _, kind in ipairs({ "Physical", "Fire", "Cold", "Lightning", "Chaos" }) do
+			local low, high = hand[kind .. "Min"] or 0, hand[kind .. "Max"] or 0
+			if high > 0 and (hand[kind .. "HitAverage"] or 0) > 0 then ranges[kind] = { low, math.max(high, low + 1e-6) } end
+		end
+		for kind, range in pairs(ranges) do
+			local total, steps = 0, 100
+			for step = 1, steps do
+				local roll, chance = range[1] + (range[2] - range[1]) * (step - 0.5) / steps, 1
+				for other, limits in pairs(ranges) do
+					if other ~= kind then chance = chance * math.max(0, math.min(1, (roll - limits[1]) / (limits[2] - limits[1]))) end
+				end
+				total = total + chance / steps
+			end
+			shares[kind] = (shares[kind] or 0) + total / #hands
+		end
+	end
+	return shares
+end
+
+-- A hit grants 25 Resonance per second for 2 seconds to the types that were not
+-- its highest. A type loses 5 per second while it gains none, up to 50 in total.
+-- https://poedb.tw/us/Trinity_Support  https://poedb.tw/us/Unholy_Trinity_Support
+local function mixedResonance(facts, skill, out, allowed)
+	local shares, total = highestShares(out), 0
+	local rate = policy.HitRate(facts.context, out)
+	for kind in pairs(allowed) do total = total + (shares[kind] or 0) end
+	local top, second
+	for kind in pairs(allowed) do
+		if not top or (shares[kind] or 0) > (shares[top] or 0) or shares[kind] == shares[top] and kind < top then top = kind end
+	end
+	for kind in pairs(allowed) do
+		if kind ~= top and (not second or (shares[kind] or 0) > (shares[second] or 0) or shares[kind] == shares[second] and kind < second) then second = kind end
+	end
+	-- The type that is highest most often gains the least.
+	local gains = rate * (total - (shares[top] or 0))
+	local gaining = 1 - math.exp(-2 * gains)
+	if gains <= 0 or 25 * gaining <= 5 * (1 - gaining) then return end
+	local average = math.floor(math.max(0, 50 - 5 * math.exp(-2 * gains) / gains))
+	if average < 1 then return end
+	return {
+		amount = average, cap = 50, allowZero = true, review = average < 40, assumption = policy.Scenario("You keep hitting."),
+		reason = string.format("%s: %.0f%% of hits are mostly %s and %.0f%% mostly %s, at %.1f hits per second.\nYour lowest count stays around %d.",
+			skill.activeEffect.grantedEffect.name, 100 * shares[top], top, 100 * shares[second], second, rate, average)
+	}
+end
 for _, entry in ipairs({ { "configResonanceCount", "SupportTrinity", { Fire = true, Cold = true, Lightning = true } },
 	{ "configUnholyResonanceCount", "SupportUnholyTrinity", { Physical = true, Lightning = true, Chaos = true } } }) do
 	local var, id, allowed = unpack(entry)
@@ -2221,6 +2331,10 @@ for _, entry in ipairs({ { "configResonanceCount", "SupportTrinity", { Fire = tr
 				end
 			end
 		end
+		local main = facts.context.mainSkill
+		local mainProbe = personal(main) and facts.Applied(main, id) and facts.Probe(main)
+		local mixed = mainProbe and mixedResonance(facts, main, mainProbe.player.output, allowed)
+		if mixed then return mixed end
 		local types = { }; for kind in pairs(pure) do t_insert(types, kind) end; table.sort(types)
 		if #types == 1 and not uncertain and #instances > 0 then
 			return {

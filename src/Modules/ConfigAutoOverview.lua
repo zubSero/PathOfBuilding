@@ -16,7 +16,6 @@ local function sourceText(row)
 	if first then
 		return StripEscapes(first.name):gsub("%s+", " ") .. (#row.sources > 1 and (" +" .. (#row.sources - 1)) or "")
 	end
-	if row.previous and not row.active then return "Manual setting" end
 	return row.configured and "Configuration" or "Build"
 end
 
@@ -91,7 +90,7 @@ local function actions(row, set, edited)
 		and spec and spec.actor == "player" and row.link and first.stat == spec.flag and first.condition == "KilledRecently"
 		and (row.active and set.input.conditionKilledRecently
 			or not row.active and not set.input.conditionKilledRecently and edited("conditionKilledRecently"))
-	row.canEdit = not row.killToggle and option and (row.amountVar ~= nil or option.type == "check" and (row.configured or not row.active))
+	row.canEdit = not row.killToggle and option and (row.amountVar ~= nil or (option.type == "check" or row.other) and (row.configured or not row.active))
 	row.canRestore = row.edited and set.autoActivity
 end
 
@@ -110,7 +109,7 @@ local function status(config, ui)
 	elseif skill and skill.activeEffect.grantedEffect.id == "Melee" then
 		return config.build.skillsTab.socketGroupList[1] and "Using Default Attack. Check your main skill." or "Add your main skill in Skills to get started."
 	end
-	if not set then return narrow and "Your own settings are active." or "Your own settings are active. Mapping and Boss fight each get a separate setup." end
+	if not set then return narrow and "Choose what you want to check." or "Choose Mapping or Boss fight. PoB fills in the settings from your gear, passives and skills." end
 	local target = ({ None = "Regular enemy", Pinnacle = "Pinnacle boss", Uber = "Uber Pinnacle boss" })[set.input.enemyIsBoss]
 	return (target and (target .. ". ") or "") .. (narrow and "Auto-update is on." or "Updates with your gear and skills.")
 end
@@ -143,7 +142,7 @@ local function drawChoice(self, viewPort, noTooltip)
 		DrawImage(ornament.handle, width - 213, -96, 266, 266, unpack(ornament))
 		SetViewport()
 	end
-	-- Three choices share the row, so a small window only has room for the name.
+	-- The choices share the row, so a small window only has room for the name.
 	local small = width < 120
 	local left = x + (small and 8 or 14)
 	if width >= 216 then
@@ -190,12 +189,34 @@ local function setRows(view, config)
 	list.selIndex = nil
 	-- Keep the last result while a changed build is being checked again, so
 	-- a card does not jump back and forth after every edit.
+	local results = view.impact.set == set and view.impact.results or { }
 	for _, row in ipairs(list.list) do
-		if row.configured and row.active and view.impact.set == set and view.impact.results[row.var] then
-			row.active, row.noImpact = false, true
+		local result = results[row.var]
+		if result and (result.off or false) == not row.configured then
+			if not result.none then
+				row.gain = result.text
+			elseif row.configured and row.active then
+				row.active, row.noImpact = false, true
+			end
 		end
 	end
-	sources.Sort(list.list)
+	-- Any other setting gets a card once it is known to matter for this build.
+	view.others = sources.Others(config, edited, current or { }, list.list)
+	for _, row in ipairs(view.others) do
+		local result = results[row.var]
+		if result and (result.off or false) == not row.configured then
+			row.gain = result.text
+			-- A choice that only costs damage is not something you miss.
+			local worse = not row.configured and row.choice and (result.change or 0) < 0
+			if row.gain and not worse then
+				table.insert(list.list, row)
+			elseif row.edited and result.none then
+				row.active, row.noImpact = false, true
+				table.insert(list.list, row)
+			end
+		end
+	end
+	sources.Sort(list.list, view.impact.set == set and view.impact.damage)
 	for index, row in ipairs(list.list) do
 		row.saved = set.autoActivity and not current
 		row.manual = row.configured and not set.autoActivity
@@ -218,27 +239,39 @@ local function checkImpact(view, config)
 	if view.settings or build.viewMode ~= "CONFIG" or main.popups[1] or view.revision ~= build.outputRevision
 		or view.set ~= config.configSets[config.activeConfigSetId] then return end
 	if impact.set ~= view.set then
-		impact.set, impact.results, impact.revision = view.set, { }, nil
+		impact.set, impact.results, impact.damage, impact.revision = view.set, { }, { }, nil
 	end
 	if impact.revision ~= build.outputRevision then
 		impact.revision, impact.queue = build.outputRevision, { }
-		for _, row in ipairs(view.controls.effects.list) do
-			if row.configured and (row.active or row.noImpact) then
-				-- A setting without an earlier result comes first.
-				table.insert(impact.queue, impact.results[row.var] == nil and 1 or #impact.queue + 1, row)
-			end
+		local function queue(row)
+			-- A setting without an earlier result comes first.
+			table.insert(impact.queue, impact.results[row.var] == nil and 1 or #impact.queue + 1, row)
 		end
+		for _, row in ipairs(view.controls.effects.list) do
+			local option = model.optionsByName[row.var]
+			if not row.other and option and (row.configured and (row.active or row.noImpact)
+				or not row.configured and not row.active and (option.type == "check" or row.on)) then queue(row) end
+		end
+		for _, row in ipairs(view.others) do queue(row) end
 	end
 	local row = table.remove(impact.queue, 1)
 	if not row then return end
-	local result = sources.HasNoImpact(config, row)
-	if result ~= (impact.results[row.var] or false) then view.revision = nil end
+	local previous = impact.results[row.var]
+	local result = sources.Impact(config, row) or { }
+	if not row.other and row.configured and (result.none or false) ~= (previous and previous.none or false) then view.revision = nil end
 	impact.results[row.var] = result
+	row.gain = result.text
+	-- Order the cards once, after the last effect, so they do not keep moving.
+	if #impact.queue == 0 then
+		impact.damage = { }
+		for var, entry in pairs(impact.results) do impact.damage[var] = entry.damage end
+		view.revision = nil
+	end
 end
 
 function M.New(config, ui)
 	local view = new("ControlHost"):ControlHost()
-	view.impact = { results = { } }
+	view.impact = { results = { }, damage = { } }
 	local controls = view.controls
 	function view:Status()
 		if self.updated and self.updated == ui.Active(config) and GetTime() < self.confirmUntil and not config.autoSetupError then
@@ -267,6 +300,13 @@ function M.New(config, ui)
 		chooseView(false)
 	end)
 	controls.back.shown = function() return ui.Enabled() and view.settings end
+	-- Only for players who know what each setting does, so it stays in the full form.
+	controls.manual = new("ButtonControl"):ButtonControl(nil, { 0, 0, 142, 22 }, "Use manual setup", function()
+		config:SelectControl(nil)
+		ui.UseManual(config)
+	end)
+	controls.manual.shown = function() return ui.Enabled() and view.settings and ui.Active(config) ~= nil end
+	controls.manual.tooltipText = "Set everything yourself, without Auto-configure.\nMapping and Boss fight keep their own setup."
 	controls.settings = new("ButtonControl"):ButtonControl(anchor, { 0, 0, 130, 24 }, "All settings", function()
 		view:ShowSettings()
 		chooseView(true)
@@ -299,25 +339,20 @@ function M.New(config, ui)
 			view.confirmUntil = GetTime() + 2000
 		end
 	end
-	-- Without a key this is the manual setup, which is never scanned.
 	local function activity(key, label, icon, short, description)
-		local button = new("ButtonControl"):ButtonControl(anchor, { 0, 58, 148, 26 }, label, function()
-			if key then selectActivity(key) else ui.UseManual(config) end
-		end)
+		local button = new("ButtonControl"):ButtonControl(anchor, { 0, 58, 148, 26 }, label, function() selectActivity(key) end)
 		button.locked = function()
 			local set = ui.Active(config)
 			return (set and set.autoActivity) == key
 		end
 		button.tooltipText = function()
-			if not key then return "Your own settings. Switching keeps both activity setups." end
 			return button.locked() and "Click to check your build again. Your edits are kept."
-				or "PoB fills in a separate setup for this activity. Your manual setup stays unchanged."
+				or "PoB fills in the settings for this activity from your build."
 		end
 		button.assetPath = "Assets/" .. icon .. ".png"
 		button.Draw, button.short, button.description = drawChoice, short, description
 		return button
 	end
-	controls.manual = activity(nil, "Manual", "fracturedicon", "Your settings", "Your own settings")
 	controls.maps = activity("maps", "Mapping", "memoryicon", "Regular kills", "Regular enemies and kills")
 	controls.boss = activity("boss", "Boss fight", "exarchicon", "No kills", "One boss, no kills")
 	controls.update = new("ButtonControl"):ButtonControl(anchor, { 0, 70, 134, 22 }, "Update setup", function()
@@ -333,6 +368,8 @@ function M.New(config, ui)
 	controls.update.tooltipText = "Check your build again and keep your edits."
 	controls.details = new("ButtonControl"):ButtonControl(anchor, { 0, 70, 90, 22 }, "Details...", function() ui.OpenDetails(config) end)
 	controls.details.tooltipText = "See all setup changes and advanced options."
+	-- The window keeps its rows, so wait until the setup matches the build.
+	controls.details.enabled = function() return not config.build.buildFlag and not config.autoSetupPending end
 	-- The same boss types as in All settings. The choice stays with this setup.
 	local bosses, regular = { }, { }
 	for _, option in ipairs(require("Modules.ConfigOptions")) do
@@ -359,7 +396,7 @@ function M.New(config, ui)
 		local set = ui.Active(config)
 		return set ~= nil and set.autoActivity == "boss"
 	end
-	controls.tier.tooltipText = "Check your build against this type of boss.\nYour manual setup keeps its own boss."
+	controls.tier.tooltipText = "Check your build against this type of boss."
 	local list = new("ConfigEffectListControl"):ConfigEffectListControl(anchor, function(row, action)
 		if not config.build.buildFlag and not config.autoSetupPending then M.OpenEffect(config, ui, row, action) end
 	end)
@@ -376,8 +413,12 @@ function M.New(config, ui)
 				SetDrawLayer(nil, 10)
 				SetDrawColor(0.1, 0.1, 0.1)
 				DrawImage(nil, vp.x, vp.y, vp.width, header.height)
-				caption(vp.x + 164, vp.y + 8, 16, "All settings", vp.width - 172)
+				local set = ui.Active(config)
+				controls.manual.x, controls.manual.y = vp.x + vp.width - 158, vp.y + 6
+				caption(vp.x + 164, vp.y + 8, 16, "All settings" .. muted .. "   "
+					.. (not set and "Manual setup" or set.autoActivity == "maps" and "Mapping" or "Boss fight"), vp.width - 172 - (set and 158 or 0))
 				controls.back:Draw(header, true)
+				if set then controls.manual:Draw(vp) end
 				SetDrawLayer(nil, 0)
 				return { x = vp.x, y = vp.y + header.height, width = vp.width, height = vp.height - header.height }
 			end
@@ -393,9 +434,9 @@ function M.New(config, ui)
 		local extra = self.custom and width < 482 and 30 or 0
 		controls.custom.x, controls.custom.y = extra > 0 and 0 or width - 314, extra > 0 and 56 or 0
 		local gap = width < 482 and 6 or 12
-		local choiceWidth = math.floor((width - 2 * gap) / 3)
+		local choiceWidth = math.floor((width - gap) / 2)
 		local choiceHeight = short and 60 or 74
-		for i, name in ipairs({ "manual", "maps", "boss" }) do
+		for i, name in ipairs({ "maps", "boss" }) do
 			local choice = controls[name]
 			choice.x, choice.y = (i - 1) * (choiceWidth + gap), 58 + extra
 			choice.width, choice.height = choiceWidth, choiceHeight
@@ -423,7 +464,15 @@ function M.New(config, ui)
 		local skill = env and env.player.mainSkill
 		local title = skill and skill.activeEffect.grantedEffect.name or "Effects"
 		local space = width - right - (controls.tier:IsShown() and controls.tier.width + 12 or 0)
-		if space > 130 then caption(x, y + barY + 1, 18, title, space) end
+		local damage = skill and not skill.skillData.showAverage and sources.Damage(env.player.output) or 0
+		if damage > 0 and space > 130 then
+			local amount = "^7" .. (damage >= 1e6 and string.format("%.1f million", damage / 1e6) or formatNumSep(string.format("%.0f", damage)))
+			caption(x, y + barY - 3, 26, amount, space)
+			local used = DrawStringWidth(26, "VAR", amount) + 10
+			if space > used + 60 then caption(x + used, y + barY + 5, 16, muted .. "damage per second with " .. title, space - used) end
+		elseif space > 130 then
+			caption(x, y + barY + 1, 18, title, space)
+		end
 		if not list.shown then
 			caption(x, y + list.y + 14, 16, muted .. "No combat effects found for this build yet.", width)
 		end
@@ -496,7 +545,8 @@ function M.OpenEffect(config, ui, row, action)
 			if amount ~= var then set.input[var] = value > 0 or nil end
 			set.input[amount] = value > 0 and value or nil
 		else
-			set.input[var] = controls.value.state or nil
+			-- A list has no on or off, so use the choice the card describes
+			set.input[var] = controls.value.state and (row.on or true) or nil
 		end
 		commitEdit(config, ui, set)
 		main:ClosePopup()

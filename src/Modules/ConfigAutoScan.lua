@@ -38,6 +38,7 @@ local choices = require("Modules.ConfigAutoRulesBuild").Choices
 local position = require("Modules.ConfigAutoRulesBuild").Position
 local shrines = require("Modules.ConfigAutoRulesBuild").Shrines
 local model = require("Modules.ConfigAutoModel")
+local grants = require("Modules.ConfigAutoGrants")
 local profiles = require("Modules.ConfigAutoModel").Profiles
 local quests = require("Modules.ConfigAutoRulesBuild").Quests
 local stuns = require("Modules.ConfigAutoRulesCombat").Stuns
@@ -400,21 +401,30 @@ local function playerUsesSkill(skill)
 		and not skill.minion
 end
 -- Modifier text from equipped items and allocated passives, in source order.
+local function itemLines(lines, slot, item)
+	for _, field in ipairs({ "explicitModLines", "implicitModLines", "enchantModLines", "scourgeModLines", "crucibleModLines" }) do
+		for _, line in ipairs(item[field] or { }) do
+			if not line.disabled and item:CheckModLineVariant(line) then
+				t_insert(lines, { text = itemLib.applyRange(line.line, line.range or 1, line.valueScalar, line.corruptedRange),
+					mods = not line.extra and line.modList, source = slot .. ": " .. item.name, name = item.name, location = slot, itemId = item.id, order = #lines + 1 })
+			end
+		end
+	end
+end
+-- Effects of the flasks and tinctures that you enabled on the Items tab.
+function M.FlaskLines(env)
+	local lines = { }
+	for item in pairs(env.flasks or { }) do itemLines(lines, "Flask", item) end
+	for item in pairs(env.tinctures or { }) do itemLines(lines, "Tincture", item) end
+	table.sort(lines, function(a, b) return a.source == b.source and a.order < b.order or a.source < b.source end)
+	return lines
+end
 function M.SourceLines(env)
 	local lines = { }
 	for slot, item in pairs(env.player.itemList) do
 		-- Flask activation is an Items-tab choice; do not infer permanent uptime.
 		local shieldForMinions = item.type == "Shield" and env.allocNodes[45175] and env.allocNodes[45175].dn == "Necromantic Aegis"
-		if not item.flaskData and not item.tinctureData and not shieldForMinions then
-			for _, field in ipairs({ "explicitModLines", "implicitModLines", "enchantModLines", "scourgeModLines", "crucibleModLines" }) do
-				for _, line in ipairs(item[field] or { }) do
-					if not line.disabled and item:CheckModLineVariant(line) then
-						t_insert(lines, { text = itemLib.applyRange(line.line, line.range or 1, line.valueScalar, line.corruptedRange),
-							mods = not line.extra and line.modList, source = slot .. ": " .. item.name, name = item.name, location = slot, itemId = item.id, order = #lines + 1 })
-					end
-				end
-			end
-		end
+		if not item.flaskData and not item.tinctureData and not shieldForMinions then itemLines(lines, slot, item) end
 	end
 	for _, node in pairs(env.allocNodes) do
 		-- Conversion ("Other") radius jewels rewrite the stats of nodes in
@@ -424,7 +434,7 @@ function M.SourceLines(env)
 		for _, radius in ipairs(env.radiusJewelList or { }) do
 			if radius.type == "Other" and radius.nodes and radius.nodes[node.id] then changed = true end
 		end
-		if not changed and node.type ~= "Mastery" then
+		if not changed then
 			for index, text in ipairs(node.sd or { }) do
 				local parsed = node.mods and node.mods[index]
 				t_insert(lines, { text = text, mods = parsed and not parsed.extra and parsed.list,
@@ -629,7 +639,7 @@ local function newScanContext(build, mapping, seconds, planned, settings)
 	ctx.activity = policy.Activity(ctx, env.player.output)
 	ctx.hitRate = policy.HitRate(ctx, env.player.output)
 	ctx.selfHit = mainSkill.skillFlags.hit and playerUsesSkill(mainSkill) and ctx.activity > 0
-	ctx.lines = M.SourceLines(env)
+	ctx.lines, ctx.flaskLines = M.SourceLines(env), M.FlaskLines(env)
 	function ctx.propose(spec) return proposeEntry(ctx, spec) end
 	-- Rule modules keep the positional form; in-file callers use propose().
 	function ctx.suggest(var, reason, review, label, value, requires, assumption, choices, activation)
@@ -699,9 +709,14 @@ local function proposeSecondaryHits(ctx)
 		and visibility.isRelevantForBuild(optionsByName.conditionHitRecently, ctx.snapshot)
 	local needSpell = not ctx.found.conditionHitSpellRecently and not ctx.env.player.modDB:GetCondition("HitSpellRecently")
 		and visibility.isRelevantForBuild(optionsByName.conditionHitSpellRecently, ctx.snapshot)
-	if not (needHit or needSpell) then return end
+	-- Such as The Iron Mass, which rewards your Skeletons for your own weapon hit.
+	-- https://poedb.tw/us/The_Iron_Mass
+	local needWeapon = not ctx.found.conditionHitRecentlyWithWeapon and not ctx.env.player.modDB:GetCondition("HitRecentlyWithWeapon")
+		and not ctx.env.player.modDB:GetCondition("Unarmed") and visibility.isRelevantForBuild(optionsByName.conditionHitRecentlyWithWeapon, ctx.snapshot)
+	if not (needHit or needSpell or needWeapon) then return end
 	for _, skill in ipairs(ctx.env.player.activeSkillList) do
-		if skill ~= ctx.mainSkill and skill.skillFlags.hit and (needHit or skill.skillFlags.spell)
+		local weapon = skill.skillFlags.weapon1Attack or skill.skillFlags.weapon2Attack
+		if skill ~= ctx.mainSkill and skill.skillFlags.hit and (needHit or needSpell and skill.skillFlags.spell or needWeapon and weapon)
 			and playerUsesSkill(skill) and events.IsDirect(skill) then
 			local probe = ctx.probeSkill(skill)
 			if probe and model.HasGeneratingHit(probe.player.output) then
@@ -714,7 +729,10 @@ local function proposeSecondaryHits(ctx)
 				if needSpell and skill.skillFlags.spell then
 					needSpell = not ctx.propose({ var = "conditionHitSpellRecently", label = label, reason = reason, review = true })
 				end
-				if not (needHit or needSpell) then return end
+				if needWeapon and weapon then
+					needWeapon = not ctx.propose({ var = "conditionHitRecentlyWithWeapon", label = label, reason = reason, review = true })
+				end
+				if not (needHit or needSpell or needWeapon) then return end
 			end
 		end
 	end
@@ -907,10 +925,13 @@ local function proposeMainSkillEffects(ctx)
 	end
 	for _, element in ipairs({ "Fire", "Cold", "Lightning" }) do
 		if activity > 0 and mainSkill.skillFlags.hit and mainSkill.skillFlags["apply" .. element .. "Exposure"] then
-			ctx.propose({ var = "conditionEnemy" .. element .. "Exposure", reason = "Main skill: " .. name
-				.. ". Applies " .. element .. " Exposure on hit.", review = false,
-				label = element .. " Exposure from your main skill",
-					assumption = policy.Scenario("Keep hitting to maintain Exposure.") })
+			-- Exposure lasts 4 seconds: https://poedb.tw/us/Exposure
+			local chance = m_min(100, mainSkill.skillModList:Sum("BASE", mainSkill.skillCfg, element .. "ExposureChance"))
+			local assumption = policy.Refresh(ctx.settings, policy.RawHitRate(output) * activity * chance / 100, 4, ctx.seconds)
+			assumption.uptime = 1 - math.exp(-assumption.expected)
+			if chance >= 100 then assumption.automatic = true end
+			ctx.propose({ var = "conditionEnemy" .. element .. "Exposure", reason = string.format("Main skill: %s. %g%% chance to apply %s Exposure on hit.",
+				name, chance, element), review = not assumption.automatic, label = element .. " Exposure from your main skill", assumption = assumption })
 		end
 	end
 end
@@ -969,6 +990,13 @@ local function proposeAuxiliarySkills(ctx)
 						label = "Recently cast Dash", assumption = assumption })
 				end
 			end
+			-- In maps you cross the gaps between packs with it. A boss fight may not need it.
+			if skillActivity > 0 and playerUsesSkill(skill) and not skill.skillData.triggered and skill.skillTypes[SkillType.Movement] then
+				local probe = ctx.probeSkill(skill)
+				local assumption = policy.SkillUse(probe and (probe.player.output.Cooldown or probe.player.output.Time), skillActivity)
+				ctx.propose({ var = "conditionUsedMovementSkillRecently", reason = "Enabled movement skill: " .. name .. ".",
+					review = not (ctx.mapping and assumption.automatic), label = "Recent use of " .. name, assumption = assumption })
+			end
 			if name:match("^Summon Lightning Golem") then
 				ctx.propose({ var = "summonLightningGolemEnableWrath", reason = "Enabled skill: " .. name
 					.. ". Includes its aura while nearby.", review = true,
@@ -1022,7 +1050,17 @@ local function proposeAuxiliarySkills(ctx)
 			end
 			for _, effect in ipairs(skill.effectList) do
 				local question = support.skillQuestions[effect.grantedEffect.name]
-				if question and (not question.mapping or ctx.mapping) then
+				if effect.grantedEffect.name == "Feeding Frenzy" and skill.minion then
+					-- https://poedb.tw/us/Feeding_Frenzy_Support
+					local stats, probe = calcLib.buildSkillInstanceStats(effect, effect.grantedEffect), ctx.probeSkill(skill)
+					local chance = m_min(100, stats["minion_grant_puppet_master_buff_to_parent_on_hit_%"] or 0)
+					local hits = probe and probe.minion and policy.RawHitRate(probe.minion.output) * m_max(1, probe.player.output.ActiveMinionLimit or 1) or 0
+					local assumption = policy.Refresh(ctx.settings, hits * chance / 100, (stats.puppet_master_base_duration_ms or 0) / 1000, ctx.seconds)
+					assumption.uptime = 1 - math.exp(-assumption.expected)
+					ctx.propose({ var = question.var, review = not assumption.automatic, label = "Feeding Frenzy from " .. name, assumption = assumption,
+						reason = string.format("%s, supported by Feeding Frenzy.\n%.1f hits per second, %g%% chance per hit.\nActive about %.0f%% of the time.",
+							name, hits, chance, assumption.uptime * 100) })
+				elseif question and (not question.mapping or ctx.mapping) then
 					ctx.propose({ var = question.var, reason = "Enabled skill: " .. name .. ", supported by " .. effect.grantedEffect.name .. ".",
 						review = true,
 							label = question.question })
@@ -1101,7 +1139,7 @@ local function runRuleRegistries(ctx)
 		ctx.propose({ var = "BrandsAttachedToEnemy", reason = source, review = false, label = "One Brand attached to the target", value = 1,
 			requires = requires, assumption = ctx.arcanistWave })
 	end
-	for _, rules in ipairs({ windows, batch, history, stacks, resources, choices, position, shrines, profiles, quests, stuns, uncertain }) do
+	for _, rules in ipairs({ windows, batch, history, stacks, resources, choices, position, shrines, profiles, quests, stuns, uncertain, grants }) do
 		pause()
 		rules.Detect(ctx)
 	end
@@ -1816,6 +1854,7 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 			or "Boss fights assume no kills. They start with the boss of your manual setup, or a Pinnacle boss. Change it on the overview.",
 	} }
 	summary.pace = scans[entries].pace
+	summary.checked = { }
 	for _, entry in ipairs(report) do
 		local var = entry.var
 		local kept = profiles.KeepsSetting(var, settings) and (base.input[var] ~= nil or base.placeholder[var] ~= nil)
@@ -1861,6 +1900,20 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 				value = M.SetupValueLabel(var, draft.input, draft.placeholder), status = status, reason = explanation,
 				events = events, calculation = rate and (rate.calculation or rate.spending), ask = rate and settings.askAllAssumptions,
 				missing = entry.status == "No source detected" })
+		end
+		-- Everything the overview should measure: what the scan applied, and what it
+		-- left out with a source, a manual value or a bonus in your build that asks for it.
+		local option = optionsByName[var]
+		if (option.type == "check" or option.type == "count" or option.type == "countAllowZero"
+			or option.type == "list" and entry.review and not entry.choices) and not kept and not structural[var] and not savedQuest[var] then
+			local proposed, manual = entry.review and not entry.numeric and entry.value, base.input[var]
+			local on = proposed or manual
+			if on == nil or on == false or on == 0 then on = option.type == "check" or 1 end
+			local missing = entry.status == "No source detected"
+			if applied[var] or entry.review and proposed and proposed ~= 0 or missing then
+				summary.checked[var] = { on = on, missing = missing, manual = manual and manual ~= 0, requires = entry.requires,
+					choice = entry.choices ~= nil, reason = not missing and entry.reason or nil }
+			end
 		end
 	end
 	return draft, summary, report, applied

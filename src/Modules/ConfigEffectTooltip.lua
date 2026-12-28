@@ -1,6 +1,6 @@
 -- Path of Building
 --
--- Explain the current result separately from what a manual setting requests.
+-- Explain the current result of an effect and where it comes from.
 -- Read the last scan's inputs only when they still describe the current setup.
 local M = { }
 local fmt = string.format
@@ -9,19 +9,23 @@ local function number(n)
 	return tostring(formatRound(n, 2))
 end
 
-local function requested(row, value)
-	if type(value) == "number" then return number(value) .. (row.percent and "%" or "") end
-	if row.amountVar and not row.percent and row.maximum then return "max" end
-	return "On"
-end
-
-local function omission(row)
+local function omission(row, set)
 	local info, calc, events = row.info, row.calculation, row.events
 	if row.noImpact then
 		return "Changes no results", "This setting is on, but PoB's results are the same without it. Your build may not use it, or its benefit is already capped."
 	end
 	if row.killToggle and not row.killed then return "Killed Recently is off", "Killed Recently is off in this setup. This source requires a kill." end
 	if row.edited and not row.configured then return "Turned off by edit", "An edit turns this off. Use automatic to check it again." end
+	if row.var == "conditionKilledRecently" and not row.configured and set.autoActivity == "boss" then
+		return "Needs a kill", "Boss fight assumes no kills. Turn this on if the boss brings other enemies."
+	end
+	if row.bonus and not row.configured then
+		return "Your build has a bonus for this", "PoB found nothing in your build that causes this. Turn it on if you do it yourself."
+	end
+	if row.other and not row.configured then
+		if row.reason then return "Needs your answer", (row.reason:gsub("Combat assumption: ", "")) end
+		return "On in your manual setup", "PoB found nothing in your build that causes this, so this setup leaves it out."
+	end
 	if row.configured then return "Inactive setting", "The setting is on, but PoB applies no effect. Check its requirements in All settings." end
 	if row.saved then return "Saved setup", "The saved setup leaves this out. Update setup checks it against the current build." end
 	if row.noKills then return "Needs a kill", "Boss fight assumes no kills, so this on-kill effect is off." end
@@ -42,25 +46,22 @@ local function omission(row)
 	if calc and calc.frequent == false then return "Rage can decay", "Gains are too far apart to assume that Rage stays up." end
 	if calc and calc.critOnly then return "Critical hits only", "The estimate depends on critical hits. Confirm the effect you maintain." end
 	if calc and calc.average and calc.retained < 1 then
-		return "Too infrequent", fmt("You would keep only %.1f charges on average.", calc.average)
+		return "Too infrequent", fmt("You would keep only %.1f %s on average.", calc.average, calc.unit or "charges")
 	end
 	if events and events.expected < events.threshold then
 		local unit = calc and calc.crits and "gains" or "applications"
 		return "Too infrequent", fmt("Auto-configure requires %g expected %s.", events.threshold, unit),
 			fmt("%s expected %s in %gs. Needs %g.", number(events.expected), unit, events.seconds, events.threshold)
 	end
-	if row.activity and row.var == "conditionFullLife" and #row.sources == 0 then
-		return "Full Life uncertain", "PoB cannot tell whether you stay at full Life during combat."
-	end
-	if row.activity and row.var == "conditionLeeching" and #row.sources == 0 then
-		return "Leech uptime unknown", "A source of leech alone cannot establish that you are still leeching at full recovery."
-	end
-	if #row.sources == 0 and not calc then
-		return "No source found", "PoB found no matching source in this build. Check the equipped items, allocated passives and enabled skills."
-	end
-	if info and info.missing then return "Unverified", "A possible source exists, but PoB could not verify it for this build." end
+	if info and info.missing then return "PoB can't confirm it", "A possible source exists, but PoB could not verify it for this build." end
 	if row.activity then return "Uptime unknown", "PoB could not establish reliable uptime for this activity." end
-	return "Off in manual", "This effect is off in the manual setup. Choose an activity to check it."
+	return "Not checked", "This effect is off. Choose Mapping or Boss fight to check it."
+end
+
+-- What an effect that is left out would add, for a certain amount if it has one.
+function M.Missed(row)
+	if type(row.on) == "number" then return row.gain .. " at " .. row.on end
+	return (row.gain:match("^%-") and "" or "up to ") .. row.gain
 end
 
 function M.Describe(row, set, summary)
@@ -80,23 +81,17 @@ function M.Describe(row, set, summary)
 		if row.killToggle and not row.killed then row.events, row.calculation = nil, nil end
 		row.kills = summary.conditionKilledRecently and summary.conditionKilledRecently.events
 	end
-	local previous = row.previous and requested(row, row.previous)
-	if previous and (not row.active or type(row.previous) == "number" and row.previous ~= row.amount
-		or previous == "max" and row.amount ~= row.maximum) then
-		row.comparison = previous
-	end
 	row.overCap = row.maximum and ((row.requested or 0) > row.maximum or (row.amount or 0) > row.maximum)
-	row.unknown = row.configured and #row.sources == 0 and not row.calculation and (row.amountVar or row.var:match("^buff") or info and info.missing)
+	row.unknown = row.configured and #row.sources == 0 and not row.reason and not row.calculation and (row.amountVar or row.var:match("^buff") or info and info.missing)
 	if not row.active then
-		local reason, why, comparison = omission(row)
+		local reason, why, comparison = omission(row, set)
 		row.why, row.omission = why, comparison or why
 		if row.activity or row.configured then row.trigger = reason end
 	end
 	row.badge = row.noImpact and "No effect" or row.overCap and "Above cap" or row.custom and "Custom" or row.unknown and "Check source"
-		or row.edited and "Edited" or row.comparison and "Manual " .. row.comparison
-		or row.estimated and "Estimated" or row.manual and "Manual" or ""
+		or row.edited and "Edited" or row.estimated and "Estimated" or ""
 	-- Reserve the warning colour for something the player should check.
-	-- An edit or a different manual value is only information.
+	-- An edit is only information.
 	row.attention = row.noImpact and (row.manual or row.edited) or row.overCap or row.custom or row.unknown
 end
 
@@ -123,7 +118,10 @@ local function explainEstimate(row, line)
 		if calc.regen > 0 then line(fmt("Includes %s Rage/s from regeneration.", number(calc.regen))) end
 		local total = calc.minimum + calc.rate * calc.seconds
 		local start = calc.minimum > 0 and (number(calc.minimum) .. " + ") or ""
-		if calc.regen == 0 and calc.perHit > 0 then
+		if calc.fullAfter then
+			line(fmt("Gains %s Rage/s. Full after about %gs of attacking.", number(calc.rate), calc.fullAfter))
+			return
+		elseif calc.regen == 0 and calc.perHit > 0 then
 			line(fmt("%s%s Rage x %s gains/s x %gs = %s Rage.", start, number(calc.perHit), number(math.min(calc.hits, 1 / calc.interval)), calc.seconds, number(total)))
 		else
 			line(fmt("%s%s Rage/s x %gs = %s Rage.", start, number(calc.rate), calc.seconds, number(total)))
@@ -133,6 +131,9 @@ local function explainEstimate(row, line)
 		elseif total % 1 ~= 0 and total >= 1 then
 			line(fmt("Rounded down to %g Rage.", math.floor(total + 1e-8)))
 		end
+	elseif calc.unit then
+		line(fmt(calc.rate >= 1 and "About %s gains per second." or "About one gain every %ss.", number(calc.rate >= 1 and calc.rate or 1 / calc.rate)))
+		line(fmt("About %.1f %s on average.", calc.average, calc.unit))
 	elseif calc.retained then
 		if calc.onBlock and calc.blocks and calc.rate == calc.blocks * calc.onBlock then
 			line(fmt("%s blocks/s x %g%% chance.", number(calc.blocks), calc.onBlock * 100))
@@ -194,7 +195,9 @@ local function explainResult(row, line)
 	elseif row.active and (row.manual or row.edited) and row.amountVar and not row.requested then
 		line(row.percent and "PoB uses the configured default effect." or "With no amount entered, PoB uses the maximum.")
 	end
-	if row.why then line(row.why, row.configured and amber or nil) end
+	for text in (row.why or row.active and row.other and row.reason or ""):gmatch("[^\n]+") do
+		line((text:gsub("Combat assumption: ", "")), not row.active and row.configured and amber or nil)
+	end
 end
 
 -- Use the same source artwork for the small label and the expanded tip.
@@ -261,20 +264,18 @@ function M.Fill(tooltip, row, width, action)
 		line("Applies to all on-kill effects in this setup.", muted)
 		return
 	end
-	local basis = row.edited and "Edited" or row.manual and "Manual" or row.saved and "Saved"
+	local basis = row.edited and "Edited" or row.manual and "Your setting" or row.saved and "Saved"
 		or not row.active and "Not counted" or row.estimated and "Estimated" or "Calculated by PoB"
 	line(row.name .. "   " .. (row.active and teal or muted) .. row.value .. (row.percent and " effect" or "") .. "    " .. muted .. basis, gold)
-	if row.comparison then
-		local old = row.comparison == "max" and ("maximum (" .. row.maximum .. ")") or row.comparison
-		line("Manual   " .. old .. "      " .. row.activity .. "   " .. row.value)
+	if row.gain and not row.active then
+		line(M.Missed(row):gsub("^%l", string.upper) .. (type(row.on) == "number" and "." or " while this is active."), gold)
+	elseif row.gain then
+		line(row.gain .. " compared with this build without it.", teal)
+		line("Effects strengthen each other, so these numbers do not add up.", muted)
 	end
-	if row.maximum then
+	if row.overCap then
 		local suffix = row.percent and "%" or ""
-		if row.comparison and type(row.previous) == "number" and row.previous > row.maximum then
-			line(fmt("Manual requests %g%s, above the current maximum of %g%s.", row.previous, suffix, row.maximum, suffix), amber)
-		elseif row.overCap then
-			line(fmt("The configured %g%s exceeds the maximum of %g%s.", row.requested or row.amount, suffix, row.maximum, suffix), amber)
-		end
+		line(fmt("The configured %g%s exceeds the maximum of %g%s.", row.requested or row.amount, suffix, row.maximum, suffix), amber)
 	end
 	if #row.sources > 0 or row.limit then
 		for i, source in ipairs(row.sources) do
@@ -303,8 +304,6 @@ function M.Fill(tooltip, row, width, action)
 		line("Update setup to check the saved value against this build.", muted)
 	elseif row.manual and row.active and row.var == "buffFortification" then
 		line("Check how many stacks you keep in combat.", muted)
-	elseif row.previous and not row.active and #row.sources == 0 then
-		line("Choose Manual to use your original settings.", muted)
 	elseif row.canEdit then
 		line(row.amountVar and "Click to enter the amount you can maintain." or "Click to change this assumption.", muted)
 	end

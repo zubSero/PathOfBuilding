@@ -372,6 +372,7 @@ function ConfigTabClass:ConfigTab(build)
 				end
 				return true
 			end
+			control.meetsRequirements = meetsRequirements
 			control.shown = function()
 				return searchMatch(varData) and (isShowAllConfig(varData) or meetsRequirements())
 			end

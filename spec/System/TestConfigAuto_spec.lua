@@ -537,10 +537,8 @@ describe("TestConfigAuto", function()
 				end
 			end
 			setup("boss")
-			local effect = effects().buffFortification
-			assert.is_true(effect.previous)
-			assert.is_false(effect.active)
-			assert.are.equal(0, #effect.sources)
+			-- The overview only shows what this build can provide
+			assert.is_nil(effects().buffFortification)
 			config.setupView.controls.details:Click()
 			local rows = detailRows()
 			assert.are.equal("On", rows.buffFortification.manual)
@@ -911,6 +909,7 @@ describe("TestConfigAuto", function()
 			config.setupView.controls.maps:Click()
 			draw()
 			assert.are.equal(maps, config.configSets[config.activeConfigSetId])
+			config.setupView:ShowSettings()
 			config.setupView.controls.manual:Click()
 			assert.are.equal(manual.id, config.activeConfigSetId)
 		end)

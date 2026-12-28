@@ -20,7 +20,7 @@ local function sourceName(build, source)
 	local node = build.spec.nodes[tonumber(source:match("^Tree:(%d+)"))]
 	if item then return item.name end
 	if node then return node.dn end
-	if not source:match("^Tree:") and not source:match("^Item:") then return (source:gsub("^Skill:", "")) end
+	if not source:match("^Tree:") and not source:match("^Item:") then return (source:gsub("^Skill:", ""):gsub("^Pantheon:", "Pantheon: ")) end
 end
 
 local function add(row, name, trigger, condition, location, detail, skill)
@@ -272,48 +272,203 @@ local function sameResults(before, after, ignored)
 end
 
 local function isActive(row, env)
+	if row.other then return false end
 	if row.stat then return (env.player.output[row.stat] or 0) > 0 end
+	if row.multiplier then return env.player.modDB:Sum("BASE", nil, row.multiplier) > 0 end
 	-- Without a known state, assume the effect does not depend on the setting.
 	return not row.flag or not env[row.actor] or env[row.actor].modDB:GetCondition(row.flag)
 end
 
--- Calculate the build without one configured effect. Returns true when the
--- effect goes away and every other result stays the same. An effect that the
--- build also provides by itself remains in use, so it never qualifies.
-function M.HasNoImpact(config, row)
+-- Damage of the main skill, or of its minions.
+function M.Damage(output)
+	local minion = output.Minion and output.Minion.CombinedDPS or 0
+	return minion > 0 and minion or output.CombinedDPS or 0
+end
+
+-- What an effect adds on top of everything else: damage first, then survival.
+local function gain(before, after)
+	for _, stat in ipairs({ { "damage", M.Damage }, { "survivability", function(output) return output.TotalEHP or 0 end } }) do
+		local with, without = stat[2](before), stat[2](after)
+		local change = without > 0 and without < math.huge and with < math.huge and (with / without - 1) * 100 or 0
+		if math.abs(change) >= 0.5 then
+			return string.format("%+.0f%% %s", change, stat[1]), stat[1] == "damage" and change or 0, change
+		end
+	end
+end
+
+-- Calculate the build without one configured effect, or with one that is left
+-- out. Returns nothing when the build also provides the effect by itself, as it
+-- then remains in use. `none` means that every other result stays the same.
+function M.Impact(config, row)
 	local build, input = config.build, config.input
 	local calcFunc, calcBase = build.calcsTab:GetMiscCalculator()
 	local option = model.optionsByName[row.var]
-	local value, amount, buildFlag = input[row.var], row.amountVar and input[row.amountVar], build.buildFlag
-	input[row.var] = nil
-	if option and option.defaultState then input[row.var] = false end
-	if row.amountVar then input[row.amountVar] = nil end
+	local buildFlag, saved = build.buildFlag, { }
+	local function change(var, value)
+		if saved[var] == nil then saved[var] = { value = input[var] } end
+		input[var] = value
+	end
+	local off = not row.configured
+	if off then
+		change(row.var, row.on == nil and true or row.on)
+		for _, parent in ipairs(row.requires or { }) do
+			if not input[parent] and model.optionsByName[parent].type == "check" then change(parent, true) end
+		end
+	else
+		if row.amountVar then change(row.amountVar, nil) end
+		change(row.var, nil)
+		if option and option.defaultState then input[row.var] = false end
+		if option and option.type == "list" then input[row.var] = option.list[option.defaultIndex or 1].val end
+	end
 	local ok, result = pcall(function()
 		config:BuildModList()
 		local calcs = build.calcsTab.calcs
 		local env = calcs.initEnv(build, "CALCULATOR")
 		calcs.perform(env)
-		if isActive(row, env) or not sameResults(calcBase, env.player.output, counters(row)) then return false end
-		if not calcBase.FullDPS then return true end
+		if not off and isActive(row, env) then return end
+		if not sameResults(calcBase, env.player.output, counters(row)) then
+			local text, damage, change
+			if off then text, damage, change = gain(env.player.output, calcBase) else text, damage, change = gain(calcBase, env.player.output) end
+			return { text = text, damage = damage, change = change, off = off }
+		end
+		if off then return { none = true, off = true } end
+		if not calcBase.FullDPS then return { none = true } end
 		-- The effect can still matter to another skill in Full DPS.
 		local output = calcFunc()
-		return output.FullDPS == calcBase.FullDPS and output.FullDotDPS == calcBase.FullDotDPS
+		return { none = output.FullDPS == calcBase.FullDPS and output.FullDotDPS == calcBase.FullDotDPS }
 	end)
-	if row.amountVar then input[row.amountVar] = amount end
-	input[row.var] = value
+	for var, entry in pairs(saved) do input[var] = entry.value end
 	config:BuildModList()
 	build.buildFlag = buildFlag
 	if not ok then ConPrintf("Could not check the impact of %s: %s", row.name, tostring(result)) end
-	return ok and result
+	return ok and result or nil
 end
 
--- Effects in use first. Within the rest, start with what needs a check.
-function M.Sort(list)
+-- Effects in use first. Both groups start with the largest damage gain, after
+-- the settings that need a check.
+function M.Sort(list, damage)
+	damage = damage or { }
 	table.sort(list, function(a, b)
 		if a.active ~= b.active then return a.active end
 		if a.noImpact ~= b.noImpact then return a.noImpact == true end
+		local first, second = damage[a.var] or 0, damage[b.var] or 0
+		if first ~= second then return first > second end
 		return a.name < b.name
 	end)
+	return list
+end
+
+-- The setting's own name, or a short one for the conditions PoB knows.
+local function settingName(option, env)
+	local spec = model.Conditions[option.var]
+	local condition = spec and spec.flag:match("^Condition:(.+)$")
+	if condition then return (spec.actor == "minion" and "Minion " or spec.actor == "enemy" and "Enemy " or "") .. words(condition) end
+	local name = StripEscapes(option.label):gsub("^# of ", ""):gsub("[?:]+$", ""):gsub(" %(if not maximum%)", "")
+	for _, question in ipairs({ { "^Is the enemy (.+)$", "Enemy " }, { "^Is (.+) active$" }, { "^Do your minions have (.+)$", "Minion " },
+		{ "^Do your [mM]inions use (.+)$", "Minion " }, { "^Do you use (.+)$" }, { "^Do you have an? (.+)$" }, { "^Do you have (.+)$" },
+		{ "^Are you (.+)$" }, { "^Have you been (.+)$" }, { "^Have you (.+)$" }, { "^Have your (.+)$" } }) do
+		local rest = name:match(question[1])
+		if rest then name = (question[2] or "") .. rest:gsub("^(%a+) been ", "%1 ") break end
+	end
+	name = name:gsub("^%l", string.upper)
+	-- "Enable buffs" and the like only make sense together with their skill.
+	for _, skill in ipairs(type(option.ifSkill) == "table" and option.ifSkill or { option.ifSkill }) do
+		if env.skillsUsed[skill] and not name:find(skill, 1, true) then return skill .. ": " .. name end
+	end
+	return name
+end
+
+-- Modifiers in your build that only work while this setting is on. PoB shows
+-- some settings by the name of a modifier alone, so look for the exact condition.
+local used = { ifCond = "conditionsUsed", ifMinionCond = "minionConditionsUsed", ifEnemyCond = "enemyConditionsUsed",
+	ifMult = "multipliersUsed", ifEnemyMult = "enemyMultipliersUsed" }
+local function bonuses(env, option)
+	local found = { }
+	for key, list in pairs(used) do
+		for _, var in ipairs(type(option[key]) == "table" and option[key] or { option[key] }) do
+			for _, mod in ipairs(env[list][var] or { }) do
+				if mod.source and mod.source ~= "Config" and mod.source ~= "Base" then
+					for _, tag in ipairs(mod) do
+						if not tag.neg and (tag.var == var or tag.varList and isValueInArray(tag.varList, var)) then t_insert(found, mod) break end
+					end
+				end
+			end
+		end
+	end
+	table.sort(found, function(a, b) return a.source .. a.name < b.source .. b.name end)
+	return found
+end
+
+-- Name what the scan found, from the first line of its reason.
+local function scanSource(row, reason, lines, skills)
+	local evidence = reason:match("^[^\n]*")
+	for _, line in ipairs(lines) do
+		if evidence:find(line.source, 1, true) == 1 or line.itemId and evidence:find(line.name, 1, true) then
+			local source = add(row, line.name, nil, nil, line.location)
+			source.nodeId, source.itemId = line.nodeId, line.itemId
+			return
+		end
+	end
+	local best
+	for name, skill in pairs(skills) do
+		if evidence:find(name, 1, true) and (not best or #name > #best) and skill.activeEffect.grantedEffect.name == name then best = name end
+	end
+	if best then add(row, best, nil, nil, nil, nil, skills[best]) end
+end
+
+-- Settings that have no card of their own. The overview measures each one and
+-- shows it when it changes your damage or survivability.
+function M.Others(config, edited, summary, rows)
+	local build, env = config.build, config.build.calcsTab.mainEnv
+	local list, present = { }, { }
+	if not env or not env.player.output or not summary.checked then return list end
+	for _, row in ipairs(rows) do
+		present[row.var] = row
+		if row.amountVar and row.amountVar ~= row.var then present[row.amountVar] = { sources = { true } } end
+	end
+	local lines = scan.SourceLines(env)
+	local mods, skills = sourceIndex(env, lines, config.customModLines)
+	local function identifyAll(row)
+		for _, source in ipairs(row.sources) do
+			identify(build, source, mods, skills)
+			if source.custom then row.custom = true end
+		end
+	end
+	for _, line in ipairs(scan.FlaskLines(env)) do t_insert(lines, line) end
+	for _, option in ipairs(require("Modules.ConfigOptions")) do
+		local var = option.var
+		local checked = var and (summary.checked[var] or edited(var) and config.input[var] and (option.type == "check" or option.type == "count") and { })
+		if checked and present[var] then
+			local row = present[var]
+			-- Show what the full amount would add
+			row.on, row.requires, row.reason = row.amountVar == var and row.maximum or checked.on, checked.requires, checked.reason
+			if #row.sources == 0 and checked.reason then
+				scanSource(row, checked.reason, lines, skills)
+				identifyAll(row)
+			end
+		elseif checked then
+			local value = config.input[var]
+			local on = value ~= nil and value ~= false and value ~= 0
+			if option.type == "list" then on = value == checked.on end
+			local row = { var = var, name = settingName(option, env), other = true, active = on, configured = on, edited = edited(var), sources = { },
+				on = checked.on, requires = checked.requires, choice = checked.choice, manualValue = checked.manual }
+			if option.type ~= "check" and option.type ~= "list" then row.amountVar, row.amount, row.requested = var, on and value or 0, on and value or nil end
+			row.value = row.amount and tostring(row.amount) or on and "On" or "Off"
+			row.reason = checked.reason
+			if row.reason then
+				scanSource(row, row.reason, lines, skills)
+			else
+				for _, mod in ipairs(bonuses(env, option)) do
+					local source = add(row, sourceName(build, mod.source), nil, nil, mod.sourceSlot)
+					if source then source.id, source.stat, row.bonus = mod.source, mod.name, true end
+				end
+			end
+			if on or not checked.missing or row.bonus or row.manualValue then
+				identifyAll(row)
+				t_insert(list, row)
+			end
+		end
+	end
 	return list
 end
 
@@ -343,6 +498,20 @@ function M.Collect(config, edited)
 	ailmentSources(build, env, effect)
 	local skill = env.player.mainSkill
 	local mainName = model.SkillEnabled(skill) and skill.activeEffect.grantedEffect.name
+	if mainName and skill.skillTypes[SkillType.GainsIntensity] then
+		local function intensity(var, name, maximum, trigger)
+			local count = db:Sum("BASE", nil, "Multiplier:" .. name)
+			local row = effect(var, words(name), count > 0, count, maximum, var)
+			row.multiplier = "Multiplier:" .. name
+			add(row, mainName, trigger, nil, nil, nil, skill)
+		end
+		intensity("intensifyIntensity", "Intensity", skill.skillModList:Sum("BASE", skill.skillCfg, "Multiplier:IntensityLimit"), "One per cast")
+		for _, link in ipairs(skill.effectList) do
+			if link.grantedEffect.id == "SupportOverloadedIntensity" then
+				intensity("OverloadedIntensity", "OverloadedIntensity", 3, "After losing 6 Intensity")
+			end
+		end
+	end
 	for _, element in ipairs({ "Fire", "Cold", "Lightning" }) do
 		local stat = element .. "Exposure"
 		local row = effect("conditionEnemy" .. stat, element .. " Exposure", enemy:GetCondition("Has" .. stat))
@@ -409,8 +578,6 @@ function M.Collect(config, edited)
 		add(rows.conditionEnemyCursed, curse.name, curse.isMark and "Active mark" or "Active curse")
 	end
 	skillSources(env, rows)
-	local set = config.configSets[config.activeConfigSetId]
-	local base = config.configSets[set.autoBaseId]
 	local list = { }
 	for _, row in ipairs(order) do
 		local var = row.var
@@ -418,13 +585,7 @@ function M.Collect(config, edited)
 		row.edited = edited and (edited(var) or edited(row.amountVar))
 		row.requested = row.configured and config.input[row.amountVar] or nil
 		if row.requested == 0 then row.requested = nil end
-		-- A manual checkbox can be the only trace of a claim. Keep it
-		-- visible after setup removes it, even with no detected provider.
-		if base and not base.autoActivity and base.input[var] and base.input[var] ~= 0 then
-			local amount = base.input[row.amountVar]
-			row.previous = amount and amount ~= 0 and amount or base.input[var]
-		end
-		if row.active or row.configured or row.edited or row.previous or #row.sources > 0 then
+		if row.active or row.configured or row.edited or #row.sources > 0 then
 			for _, source in ipairs(row.sources) do
 				identify(build, source, mods, skills)
 				if source.custom then row.custom = true end
