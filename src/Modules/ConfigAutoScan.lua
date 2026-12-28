@@ -1867,6 +1867,14 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 	end
 	local applied = { }
 	applySelected(config, entries, applied)
+	-- Champion's Intimidate is on by default, but does nothing when a monster dies to the hit that applies it
+	for _, entry in ipairs(entries) do
+		local var, calculation = entry.var, entry.assumption and entry.assumption.calculation
+		if entry.review and calculation and calculation.monsterHits and optionsByName[var].defaultState and edits[var] == nil
+			and not profiles.KeepsSetting(var, settings) then
+			draft.input[var] = false
+		end
+	end
 	config:BuildModList()
 	local summary = { {
 		var = "enemyIsBoss", label = "Enemy", status = "Activity",

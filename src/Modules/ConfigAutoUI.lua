@@ -358,7 +358,8 @@ function M.Loaded(config)
 			-- explicit edits and cleared inputs before recording the baseline.
 			applyOverrides(set.input, overrides)
 			for var, value in pairs(set.input) do
-				if value == false and config.defaultState[var] == true and overrides[var] == nil and var ~= set.autoNaturalCooldown then
+				if value == false and config.defaultState[var] == true and overrides[var] == nil and var ~= set.autoNaturalCooldown
+					and var ~= "conditionChampionIntimidate" then
 					set.input[var] = true
 				end
 			end
