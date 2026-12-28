@@ -582,13 +582,20 @@ function Mechanics.Detect(context)
 	local rageCap = out.MaximumRage or 0
 	local rageMinimum = math.min(rageCap, db:Sum("BASE", nil, "MinimumRage"))
 	if rageCap > 0 and (rageRate > 0 or rageMinimum > 0) then
-		local amount = math.min(rageCap, rageMinimum + rageRate * seconds)
 		local delay = out.InherentRageLossDelay or 2
-		local frequent = rageRegen > 0 or ragePerHit > 0 and math.min(rageHitRate, 1 / rageHitInterval) * delay >= 1
+		local gainRate = math.min(rageHitRate, 1 / rageHitInterval)
+		local frequent = rageRegen > 0 or ragePerHit > 0 and gainRate * delay >= 1
 		local review = spendingRage or (out.InherentRageLoss or 10) > 0 and rageRate > 0 and not frequent
+		-- You lose Rage only after the delay without a gain: https://poedb.tw/us/Rage
+		-- During a boss fight it rises to the maximum when you gain more than you lose.
+		local loss = rageRegen > 0 and 0 or (out.InherentRageLoss or 10) * math.exp(-gainRate * delay)
+		local full = not context.mapping and not review and rageRate > loss
+		local amount = full and rageCap or math.min(rageCap, rageMinimum + rageRate * seconds)
+		local buildUp = full and string.format("full after about %.0fs", math.ceil((rageCap - rageMinimum) / (rageRate - loss)))
+			or string.format("counted for %gs", seconds)
 		stacks("multiplierRage", amount,
 			table.concat(rageReasons, "\n")
-				.. string.format("\nGeneration %.2f Rage/s for %gs; minimum %g, maximum %g; once per %.2fs on hit.", rageRate, seconds,
+				.. string.format("\nGeneration %.2f Rage/s, %s; minimum %g, maximum %g; once per %.2fs on hit.", rageRate, buildUp,
 					rageMinimum, rageCap, rageHitInterval), review, nil, {
 				seconds = seconds, rate = rageRate, minimum = rageMinimum, interval = rageHitInterval,
 				hits = rageHitRate, perHit = ragePerHit, regen = rageRegen, spending = spendingRage, frequent = frequent,
