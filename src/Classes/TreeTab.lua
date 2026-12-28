@@ -724,7 +724,6 @@ function TreeTabClass:OpenImportPopup()
 		-- trigger all the things that go with changing a spec
 		self:SetActiveSpec(#self.specList)
 		self.modFlag = true
-		self.build.spec:AddUndoState()
 		self.build.buildFlag = true
 		main:ClosePopup()
 	end
@@ -743,7 +742,6 @@ function TreeTabClass:OpenImportPopup()
 			-- trigger all the things that go with changing a spec
 			self:SetActiveSpec(#self.specList)
 			self.modFlag = true
-			self.build.spec:AddUndoState()
 			self.build.buildFlag = true
 			main:ClosePopup()
 		end

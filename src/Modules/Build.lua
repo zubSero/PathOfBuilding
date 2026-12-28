@@ -603,7 +603,8 @@ function buildMode:Init(dbFileName, buildName, buildXML, convertBuild, importLin
 	-- reprocess socket groups as they might depend on items which don't necessarily load first.
 	self.skillsTab:UpdateSocketGroups()
 
-	-- A new build has no sections to load, so the first change needs a state to go back to
+	-- Store the first undo states now that everything is loaded. New builds have no sections
+	-- to load, and items load before the tree, when the jewel sockets are still empty
 	for _, tab in ipairs({ self.configTab, self.itemsTab, self.skillsTab, self.calcsTab }) do
 		tab:ResetUndo()
 	end
