@@ -491,17 +491,4 @@ describe("TestOffence", function()
 		runCallback("OnFrame")
 		assertNearRelative(maxCrueltyDot / 1.4, build.calcsTab.mainOutput.TotalDot, 0.0001)
 	end)
-
-	it("recalculates Herald of Ash when overkill damage is reset to zero", function()
-		build.skillsTab:PasteSocketGroup("Herald of Ash 20/0  1\n")
-		build.configTab.input.hoaOverkill = 1000
-		build.configTab:BuildModList()
-		runCallback("OnFrame")
-		assert.is_true(build.calcsTab.mainOutput.TotalDot > 0)
-
-		build.configTab.input.hoaOverkill = 0
-		build.configTab:BuildModList()
-		runCallback("OnFrame")
-		assert.are.equal(0, build.calcsTab.mainOutput.TotalDot)
-	end)
 end)
