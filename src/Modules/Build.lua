@@ -602,6 +602,12 @@ function buildMode:Init(dbFileName, buildName, buildXML, convertBuild, importLin
 
 	-- reprocess socket groups as they might depend on items which don't necessarily load first.
 	self.skillsTab:UpdateSocketGroups()
+
+	-- A new build has no sections to load, so the first change needs a state to go back to
+	for _, tab in ipairs({ self.configTab, self.itemsTab, self.skillsTab, self.calcsTab }) do
+		tab:ResetUndo()
+	end
+
 	-- Build calculation output tables
 	wipeGlobalCache()
 	self.outputRevision = 1

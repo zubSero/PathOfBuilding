@@ -552,6 +552,10 @@ function TreeTabClass:SetActiveSpec(specId, deferSync)
 	local curSpec = self.specList[self.activeSpec]
 	data.setJewelRadiiGlobally(curSpec.treeVersion)
 	self.build.spec = curSpec
+	if not curSpec.undo[1] then
+		-- A new or copied tree starts without an undo state
+		curSpec:ResetUndo()
+	end
 	self.build.buildFlag = true
 	self.build.spec:SetWindowTitleWithBuildClass()
 	self.build:UpdateClassDropdowns(curSpec.treeVersion)
