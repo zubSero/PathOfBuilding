@@ -752,6 +752,7 @@ function M.Others(config, edited, summary, rows)
 			local row = present[var]
 			row.with = checked.with
 			-- Show what the full amount would add
+			row.answer, row.question = checked.answer, checked.question
 			row.on, row.requires, row.reason = row.amountVar == var and row.maximum or checked.on, checked.requires, checked.reason
 			row.hitter = hitter
 			local known = #row.sources
@@ -783,6 +784,7 @@ function M.Others(config, edited, summary, rows)
 			row.value = row.amount and row.amount .. (row.maximum and " / " .. row.maximum or "") or on and "On" or "Off"
 			if on and (option.type == "list" or row.scale) then row.value = model.Text.ValueLabel(var, option, value) end
 			row.reason, row.changed = checked.reason, changed or nil
+			row.answer, row.question = checked.answer, checked.question
 			if changed then
 				-- Without a number PoB assumes that all your Totems are up
 				if var == "TotemsSummoned" then changed.now = changed.now or "your maximum" end

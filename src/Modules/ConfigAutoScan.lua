@@ -1066,7 +1066,7 @@ local function proposeAuxiliarySkills(ctx)
 			local skillActivity = skill == mainSkill and activity or 1
 			if skillActivity > 0 and skill.skillTypes[SkillType.Warcry] then
 				local probe = playerUsesSkill(skill) and not skill.skillData.triggered and ctx.probeSkill(skill)
-				local assumption = policy.SkillUse(probe and (probe.player.output.Cooldown or probe.player.output.Time), skillActivity)
+				local assumption = policy.Warcry(probe and (probe.player.output.Cooldown or probe.player.output.Time), skillActivity)
 				ctx.propose({ var = "conditionUsedWarcryRecently", reason = "Enabled warcry: " .. name .. ".", review = not assumption.automatic,
 					label = "Recent use of " .. name, assumption = assumption })
 			end
@@ -1095,9 +1095,10 @@ local function proposeAuxiliarySkills(ctx)
 			if playerUsesSkill(skill) then
 				for _, effect in ipairs(skill.effectList) do
 					-- This establishes a source, not how much Fortification the hits sustain.
+					-- ConfigAutoGrants works that out for your main skill.
 					-- https://poedb.tw/us/Fortify_Support  https://poedb.tw/us/Vigilant_Strike
 					local fortify = effect.grantedEffect.id == "SupportFortify"
-					if (fortify or effect.grantedEffect.id == "VigilantStrike") and skillActivity > 0 and not skill.skillData.triggered
+					if (fortify or effect.grantedEffect.id == "VigilantStrike") and skill ~= mainSkill and not skill.skillData.triggered
 						and not ctx.derived.buffFortification then
 						ctx.propose({ var = "buffFortification", review = true,
 							label = "Do you keep maximum Fortification with " .. name .. "?",
@@ -1429,7 +1430,7 @@ local function detect(build, mapping, seconds, planned, settings)
 	scans[suggestions] = { build = build, mapping = mapping, seconds = ctx.seconds, pace = ctx.pace, report = report, signature = "",
 		damageSkill = ctx.originalBuild ~= build and ctx.mainSkill.activeEffect.grantedEffect.name or nil,
 		damageGroup = ctx.originalBuild ~= build and ctx.originalBuild.mainSocketGroup or nil, noDamage = noDamage(ctx.env),
-		flasks = ctx.pace.tier and flaskSupply(ctx) or { }, settings = settings, outputRevision = build.outputRevision, source = sourceStamp(build) }
+		flasks = ctx.pace.tier and flaskSupply(ctx) or { }, tooWeak = ctx.tooWeak or { }, settings = settings, outputRevision = build.outputRevision, source = sourceStamp(build) }
 	return suggestions, report
 end
 -- Returns suggestions (proposals the user can select) and the full report.
@@ -1984,13 +1985,18 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 		end
 	end
 	config:BuildModList()
+	-- The question of the scan, when it fits on a card
+	local function asked(entry)
+		local label = StripEscapes(entry.label or "")
+		return entry.review and label:match("%?$") and #label <= 60 and label or nil
+	end
 	local summary = { {
 		var = "enemyIsBoss", label = "Enemy", status = "Activity",
 		value = M.SetupValueLabel("enemyIsBoss", draft.input, draft.placeholder),
 		reason = mapping and "Mapping uses regular enemies and allows effects from kills."
 			or "Boss fights assume no kills. They start with the boss of your manual setup, or a Pinnacle boss. Change it on the overview.",
 	} }
-	summary.pace, summary.flasks = scans[entries].pace, scans[entries].flasks
+	summary.pace, summary.flasks, summary.tooWeak = scans[entries].pace, scans[entries].flasks, scans[entries].tooWeak
 	summary.damageSkill, summary.damageGroup, summary.noDamage = scans[entries].damageSkill, scans[entries].damageGroup, scans[entries].noDamage
 	summary.checked = { }
 	for _, entry in ipairs(report) do
@@ -2041,6 +2047,7 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 				and { expected = rate.expected, seconds = rate.window, threshold = rate.threshold }
 			t_insert(summary, { var = var, label = StripEscapes(option.label):gsub("[?:]$", ""),
 				value = M.SetupValueLabel(var, draft.input, draft.placeholder), status = status, reason = explanation,
+				assumed = rate and (rate.rule == "combat-scenario" or rate.rule == "skill-use"), answer = rate and rate.answer, question = asked(entry),
 				events = events, calculation = rate and (rate.calculation or rate.spending), ask = rate and settings.askAllAssumptions,
 				missing = entry.status == "No source detected" })
 		end
@@ -2063,7 +2070,7 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 			if on == nil or on == false or on == 0 then on = option.type == "check" or 1 end
 			local missing = entry.status == "No source detected"
 			if applied[var] or entry.review and proposed and proposed ~= 0 or missing then
-				summary.checked[var] = { on = on, missing = missing, manual = manual and manual ~= 0, requires = entry.requires,
+				summary.checked[var] = { on = on, missing = missing, answer = entry.assumption and entry.assumption.answer, question = asked(entry), manual = manual and manual ~= 0, requires = entry.requires,
 					choice = entry.choices ~= nil, reason = not missing and ((applied[var] or draft.input[var] == true) and withoutQuestions(entry.reason) or entry.reason) or nil }
 			end
 		end

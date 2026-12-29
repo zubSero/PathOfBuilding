@@ -308,6 +308,12 @@ function Advanced.Detect(context)
 			end
 		end
 	end
+	-- PoB only estimates these during a scan, and 0 means below the game's minimum.
+	-- https://poedb.tw/us/Shock  https://poedb.tw/us/Freeze
+	context.tooWeak = {
+		conditionEnemyFrozen = rate > 0 and output.FreezeCanApply == 0 and (output.FreezeChance or 0) > 0,
+		conditionEnemyShocked = rate > 0 and output.ShockHitEffectEstimate == 0 and (output.ShockChance or 0) > 0,
+	}
 	if rate > 0 and (output.FreezeCanApply or 0) > 0 and (output.FreezeChance or 0) > 0
 		and not env.enemy.modDB:Flag(nil, "FreezeImmune", "ElementalAilmentImmune") then
 		local frequency = (output.FreezeChance or 0) / 100 * rate * output.FreezeCanApply
@@ -377,7 +383,7 @@ function Advanced.Detect(context)
 				elseif dies and dies < 8 then
 					emit(rule.var, "Enabled source: " .. sourceName .. ".\n" .. string.format("%s in about %.1fs, before Pride is at full strength.",
 						context.pace.tier and "The boss dies" or "Monsters die", dies), true, rule.question, rule.value)
-				elseif matched and (not rule.minion or active.minion)
+				elseif matched and rule.var ~= "bannerPlanted" and (not rule.minion or active.minion)
 					and (not rule.needsMinion or otherMinion)
 					and (not rule.projectile or context.mainSkill.skillTypes[SkillType.Projectile])
 					and (not rule.other or enabled[rule.other])
@@ -815,10 +821,15 @@ function Ground.Detect(context)
 	for _, skill in ipairs(env.player.activeSkillList) do
 		if skillEnabled(skill) then t_insert(active, skill); hasMinion = hasMinion or skill.minion ~= nil end
 	end
-	local function ask(var, source, trigger)
+	-- `answer` says why it does not count, when that is no question
+	local function ask(var, source, trigger, answer)
+		local assumption = policy.Scenario(trigger)
+		assumption.answer = answer
 		emit(var, source .. "\n" .. trigger .. "\nConfirm position and trigger timing.", true,
-			nil, nil, nil, policy.Scenario(trigger))
+			nil, nil, nil, assumption)
 	end
+	local standing = model.StandsStill(context)
+	local around
 	local consecrated, limitedConsecrated, profane, fungal, profaneAllies = { }, { }, { }, { }, { }
 	for _, skill in ipairs(active) do
 		local id, name = skill.activeEffect.grantedEffect.id, skill.activeEffect.grantedEffect.name
@@ -857,7 +868,7 @@ function Ground.Detect(context)
 			local duration = tonumber(body:match("^drops? " .. ground .. " ground while moving, lasting ([%d%.]+) seconds$"))
 			if qualified and duration and duration > 0 then
 				ask("conditionEnemyOn" .. ground:gsub("^%l", string.upper) .. "Ground", source,
-					"Keep the target on the trail for " .. duration .. "s.")
+					"Keep the target on the trail for " .. duration .. "s.", standing and "you only drop it while moving, not while you attack")
 			end
 		end
 		if text == "drop brine ground while moving, lasting 4 seconds" and db:Flag(nil, "CanCreateBrineGround") then
@@ -870,6 +881,7 @@ function Ground.Detect(context)
 		end
 		if text == "you have consecrated ground around you while stationary" then
 			t_insert(consecrated, source .. " Stay stationary to create it.")
+			if standing then around = consecrated[#consecrated] end
 		end
 		if text:match("^creates? consecrated ground on critical strike$") and ownHit and (out.CritChance or 0) > 0 then
 			t_insert(consecrated, source .. " Critically hit to create the ground.")
@@ -895,6 +907,7 @@ function Ground.Detect(context)
 		end
 	end
 	-- Flask source text is inspected only when that actual slot is active.
+	local flaskOnly = #consecrated == 0
 	local reaching
 	for index = 1, 5 do
 		local slot = context.build.itemsTab.slots["Flask " .. index]
@@ -943,10 +956,19 @@ function Ground.Detect(context)
 				emit("conditionOnConsecratedGround", reaching, false, nil, nil, nil, policy.Scenario("You stay on your Consecrated Ground."))
 				emit("conditionEnemyOnConsecratedGround", reaching, false, nil, nil, nil, policy.Scenario("The boss stays on your Consecrated Ground."))
 			elseif #remaining > 0 then
-				ask("conditionOnConsecratedGround", table.concat(remaining, "\n"),
-					"Keep you and minions on the ground.")
-				ask("conditionEnemyOnConsecratedGround", table.concat(remaining, "\n"),
-					"Keep the target on the ground.")
+				local behind = context.mapping and flaskOnly and "you leave it behind on the way to the next pack"
+				if around then
+					-- https://poedb.tw/us/Sanctuary
+					emit("conditionOnConsecratedGround", around, false, nil, nil, nil, policy.Scenario("You stand still while you attack."))
+				else
+					ask("conditionOnConsecratedGround", table.concat(remaining, "\n"), "Keep you and minions on the ground.", behind)
+				end
+				if around and Advanced.Reaches(context, 18) then
+					emit("conditionEnemyOnConsecratedGround", around, false, nil, nil, nil, policy.Scenario("You stand still while you attack."))
+				else
+					ask("conditionEnemyOnConsecratedGround", table.concat(remaining, "\n"), "Keep the target on the ground.",
+						around and "it is around you, and your enemy is further away" or behind)
+				end
 			end
 		end
 	end
@@ -1657,9 +1679,8 @@ local function friendly(facts)
 end
 placement("conditionStationary", "amount", text.conditionStationary.condition, "Confirm gaps and clear Always Moving.", function(facts)
 	local main, out = facts.context.mainSkill, facts.env.player.output
-	if not model.IsDirect(main) or main.minion or main.skillTypes[SkillType.Movement] or main.skillTypes[SkillType.Travel] or main.skillTypes[SkillType.Instant]
-		or facts.env.player.modDB:GetCondition("Moving") or (out.Time or 0) <= 0 then return end
-	local assumption = policy.Scenario("Stay still from the start.")
+	if not model.StandsStill(facts.context) then return end
+	local assumption = policy.Scenario("You stand still while you attack.")
 	local original = facts.context.originalBuild.configTab
 	local moving = original.input.conditionMoving == true
 	-- Clearing maps means moving between packs, so only a boss window can be continuous.
@@ -1670,11 +1691,15 @@ placement("conditionStationary", "amount", text.conditionStationary.condition, "
 			{ automatic = false, description = "Confirm the stationary window.",
 				applyTogether = { "conditionStationary" } })
 	end
-	return { amount = facts.seconds, assumption = assumption, review = not continuous,
+	-- PoB shows your damage while you attack. You walk between packs and during the
+	-- phases of a boss, so count half of the time you attack in one go.
+	local pace = facts.context.pace
+	local window = pace.killTime or pace.stretch or pace.tier and policy.BossTime(pace, facts.env) or 0
+	local seconds = continuous and facts.seconds or math.max(1, math.floor(math.min(window, facts.seconds) / 2))
+	return { amount = seconds, assumption = assumption, review = moving,
 		reason = continuous and ("Your main skill " .. main.activeEffect.grantedEffect.name .. " channels in place for " .. facts.seconds
 			.. "s main-skill window.")
-			or ("Your main skill " .. main.activeEffect.grantedEffect.name .. " casts in place. Stay still for " .. facts.seconds
-				.. "s, including between casts.") }
+			or ("Your main skill " .. main.activeEffect.grantedEffect.name .. " casts in place.") }
 end, "automatic")
 placement("multiplierNearbyAlly", "amount", text.multiplierNearbyAlly.condition, text.multiplierNearbyAlly.confirmation, function(facts)
 	local population = friendly(facts)
@@ -1743,8 +1768,8 @@ for _, var in ipairs({ "conditionNearLinkedTarget", "conditionBetweenYouAndLinke
 	end)
 end
 placement("conditionAtCloseRange", "boolean", text.conditionAtCloseRange.condition, text.conditionAtCloseRange.confirmation, function(facts)
-	if facts.MainHit() and facts.context.mainSkill.skillTypes[SkillType.Melee] and facts.context.mainSkill.skillTypes[SkillType.MeleeSingleTarget] then
-		return { reason = "Your main Melee Strike hits up close." }
+	if facts.MainHit() and facts.context.mainSkill.skillTypes[SkillType.Melee] then
+		return { known = true, reason = "Your main skill is a melee attack.", assumption = policy.Scenario("You fight next to the enemy.") }
 	end
 end)
 placement("tornadoShotSecondaryHitChance", "default", text.tornadoShotSecondaryHitChance.condition, text.tornadoShotSecondaryHitChance.confirmation,

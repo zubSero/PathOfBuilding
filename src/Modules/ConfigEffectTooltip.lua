@@ -27,11 +27,20 @@ local function unitOf(row)
 	return units[unit] and unit
 end
 
+-- What only you know, because it depends on how you play
+local behaviour = { conditionStationary = "do you stand still?", conditionMoving = "do you keep moving?", conditionFullLife = "do you stay on full Life?",
+	conditionLowLife = "do you stay on low Life?", conditionAtCloseRange = "do you fight next to the enemy?",
+	conditionCastSpellRecently = "do you also cast spells?", conditionAttackedRecently = "do you also attack?",
+	conditionUsedMinionSkillRecently = "do you keep using your minion skills?", minionsConditionFullLife = "do your minions stay on full Life?",
+	minionsConditionLowLife = "are your minions on low Life?" }
+
 -- Ask the open question itself when the scan has one that fits on a card.
 local function question(row)
+	if behaviour[row.var] then return "PoB can't tell: " .. behaviour[row.var] end
 	for text in (row.reason or ""):gmatch("[^\n]+") do
 		if text:match("%?$") and #text <= 60 then return "PoB can't tell: " .. text:gsub("^%u%l", string.lower) end
 	end
+	if row.question then return "PoB can't tell: " .. row.question:gsub("^%u%l", string.lower) end
 	if row.amountVar and unitOf(row) == "corpses" then return "PoB can't tell how many there are" end
 	if row.amountVar then return unitOf(row) and "PoB can't tell how many you keep" or "PoB can't tell the number. Click to enter it" end
 	return "PoB can't tell if this is true in your fights"
@@ -52,6 +61,24 @@ local function omission(row, set)
 		local names = { }
 		for index = 2, math.min(#row.options, 4) do names[index - 1] = row.options[index].name .. " " .. row.options[index].gain end
 		return "you get one at random", "The best one for you is " .. row.name .. "." .. (names[1] and " Next best: " .. table.concat(names, ", ") .. "." or "")
+	end
+	local answer = not row.configured and (row.answer or info and info.answer)
+	if answer and row.var == "buffFortification" then
+		return answer, "Harder hits give more Fortification, but the game does not say how much. Enter the number you see on the buff in game."
+	end
+	if answer then return answer, "Turn it on if this is different in your fights." end
+	local only = not row.configured and ((row.reason or "") .. "\n" .. (info and info.reason or "")):match("Only while you also use ([^.\n]+)%.")
+	if only then return "it only works while you also use " .. only, "PoB calculates your damage while you use your main skill." end
+	if not row.configured and ((row.reason or "") .. (info and info.reason or "")):find("While mapping you rarely mark a pack", 1, true) then
+		return "you rarely mark a pack in maps", "Turn it on if you mark monsters while mapping."
+	end
+	if row.tooWeak and not row.configured and (not info or info.missing) then
+		local verb = row.var == "conditionEnemyFrozen" and "Freeze" or "Shock"
+		return fmt("your hits are too small to %s this enemy", verb), fmt("How long a Freeze lasts and how strong a Shock is depends on your damage against the enemy's Life. One hit of yours does too little to %s it.", verb)
+	end
+	-- PoB knows what your build does, but not how you play
+	if row.bonus and not row.configured and not row.custom and not row.reason and not behaviour[row.var] then
+		return "PoB found nothing in your build that does this", "Your build has a bonus that only works while this is true. Turn it on if something else makes it true in your fights."
 	end
 	if row.bonus and not row.configured then
 		return question(row), "Your build has a bonus that only works while this is true, but PoB found nothing that makes it true. Turn it on if it is true in your fights."
@@ -147,7 +174,10 @@ local assumptions = {
 	{ "so there are corpses", "The monsters you just killed leave corpses." }, { "Assumes regular use", "PoB assumes you use it regularly." },
 	{ "Buildup from your source", "It builds up during the fight." }, { "You keep hitting", "PoB assumes you keep hitting." },
 	{ "Keep channelling", "PoB assumes you keep channelling." }, { "enemy your Brand marks", "PoB assumes you hit the Branded enemy." },
-	{ "Stay still", "PoB assumes you stand still." }, { "The source keeps applying", "PoB assumes you keep using it." },
+	{ "You stand still while", "PoB assumes you stand still while you attack." }, { "You fight next to", "PoB assumes you fight next to the enemy." },
+	{ "Each hit gives at least 1 Fort", "PoB assumes each hit gives at least 1. Very weak hits can give none." },
+	{ "You use your Warcries next", "PoB assumes you use them next to a pack." },
+	{ "You plant your Banner", "PoB assumes you plant it when you have Valour, and fight inside it." }, { "The source keeps applying", "PoB assumes you keep using it." },
 	{ "You cast these spells", "PoB assumes you keep casting." }, { "You use this skill window", "PoB assumes you use it regularly." },
 	{ "Keep using the supported skill", "PoB assumes you keep using it." },
 	{ "save your Life Flask", "Only a Life Flask can raise your Life above half." }, { "You stay on your Consecrated", "It lasts as long as your flask, and PoB assumes you stay on it." },
@@ -184,7 +214,8 @@ local origins = { conditionBeenHitRecently = "enemies keep hitting you", conditi
 	multiplierBeenHitRecently = "enemies keep hitting you", conditionBlockedRecently = "you block often enough",
 	conditionSuppressedRecently = "you suppress spells often enough", conditionKilledRecently = "you keep killing monsters",
 	multiplierNearbyCorpse = "you keep killing monsters", multiplierNearbyRareOrUniqueEnemies = "the boss is Unique",
-	multiplierNearbyEnemies = "the boss is near you" }
+	multiplierNearbyEnemies = "the boss is near you", bannerValour = "your melee hits and kills give you Valour",
+	multiplierWarcryPower = "each normal monster in a pack gives 1 Power" }
 
 -- What a source does, as in "Conductivity curses the enemy".
 local verbs = { Shocked = "Shock", Chilled = "Chill", Ignited = "Ignite", Frozen = "Freeze", Poisoned = "Poison", Scorched = "Scorch", Sapped = "Sap",
@@ -369,7 +400,8 @@ function M.Describe(row, set, summary)
 	row.events = info and info.events
 	row.calculation = info and info.calculation
 	row.activity = set.autoActivity == "maps" and "Mapping" or set.autoActivity == "boss" and "Boss fight" or nil
-	row.estimated = info and info.status == "Estimated" and row.configured and not row.atMinimum
+	row.assumed = info and info.assumed and info.status == "Estimated" and row.configured and not row.atMinimum
+	row.estimated = info and not row.assumed and info.status == "Estimated" and row.configured and not row.atMinimum
 	matchScan(row, info)
 	local first = row.sources[1]
 	if first and first.condition == "KilledRecently" then
@@ -393,7 +425,7 @@ function M.Describe(row, set, summary)
 	row.second = row.second:gsub("^%l", string.upper):gsub("^(%^x%x%x%x%x%x%x)(%l)", function(colour, letter) return colour .. letter:upper() end)
 	-- The same reason for a list that already says what is off
 	row.brief = StripEscapes(row.first):gsub("^Off because ", ""):gsub("^%l", string.upper)
-	row.badge = row.overCap and "Above the maximum" or row.edited and "Set by you" or row.estimated and "Estimated" or row.manual and row.configured and "Set by you" or ""
+	row.badge = row.overCap and "Above the maximum" or row.edited and "Set by you" or row.estimated and "Estimated" or row.assumed and "Assumed" or row.manual and row.configured and "Set by you" or ""
 	-- Reserve the warning colour for something the player should check.
 	-- An edit is only information.
 	row.attention = row.noImpact and (row.manual or row.edited) or row.overCap or row.custom or row.unknown
@@ -578,13 +610,14 @@ function M.Fill(tooltip, row, width, action)
 		return
 	end
 	local basis = not row.active and "Not counted in your stats" or (row.edited or row.manual and row.configured) and "Set by you" or row.saved and "Saved"
-		or (row.estimated or row.flasks) and "Estimated" or row.configured and "Set by Auto-configure" or "Known from your build"
+		or (row.estimated or row.flasks) and "Estimated" or row.assumed and "Assumed" or row.configured and "Set by Auto-configure" or "Known from your build"
 	line(row.title .. "   " .. (row.active and teal or muted) .. row.value .. "    " .. muted .. basis, gold)
 	line(StripEscapes(row.first))
 	if row.second and row.second ~= "" then line(StripEscapes(row.second)) end
 	-- https://poedb.tw/us/Recently
 	if row.title:find("Recently", 1, true) then line("Recently means in the past 4 seconds.", muted) end
 	if row.estimated and row.active and not row.edited then line("Estimated means PoB worked this out from your build. You can change it.", muted) end
+	if row.assumed and row.active and not row.edited then line("Assumed means PoB picked the usual situation. Change it if your fights are different.", muted) end
 	if row.gain and not row.active then
 		line(M.Missed(row) .. ".", gold)
 	elseif row.gain then

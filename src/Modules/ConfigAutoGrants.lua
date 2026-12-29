@@ -42,7 +42,7 @@ local selfEffects = {
 	{ "tailwind", "buffTailwind", "Tailwind" },
 	{ "elusive", "buffElusive", "Elusive", 4 }, -- https://poedb.tw/us/Elusive
 }
-local fortification = { "fortify", "buffFortification", "Fortification" }
+local fortified = { "fortify", "buffFortification", "Fortification" }
 local charges = { power = "Power", frenzy = "Frenzy", endurance = "Endurance" }
 
 -- The same effects as a stat of a skill or Support Gem. The value is the chance.
@@ -364,14 +364,13 @@ function Grants.Rate(context, grant)
 	local chance = grant.chance
 	if grant.perPower then
 		-- A boss has 20 Power and a normal monster 1
-		local power = (out.WarcryPower or 0) > 0 and out.WarcryPower or context.pace.packSize or 0
+		local power = policy.WarcryPower(context, out)
 		chance = m_min(100, chance * power)
 	end
 	-- A timer or Warcry comes back at a fixed moment instead of at random
 	return rate and rate * chance / 100, ask, event == "time" or event == "warcry"
 end
 
--- The game does not tell how much Fortification a hit gives, so every source is a question.
 -- https://poedb.tw/us/Fortify
 function Grants.FortifySources(env, lines)
 	local melee, using, sources = false, { }, { }
@@ -391,6 +390,64 @@ function Grants.FortifySources(env, lines)
 		end
 	end
 	return sources
+end
+
+-- The chance that a hit of your main skill Fortifies you, from one modifier
+local function fortifyChance(context, text)
+	local main, multipliers = context.mainSkill, context.env.player.modDB.multipliers
+	local rest, count, kind = text:match("^(.-) if (%d+) (%a+) items are equipped$")
+	if rest then
+		if (multipliers[kind:gsub("^%l", string.upper) .. "Item"] or 0) < tonumber(count) then return 0 end
+		text = rest
+	end
+	if text == "melee hits fortify" then return 100 end
+	if text == "melee hits from strike skills fortify" then return main.skillTypes[SkillType.MeleeSingleTarget] and 100 or 0 end
+	local named = text:match("in radius, hits with (.-) fortify$")
+	if named then return named == main.activeEffect.grantedEffect.name:lower() and 100 or 0 end
+	return tonumber(text:match("^melee hits have ([%d%.]+)%% chance to fortify$")) or 0
+end
+-- The game does not tell how much Fortification a hit gives. But every hit adds its own
+-- amount, at most once per 0.1 seconds, and keeps it for the full duration. So PoB can
+-- tell how much each hit needs to give, and assumes that a hit gives at least 1.
+-- https://poedb.tw/us/Fortify  https://www.poewiki.net/wiki/Fortification
+local function fortification(context, lines)
+	local env, main, db = context.env, context.mainSkill, context.env.player.modDB
+	if context.derived.buffFortification or not context.selfHit or not main.skillTypes[SkillType.Melee] then return end
+	local chance, reasons, spent = 0, { }, false
+	for _, line in ipairs(lines) do
+		local found = fortifyChance(context, model.NormalizeLine(line.text))
+		if found > 0 then chance = chance + found; t_insert(reasons, line.source .. "\n" .. line.text) end
+	end
+	local name = main.activeEffect.grantedEffect.name
+	for _, effect in ipairs(main.effectList) do
+		local id = effect.grantedEffect.id
+		-- https://poedb.tw/us/Overheat_Support
+		spent = spent or id == "SupportOverheat"
+		-- https://poedb.tw/us/Fortify_Support  https://poedb.tw/us/Vigilant_Strike
+		if id == "VigilantStrike" or id == "SupportFortify" and not model.IsTriggered(main) then
+			chance = 100
+			t_insert(reasons, name .. (id == "SupportFortify" and " is linked to Fortify Support." or " grants Fortification."))
+		end
+	end
+	local question = "Do you keep maximum Fortification with " .. name .. "?"
+	if spent and reasons[1] then
+		context.suggest("buffFortification", table.concat(reasons, "\n"), true, question)
+		return true
+	end
+	local hits = policy.HitRate(context, env.player.output) * context.pace.fighting * m_min(100, chance) / 100
+	if hits <= 0 then return end
+	local mods, cfg = main.skillModList, main.skillCfg
+	local cap = db:Override(nil, "MaximumFortification") or mods:Sum("BASE", cfg, "MaximumFortification")
+	local duration = (mods:Override(nil, "FortifyDuration") or data.misc.FortifyBaseDuration) * (1 + mods:Sum("INC", nil, "FortifyDuration") / 100)
+	local gains = m_min(10, hits) * duration
+	local needed = cap / gains
+	local assumption = policy.Scenario("Each hit gives at least 1 Fortification.")
+	if needed > 1 then
+		assumption.answer = string.format("each hit has to give about %.0f to stay at %g", math.ceil(needed), cap)
+	end
+	context.suggest("buffFortification", string.format("%s\nAbout %.1f hits that Fortify in %gs, for a maximum of %g.", table.concat(reasons, "\n"), gains,
+		duration, cap), needed > 1, question, nil, nil, assumption)
+	return true
 end
 
 -- One proposal per effect, from all of its sources together.
@@ -439,8 +496,8 @@ function Grants.Detect(context)
 			end
 		end
 	end
-	for _, source in ipairs(Grants.FortifySources(context.env, lines)) do
-		add("buffFortification", fortification, source.line.source .. "\n" .. source.line.text, nil, nil, source.kill and not context.mapping
+	for _, source in ipairs(fortification(context, lines) and { } or Grants.FortifySources(context.env, lines)) do
+		add("buffFortification", fortified, source.line.source .. "\n" .. source.line.text, nil, nil, source.kill and not context.mapping
 			and "Needs a kill, and a boss may have nothing else to kill." or "How much Fortification do you keep?")
 	end
 	for _, line in ipairs(lines) do

@@ -255,13 +255,13 @@ function Events.Detect(context)
 	for _, skill in ipairs(active) do
 		if skill.minion and skill ~= main then hasOtherMinion = true end
 		local fraction = skill == main and activity or 1
+		local name, id = skill.activeEffect.grantedEffect.name, skill.activeEffect.grantedEffect.id
+		if skill.skillTypes[SkillType.Warcry] and not warcryIds[id] and fraction > 0 and (isDirect(skill) or skill.skillData.triggeredByAutoexertion) then
+			warcryIds[id] = true
+			local out = probeOutput(context, skill)
+			if out and (out.Cooldown or 0) > 0 then warcryRate = warcryRate + fraction / out.Cooldown; t_insert(warcryNames, name) end
+		end
 		if fraction > 0 and isDirect(skill) then
-			local name, id = skill.activeEffect.grantedEffect.name, skill.activeEffect.grantedEffect.id
-			if skill.skillTypes[SkillType.Warcry] and not warcryIds[id] then
-				warcryIds[id] = true
-				local out = probeOutput(context, skill)
-				if out and (out.Cooldown or 0) > 0 then warcryRate = warcryRate + fraction / out.Cooldown; t_insert(warcryNames, name) end
-			end
 			if skill.skillTypes[SkillType.AppliesCurse] or skill.skillTypes[SkillType.Mark] then
 				local out = probeOutput(context, skill)
 				local interval = out and (out.Cooldown or out.Duration or out.Time)
@@ -295,12 +295,15 @@ function Events.Detect(context)
 	end
 	if warcryRate > 0 then
 		local reason = "Warcries used on cooldown: " .. table.concat(warcryNames, ", ") .. "."
-		local assumption = policy.SkillUse(1 / warcryRate)
-		assumption.window = 8
-		assumption.automatic = 1 / warcryRate <= 8 + 1 / data.misc.ServerTickRate
+		local assumption = policy.Warcry(1 / warcryRate, 1, 8)
 		assumption.description = assumption.description .. " Window: 8 seconds."
 		emit("conditionUsedWarcryInPast8Seconds", reason, not assumption.automatic, "Used an enabled warcry in the past eight seconds", nil, nil, assumption)
-		count("multiplierWarcryUsedRecently", warcryRate, reason, false, 100)
+		local recent = policy.Warcry(1 / warcryRate)
+		if recent.automatic and warcryRate * window < 1 then
+			emit("multiplierWarcryUsedRecently", reason, false, countNames.multiplierWarcryUsedRecently .. ": 1", 1, nil, recent)
+		else
+			count("multiplierWarcryUsedRecently", warcryRate, reason, false, 100)
+		end
 	end
 
 	local bestCorpseRate, corpseReason, mainCreator = 0, nil, false
@@ -583,19 +586,23 @@ function Mechanics.ChargeGeneration(context)
 	-- Enduring Cry grants one Endurance Charge per X Warcry Power on each
 	-- self-used activation; the native power of the selected target decides.
 	local bursts = { }
+	local power = policy.WarcryPower(context, out)
 	for _, skill in ipairs(model.ActiveSkills(context.env)) do
 		local per = isDirect(skill) and skillStats(skill).endurance_charge_granted_per_X_monster_power_during_endurance_warcry
 		local probe = per and per > 0 and probeOutput(context, skill)
-		local amount = probe and math.floor((out.WarcryPower or 0) / per) or 0
+		local amount = probe and math.floor(power / per) or 0
 		if amount > 0 and (probe.Cooldown or 0) > 0 then
 			local name = skill.activeEffect.grantedEffect.name
 			local fraction = skill == main and policy.Activity(context, out) or 1
 			local use = policy.SkillUse(probe.Cooldown, fraction)
+			-- The charges last until you use it again
+			use.window = math.max(use.window, out.EnduranceChargesDuration or 0)
+			use.automatic = use.cooldown ~= nil and use.cooldown <= use.window
 			if use.cooldown and (not bursts.Endurance or amount / use.cooldown > bursts.Endurance.perEvent * bursts.Endurance.rate) then
 				bursts.Endurance = { rate = 1 / use.cooldown, perEvent = amount, first = probe.WarcryCastTime or skill.activeEffect.grantedEffect.castTime,
 					assumption = use,
 					reason = string.format("%s grants %d Endurance Charges per use (%g Warcry Power); %.2fs between uses.", name, amount,
-						out.WarcryPower, use.cooldown) }
+						power, use.cooldown) }
 			end
 		end
 	end
@@ -1299,7 +1306,7 @@ function Buildup.Detect(context)
 	end
 	if #banners > 0 then
 		local baseRate = 0
-		if ownDamage and isDirect(main) and main.skillTypes[SkillType.Melee] then
+		if ownDamage and main.skillTypes[SkillType.Melee] then
 			local hits = context.selfHit and env.enemy.modDB:GetCondition("RareOrUnique") and policy.HitRate(context, out) or 0
 			baseRate = math.min(2, math.max(hits, killRate))
 		end
@@ -1320,14 +1327,30 @@ function Buildup.Detect(context)
 				end
 			end
 		end
-		local expected = baseRate * seconds + extraAmount
+		-- You only gain Valour while no Banner is placed, and leaving the area ends it. In
+		-- maps you build it on one pack and plant it on the next. Count the average of the
+		-- time with and without the Banner. https://poedb.tw/us/War_Banner
+		local banner = banners[1]
+		local bannerName = banner.activeEffect.grantedEffect.name
+		local buildup, planted = seconds, math.max(1, (probeOutput(context, banner) or { }).Duration or 10)
+		if context.mapping and context.pace.killTime then
+			buildup, planted = math.min(buildup, context.pace.killTime), math.min(planted, context.pace.killTime)
+		end
 		local maximum = db:Sum("BASE", nil, "MaximumValour")
-		if expected > 0 and maximum > 0 then
-			local assumption = policy.Scenario("Build Valour, then plant the Banner and stay in its area.")
+		local expected = math.min(maximum, baseRate * buildup + extraAmount * buildup / seconds)
+		if expected > 0 then
+			local assumption = policy.Scenario("You plant your Banner and fight inside it.")
 			assumption.valourGeneration = { rate = baseRate, maximum = maximum }
-			number("bannerValour", math.min(maximum, math.max(1, expected)), string.format("Banner: %.2f Valour/s from melee, %.2f/s from Warcries; "
-				.. "%gs buildup, maximum %g.", baseRate, extra, seconds, maximum)
-				.. (extra > 0 and ("\n" .. table.concat(valourReasons, "\n")) or ""), true, { "bannerPlanted" }, assumption)
+			local perValour = (skillStats(banner)["banner_buff_effect_+%_final_per_resource"] or 0) / 100
+			local average = perValour > 0 and (planted / (planted + buildup) * (1 + perValour * expected) - 1) / perValour or 0
+			emit("bannerPlanted", "Enabled source: " .. bannerName .. ".", false, "Banner planted", nil, nil, assumption)
+			number("bannerValour", math.max(1, average), string.format("Banner: %.2f Valour/s from melee, %.2f/s from Warcries; "
+				.. "%.1fs buildup, then %.1fs planted, maximum %g.", baseRate, extra, buildup, planted, maximum)
+				.. (extra > 0 and ("\n" .. table.concat(valourReasons, "\n")) or ""), false, { "bannerPlanted" }, assumption)
+		else
+			local assumption = policy.Scenario("You plant your Banner and fight inside it.")
+			assumption.answer = "it needs Valour, which only your own melee hits and kills give"
+			emit("bannerPlanted", "Enabled source: " .. bannerName .. ".", true, "Do you fight inside your banner?", nil, nil, assumption)
 		end
 	end
 end
@@ -1768,6 +1791,15 @@ end)
 define(History, "conditionEnemyTaunted", "boolean", "assisted", function(facts)
 	if facts.env.enemy.modDB:GetCondition("Taunted") then return end
 	local source = facts.Taunt()
+	-- A Taunt lasts 3 seconds. Some bosses can't be Taunted, or only once every 8 seconds.
+	-- https://poedb.tw/us/Taunt
+	local use = source and source.warcry and policy.Warcry(source.warcry, 1, 3)
+	if use and not facts.context.mapping then
+		use.answer = "some bosses can't be Taunted, or only every 8s"
+		return { reason = source.reason, review = true, assumption = use }
+	elseif use and use.automatic then
+		return { reason = source.reason, known = true, assumption = use }
+	end
 	if source then
 		return { label = "Is this enemy still Taunted by you?",
 			reason = source.reason .. "\nConfirm the Taunt on this enemy is still active." }
@@ -1922,7 +1954,10 @@ define(History, "conditionEnemyDebilitated", "boolean", "assisted", function(fac
 				and not hexImmune(facts) and facts.Incoming().rate > 0 then
 				local duration = (facts.Stats(skill).debilitate_self_for_x_milliseconds_on_hit or 0) / 1000
 				if duration > 0 then
-					return { reason = "Punishment Debilitates the enemy for " .. duration .. "s when it hits you." }
+					-- Every hit on you renews it. https://poedb.tw/us/Punishment
+					local expected = facts.Incoming().rate * duration
+					return { known = not facts.context.mapping and expected >= facts.context.settings.incomingEventThreshold, reason = "Punishment Debilitates the enemy for " .. duration .. "s when it hits you."
+						.. string.format("\nAbout %.1f hits on you in that time.", expected) }
 				end
 			end
 			for _, line in ipairs(facts.Lines()) do
@@ -1987,6 +2022,18 @@ define(History, "conditionEnemyPacified", "boolean", "assisted", function(facts)
 	end
 end)
 
+-- PoB gives a boss 20 Power and a pack none. A normal monster has 1.
+-- https://poedb.tw/us/Enduring_Cry
+define(History, "multiplierWarcryPower", "amount", "automatic", function(facts)
+	if not facts.context.mapping or (facts.env.player.output.WarcryPower or 0) > 0 then return end
+	for _, skill in ipairs(facts.Active()) do
+		if model.Personal(skill) and skill.skillTypes[SkillType.Warcry] then
+			local power = policy.WarcryPower(facts.context, facts.env.player.output)
+			return { amount = power, assumption = policy.Scenario("You use your Warcries next to a pack."),
+				reason = string.format("A pack of %g normal monsters has %g Power.", power, power) }
+		end
+	end
+end)
 define(History, "multiplierAffectedByWarcryBuffDuration", "elapsed", "assisted", function(facts)
 	local selected = durationWindow(facts, function(skill)
 		if not personal(skill) or not skill.skillTypes[SkillType.Warcry] then return false end
@@ -2741,6 +2788,7 @@ rules = {
 	conditionEnemyDebilitated = { "Your Debilitate source.", "Confirm the enemy is debilitated." },
 	conditionTotemsNotSummonedInPastTwoSeconds = { "A totem placed at the start.", "Confirm no totem was placed in 2 seconds." },
 	conditionEnemyPacified = { "Your Pacify curse.", "Confirm the curse reached 60% of its duration." },
+	multiplierWarcryPower = { "The monsters in a pack.", "Change it when you fight more monsters at once." },
 	multiplierAffectedByWarcryBuffDuration = { "Your Warcry buff duration.", "Confirm the buff has not expired." },
 	multiplierWoCExpiredDuration = { "Your Wave of Conviction duration.", "Confirm the wave was cast at the start." },
 	inventionMineTrapPlacedDuration = { "Your trap or mine with Invention.", "Confirm you hold it until this age." },

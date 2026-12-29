@@ -246,6 +246,7 @@ local function setRows(view, config)
 	sources.Sort(list.list, view.impact.set == set and view.impact.damage)
 	for index, row in ipairs(list.list) do
 		row.saved = set.autoActivity and not current
+		row.tooWeak = current and current.tooWeak[row.var]
 		-- PoB can only leave out what a setting turns on
 		local result = results[row.var]
 		if row.active and not row.flasks and not row.gain and not row.small and (result or not row.configured) then

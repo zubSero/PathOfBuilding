@@ -576,6 +576,19 @@ function Policy.SkillUse(cooldown, activity)
 	}
 end
 
+function Policy.WarcryPower(context, output)
+	return (output.WarcryPower or 0) > 0 and output.WarcryPower or context.pace.packSize or 0
+end
+-- With a Warcry in your build, PoB assumes that you use it whenever it is ready. It
+-- counts when that covers at least half of the time.
+function Policy.Warcry(cooldown, activity, window)
+	local use = Policy.SkillUse(cooldown, activity)
+	use.window = window or use.window
+	use.automatic = use.cooldown ~= nil and use.cooldown <= 2 * use.window
+	if use.cooldown and not use.automatic then use.answer = string.format("you can only use it every %.0fs", use.cooldown) end
+	return use
+end
+
 function Policy.IsRecent(var, label)
 	return var:find("Recently", 1, true) or var:find("Past", 1, true)
 		or (label or ""):lower():find("recent", 1, true)
@@ -721,6 +734,13 @@ end
 -- Policy.KillRate is only above zero for a skill that does damage.
 function M.OwnDamage(main)
 	return skillEnabled(main) and not main.minion and not main.skillFlags.totem and not main.skillFlags.trap and not main.skillFlags.mine
+end
+-- Do you stand still while you attack? A travelling skill moves you, and with minions,
+-- totems, traps or mines you are free to walk.
+function M.StandsStill(context)
+	local main, out = context.mainSkill, context.env.player.output
+	return M.IsDirect(main) and not main.minion and not main.skillTypes[SkillType.Movement] and not main.skillTypes[SkillType.Travel]
+		and not main.skillTypes[SkillType.Instant] and not context.env.player.modDB:GetCondition("Moving") and (out.Time or 0) > 0
 end
 -- Flasks activated in the Items tab, in slot order. An equipped inactive flask
 -- is never activated by a scan.
@@ -935,7 +955,7 @@ function M.Facts(context)
 	end
 	function facts.Taunt()
 		if cached.taunt ~= nil then return cached.taunt or nil end
-		local out, rate, chanceTotal, reasons, review = facts.env.player.output, 0, 0, { }, false
+		local out, rate, chanceTotal, reasons, review, warcry = facts.env.player.output, 0, 0, { }, false
 		if facts.MainHit() then
 			for _, line in ipairs(facts.Lines()) do
 				local chance = tonumber(line.text:match("^(%d+)%% chance to taunt enemies on hit$"))
@@ -950,13 +970,14 @@ function M.Facts(context)
 				local cooldown = probe and probe.player.output.Cooldown or 0
 				if cooldown > 0 then
 					if 1 / cooldown > rate then rate, review = 1 / cooldown, true end
+					warcry = m_min(warcry or cooldown, cooldown)
 					t_insert(reasons, "Enabled self-used " .. skill.activeEffect.grantedEffect.name .. " taunts; native cooldown " .. cooldown
 						.. "s. Confirm target range and actual use.")
 				end
 			end
 		end
 		if rate > 0 and not facts.env.enemy.modDB:Flag(nil, "TauntImmune") then cached.taunt = { rate = rate, reason = t_concat(reasons, "\n"),
-			review = review } else cached.taunt = false end
+			review = review, warcry = warcry } else cached.taunt = false end
 		return cached.taunt or nil
 	end
 	function facts.Ailment(name)
