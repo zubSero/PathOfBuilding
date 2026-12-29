@@ -7,7 +7,8 @@ local model = require("Modules.ConfigAutoModel")
 local mechanics = require("Modules.ConfigAutoRulesCombat").Mechanics
 local scan = require("Modules.ConfigAutoScan")
 local grants = require("Modules.ConfigAutoGrants")
-local ailments = require("Modules.ConfigAutoRulesBuild").Advanced.ailments
+local rules = require("Modules.ConfigAutoRulesBuild")
+local ailments, guided = rules.Advanced.ailments, rules.Guided
 local t_insert = table.insert
 local M = { }
 
@@ -37,7 +38,7 @@ local questions = {
 	{ "^Is the enemy (.+)$", "Enemy " }, { "^Is enemy (.+)$", "Enemy " }, { "^Is (.+) active$" },
 	{ "^Are your [mM]inions always on (.+)$", "Minions on " }, { "^Are your [mM]inions (.+)$", "Minions " },
 	{ "^Do your [mM]inions have (.+)$", "Minion " }, { "^Do your [mM]inions use (.+)$", "Minion " },
-	{ "^Do you use (.+)$" }, { "^Do you have an? (.+)$" }, { "^Do you have (.+)$" },
+	{ "^Do you use (.+)$" }, { "^Do you have an? (.+)$" }, { "^Do you have (.+)$" }, { "^Have (.+ Shrine)$" },
 }
 function M.SettingName(label)
 	local name = StripEscapes(label):gsub("%s+", " "):gsub("^# of times you have ", "Times you've "):gsub("^# of times ", "Times "):gsub("^# of ", "")
@@ -460,6 +461,9 @@ end
 local function gain(before, after)
 	for _, stat in ipairs({ { "damage", M.Damage }, { "Effective Hit Pool", function(output) return output.TotalEHP or 0 end } }) do
 		local with, without = stat[2](before), stat[2](after)
+		if stat[1] ~= "damage" and (with == math.huge) ~= (without == math.huge) then
+			return with == math.huge and "unlimited Effective Hit Pool" or "no more unlimited Effective Hit Pool", 0, with == math.huge and math.huge or -100
+		end
 		local change = without > 0 and without < math.huge and with < math.huge and (with / without - 1) * 100 or 0
 		if math.abs(change) >= 0.5 then
 			return string.format("%+.0f%% %s", change, stat[1]), stat[1] == "damage" and change or 0, change
@@ -493,6 +497,9 @@ function M.Impact(config, row, group)
 		for _, parent in ipairs(row.requires or { }) do
 			if not input[parent] and model.optionsByName[parent].type == "check" then change(parent, true) end
 		end
+		for var, value in pairs(row.with or { }) do
+			if input[var] == nil then change(var, value) end
+		end
 	else
 		if row.amountVar then change(row.amountVar, nil) end
 		change(row.var, nil)
@@ -505,16 +512,22 @@ function M.Impact(config, row, group)
 		local env = calcs.initEnv(measured, "CALCULATOR")
 		calcs.perform(env)
 		if not off and isActive(row, env) then return end
-		if not sameResults(calcBase, env.player.output, counters(row)) then
-			local text, damage, change
+		local same = sameResults(calcBase, env.player.output, counters(row))
+		local text, damage, change
+		if not same then
 			if off then text, damage, change = gain(env.player.output, calcBase) else text, damage, change = gain(calcBase, env.player.output) end
-			return { text = text, damage = damage, change = change, off = off, small = not off and not text }
 		end
-		if off then return { none = true, off = true } end
-		if not fullBase.FullDPS then return { none = true } end
-		-- The effect can still matter to another skill in Full DPS.
-		local output = calcFunc()
-		return { none = output.FullDPS == fullBase.FullDPS and output.FullDotDPS == fullBase.FullDotDPS }
+		-- The effect can matter to another skill in Full DPS, or do the opposite there
+		if (fullBase.FullDPS or 0) > 0 and (not text or row.manualValue) then
+			local full = calcFunc()
+			local with, without = off and full.FullDPS or fullBase.FullDPS, off and fullBase.FullDPS or full.FullDPS
+			local fullChange = without > 0 and (with / without - 1) * 100 or 0
+			if math.abs(fullChange) >= 0.5 and (not text or damage * fullChange < 0) then
+				text, damage, change = string.format("%+.0f%% Full DPS", fullChange), fullChange, fullChange
+			end
+			same = same and full.FullDPS == fullBase.FullDPS and full.FullDotDPS == fullBase.FullDotDPS
+		end
+		return { text = text, damage = damage, change = change, off = off, none = same, small = not off and not same and not text }
 	end)
 	for var, entry in pairs(saved) do input[var] = entry.value end
 	config:BuildModList()
@@ -629,8 +642,10 @@ function M.Others(config, edited, summary, rows)
 	if not env or not env.player.output or not summary.checked then return list end
 	local flags = env.player.mainSkill.skillFlags or { }
 	local hitter = flags.totem and "Totems" or flags.mine and "mines" or flags.trap and "traps" or env.minion and "minions"
+	local was = summary.was or { }
 	for _, row in ipairs(rows) do
 		present[row.var] = row
+		row.was = not row.edited and was[row.amountVar or row.var]
 		if row.amountVar and row.amountVar ~= row.var then present[row.amountVar] = { sources = { true } } end
 	end
 	local lines = scan.SourceLines(env)
@@ -645,8 +660,12 @@ function M.Others(config, edited, summary, rows)
 	for _, option in ipairs(require("Modules.ConfigOptions")) do
 		local var = option.var
 		local checked = var and (summary.checked[var] or edited(var) and config.input[var] and (option.type == "check" or option.type == "count") and { })
-		if checked and present[var] then
+		local changed = checked and not edited(var) and checked.changed
+		if checked and present[var] and checked.changed then
+			checked = nil
+		elseif checked and present[var] then
 			local row = present[var]
+			row.with = checked.with
 			-- Show what the full amount would add
 			row.on, row.requires, row.reason = row.amountVar == var and row.maximum or checked.on, checked.requires, checked.reason
 			row.hitter = hitter
@@ -663,15 +682,27 @@ function M.Others(config, edited, summary, rows)
 		elseif checked then
 			local value = config.input[var]
 			local on = value ~= nil and value ~= false and value ~= 0
-			if option.type == "list" then on = value == checked.on end
+			if option.type == "list" and not checked.changed then on = value == checked.on end
+			if changed then on = false end
 			local name = settingName(option, env)
 			local row = { var = var, name = name, title = name, other = true, active = on, configured = on, edited = edited(var), sources = { },
-				on = checked.on, requires = checked.requires, choice = checked.choice, manualValue = checked.manual, hitter = hitter }
-			if option.type ~= "check" and option.type ~= "list" then row.amountVar, row.amount, row.requested = var, on and value or 0, on and value or nil end
+				on = checked.on, with = checked.with, requires = checked.requires, choice = checked.choice, manualValue = checked.manual,
+				random = checked.random, list = option.type == "list", hitter = hitter }
+			if option.type ~= "check" and option.type ~= "list" then
+				row.amountVar, row.amount, row.requested = var, on and value or changed and changed.amount or 0, on and value or nil
+				local _, _, scale = guided.Bounds(row, build)
+				row.scale = scale ~= 1 and scale or nil
+			end
 			-- https://poedb.tw/us/Trinity_Support  https://poedb.tw/us/Unholy_Trinity_Support
 			row.maximum = var:match("ResonanceCount$") and 50 or nil
 			row.value = row.amount and row.amount .. (row.maximum and " / " .. row.maximum or "") or on and "On" or "Off"
-			row.reason = checked.reason
+			if on and (option.type == "list" or row.scale) then row.value = model.Text.ValueLabel(var, option, value) end
+			row.reason, row.changed = checked.reason, changed or nil
+			if changed then
+				-- Without a number PoB assumes that all your Totems are up
+				if var == "TotemsSummoned" then changed.now = changed.now or "your maximum" end
+				row.value = changed.now and changed.now:gsub("^your m", "M") or "Not set"
+			end
 			if row.reason then
 				scanSource(row, row.reason, lines, skills)
 			else
@@ -689,6 +720,7 @@ function M.Others(config, edited, summary, rows)
 					end
 				end
 			end
+			row.was = not row.edited and was[var]
 			-- A setting of a support gem belongs to the skill it is linked to
 			for _, source in ipairs(row.sources) do
 				local gem = source.skill and not source.trigger and row.title:match("^(.-): ")

@@ -1529,7 +1529,7 @@ function Text.ValueLabel(var, option, value)
 		end
 	end
 	if type(value) == "number" then
-		if var == "meleeDistance" or var == "projectileDistance" then return string.format("%g metres", value / 10) end
+		if var == "meleeDistance" or var == "projectileDistance" then return string.format(value == 10 and "%g metre" or "%g metres", value / 10) end
 		if percentValues[var] then return string.format("%g%%", value) end
 	end
 	return tostring(value)

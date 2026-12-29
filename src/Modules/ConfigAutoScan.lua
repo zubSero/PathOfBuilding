@@ -68,6 +68,15 @@ local function enabledDependency(value)
 		and value ~= "NONE" and value ~= "None"
 end
 
+-- A setting such as the Shock effect only matters while its parent is on
+local function parentEnabled(option, input)
+	local parents = option.ifOption
+	for _, parent in ipairs(type(parents) == "table" and parents or { parents }) do
+		if enabledDependency(input[parent]) then return true end
+	end
+	return parents == nil
+end
+
 -- ============================================================================
 -- Isolation helpers
 -- ============================================================================
@@ -1819,7 +1828,7 @@ local function approveSetup(entries, base, editedSet, plan, baseline)
 				if var == "doomBlastSource" and not entry.choiceConfirmed then
 					entry.value, entry.choiceConfirmed, entry.selected = entry.choices[1].val, true, true
 				end
-			elseif not entry.review or profiles.capabilities[var] or entry.useDefault then
+			elseif (not entry.review or profiles.capabilities[var] or entry.useDefault) and not keptChoices[var] then
 				entry.selected = true
 			end
 		end
@@ -1996,6 +2005,8 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 				local _, maximum = guided.Bounds(entry, build)
 				local own = tonumber(manual) or 0
 				proposed = own > 0 and m_min(own, maximum or own) or maximum or not entry.numeric and entry.value
+			elseif entry.review and option.type ~= "check" and (tonumber(manual) or 0) > 0 then
+				proposed = tonumber(manual)
 			end
 			local on = proposed or manual
 			if on == nil or on == false or on == 0 then on = option.type == "check" or 1 end
@@ -2005,10 +2016,49 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 					choice = entry.choices ~= nil, reason = not missing and ((applied[var] or draft.input[var] == true) and withoutQuestions(entry.reason) or entry.reason) or nil }
 			end
 		end
+		-- One of these buffs at random: the overview shows the best one
+		local budget = entry.assumption and entry.assumption.selectionBudget
+		local family = budget and budget.group:match("^shrine:(%a+)$")
+		if family and not kept then summary.checked[var] = { on = true, manual = base.input[var], reason = entry.reason, random = family } end
 	end
 	for _, var in ipairs(partialEnemyLife) do
-		if base.input[var] then
-			summary.checked[var] = { on = true, manual = true, reason = "Only true for part of the fight. Turn it on to see your damage at that moment." }
+		summary.checked[var] = { on = true, manual = base.input[var], reason = "Only true for part of the fight. Turn it on to see your damage at that moment." }
+	end
+	-- Never drop a setting of yours in silence. The scan skips those that do nothing
+	-- for your main skill, but they can still matter to another skill in Full DPS.
+	local found, children = { }, { }
+	summary.was = { }
+	for _, entry in ipairs(report) do found[entry.var] = entry end
+	for var, yours in pairs(base.input) do
+		local option, ours = optionsByName[var], draft.input[var]
+		-- Off and 0 are only a choice of yours where PoB starts with something else
+		local chosen = option and (yours == false and option.defaultState or yours == 0 and option.type == "countAllowZero" or yours and yours ~= 0)
+		if chosen and option.type ~= "text" and var ~= "enemyIsBoss" and not savedQuest[var] and not keptChoices[var] and not profiles.KeepsSetting(var, settings) then
+			if ours == nil then ours = draft.placeholder[var] end
+			if ours == nil and option.type == "list" then ours = option.list[option.defaultIndex or 1].val end
+			if option.type == "check" then ours = ours or false end
+			if not parentEnabled(option, draft.input) then
+				children[var] = yours
+			elseif yours ~= ours or edits[var] ~= nil then
+				local before = plainText.ValueLabel(var, option, yours)
+				if yours ~= ours then summary.was[var] = before end
+				local entry = found[var] or { unresolved = true }
+				summary.checked[var] = summary.checked[var] or { on = yours or ours, manual = true, missing = entry.unresolved, requires = entry.requires,
+					reason = not entry.unresolved and entry.reason or nil,
+					changed = option.type ~= "check" and { before = before, now = ours ~= nil and plainText.ValueLabel(var, option, ours) or nil,
+						amount = tonumber(ours) } or nil }
+			end
+		end
+	end
+	-- Your Shock effect, for example, belongs to the card of Shocked itself
+	for var, yours in pairs(children) do
+		local parents = optionsByName[var].ifOption
+		for _, parent in ipairs(type(parents) == "table" and parents or { parents }) do
+			local checked = base.input[parent] and summary.checked[parent]
+			if checked then
+				checked.with = checked.with or { }
+				checked.with[var] = yours
+			end
 		end
 	end
 	return draft, summary, report, applied

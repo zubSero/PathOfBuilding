@@ -205,18 +205,34 @@ local function setRows(view, config)
 	end
 	-- Any other setting gets a card once it is known to matter for this build.
 	view.others = sources.Others(config, edited, current or { }, list.list)
+	local random = { }
 	for _, row in ipairs(view.others) do
 		local result = results[row.var]
 		if result and (result.off or false) == not row.configured then
 			row.gain, row.small = result.text, result.small
 			-- A choice that only costs damage is not something you miss.
 			local worse = not row.configured and row.choice and (result.change or 0) < 0
-			if row.gain and not worse then
-				table.insert(list.list, row)
-			elseif row.edited and result.none then
-				row.active, row.noImpact = false, true
+			if row.random and not row.configured and not row.edited then
+				random[row.random] = random[row.random] or { }
+				if row.gain and result.change > 0 then table.insert(random[row.random], row) end
+			elseif row.gain and not worse or row.edited then
+				if result.none then row.active, row.noImpact = false, true end
 				table.insert(list.list, row)
 			end
+		end
+	end
+	-- You get only one of these buffs at a time, so they share a card
+	for _, row in ipairs(view.others) do if row.random and row.configured then random[row.random] = nil end end
+	for family, options in pairs(random) do
+		table.sort(options, function(a, b)
+			local first, second = results[a.var], results[b.var]
+			if first.damage ~= second.damage then return first.damage > second.damage end
+			return first.change > second.change
+		end)
+		local best = options[1]
+		if best then
+			best.options, best.title = options, "Random " .. (family == "regular" and "" or family:gsub("^%l", string.upper) .. " ") .. "Shrine Buff"
+			table.insert(list.list, best)
 		end
 	end
 	sources.Sort(list.list, view.impact.set == set and view.impact.damage)
@@ -562,9 +578,12 @@ function M.OpenEffect(config, ui, row, action)
 	if row.omission and not row.killToggle then label(row.omission, muted) end
 	y = y + 8
 	-- An unchecked option can still have an old count in the full form.
+	-- PoB stores a distance in tenths of a metre
+	local scale = row.scale or 1
 	local original = row.configured and set.input[amount] or row.amount
 	local function number()
 		local value = tonumber(controls.value.buf)
+		if value and row.scale then value = round(value * scale) end
 		if value and (row.percent or value % 1 == 0) and value >= minimum and (not row.maximum or value <= row.maximum) then return value end
 	end
 	local function apply()
@@ -581,14 +600,18 @@ function M.OpenEffect(config, ui, row, action)
 			-- A list has no on or off, so use the choice the card describes
 			set.input[var] = controls.value.state and (row.on or true) or nil
 		end
+		-- Count what the card promised, such as your own Shock effect
+		for child, value in pairs(set.input[var] and not row.configured and row.with or { }) do
+			if set.input[child] == nil then set.input[child] = value end
+		end
 		commitEdit(config, ui, set)
 		main:ClosePopup()
 	end
 	if canEdit and amount then
 		if original ~= row.amount then label("You entered " .. original .. (row.overCap and ", but your build can only have " .. row.maximum .. "." or ". PoB counts " .. row.amount .. "."), amber) end
 		local range = row.maximum and (minimum .. " to " .. row.maximum) or (minimum .. " or more")
-		local suffix = row.percent and "% effect in your fights" or row.title .. " in your fights"
-		controls.value = new("EditControl"):EditControl(anchor, { 18, y, 76, 22 }, tostring(original), nil, row.percent and "^%d%." or "%D", 10)
+		local suffix = row.percent and "% effect in your fights" or row.scale and "metres in your fights" or row.title .. " in your fights"
+		controls.value = new("EditControl"):EditControl(anchor, { 18, y, 76, 22 }, tostring(original and original / scale), nil, (row.percent or row.scale) and "^%d%." or "%D", 10)
 		controls.value.enterFunc = function() controls.apply:Click() end
 		local onKey = controls.value.OnKeyDown
 		function controls.value:OnKeyDown(key, doubleClick)
@@ -601,7 +624,8 @@ function M.OpenEffect(config, ui, row, action)
 		end)
 		y = y + 38
 	elseif canEdit then
-		local title = row.killToggle and "You've Killed Recently" or "This is active in my fights"
+		local title = row.killToggle and "You've Killed Recently" or row.options and "Count " .. row.name or row.changed and "Use " .. row.changed.before
+			or row.list and "Use " .. row.value or "This is active in my fights"
 		controls.value = new("CheckBoxControl"):CheckBoxControl(anchor, { 18, y, 20 }, title, nil, nil, checked)
 		controls.value.labelRight = true
 		if row.killToggle then
@@ -610,7 +634,8 @@ function M.OpenEffect(config, ui, row, action)
 			y = y + 12
 		else
 			y = y + 24
-			label(checked and "Untick it to leave this out of your damage and defences in this setup."
+			label(checked and (row.list and "Untick it to go back to PoB's own choice." or "Untick it to leave this out of your damage and defences in this setup.")
+				or row.changed and "Tick it to use what you had before Auto-configure." .. (row.gain and " That gives " .. row.gain .. "." or "")
 				or "Tick it to count this in your damage and defences in this setup." .. (row.gain and " That gives " .. row.gain .. "." or ""), muted)
 			y = y + 12
 		end
@@ -628,7 +653,9 @@ function M.OpenEffect(config, ui, row, action)
 	if row.canRestore then
 		controls.restore = new("ButtonControl"):ButtonControl(anchor, { 18, y, 140, 22 }, "Use automatic", function()
 			main:ClosePopup()
-			ui.Select(config, set.autoActivity, { var, amount }, true)
+			local reset = { var, amount }
+			for child in pairs(row.with or { }) do table.insert(reset, child) end
+			ui.Select(config, set.autoActivity, reset, true)
 		end)
 		controls.restore.tooltipText = "Forget your own choice for this effect and let PoB decide again. Your other changes stay."
 	end

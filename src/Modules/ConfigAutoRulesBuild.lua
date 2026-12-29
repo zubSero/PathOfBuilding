@@ -992,6 +992,11 @@ local function sources(facts)
 		if line.text:match("^gain a random shrine buff every %d+ seconds$") and facts.env.player.modDB:Flag(nil, "Condition:CanHaveRegularShrines") then
 			t_insert(result.regular, line.source .. "\nConfirm one grant and its outcome.")
 		end
+		-- https://poedb.tw/us/The_Covetous_Dark
+		if line.text:match("^gain a random shrine buff for %d+ seconds when you blind a non%-blinded rare or unique enemy$")
+			or facts.context.mapping and line.text:match("^gain a random shrine buff for %d+ seconds when you kill a rare or unique enemy$") then
+			t_insert(result.regular, line.source .. "\nConfirm one grant and its outcome.")
+		end
 		if line.text:match("^gain a random blood shrine buff every %d+ seconds$") and facts.env.player.modDB:Flag(nil, "Condition:CanHaveBloodShrines") then
 			t_insert(result.blood, line.source .. "\nConfirm one Blood Shrine grant.")
 		end

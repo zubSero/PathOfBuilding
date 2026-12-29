@@ -4,7 +4,8 @@
 -- Read the last scan's inputs only when they still describe the current setup.
 local M = { }
 local fmt = string.format
-local plainText = require("Modules.ConfigAutoModel").Text
+local model = require("Modules.ConfigAutoModel")
+local plainText = model.Text
 local gold, teal, amber, muted = "^xE9C686", "^x87DAC2", "^xEDBE74", "^xB3BABF"
 local function number(n)
 	return tostring(formatRound(n, 2))
@@ -46,6 +47,12 @@ local function omission(row, set)
 	if row.var == "conditionKilledRecently" and not row.configured and set.autoActivity == "boss" then
 		return "a boss fight has no kills", "Boss fight assumes no kills. Turn this on if the boss brings other enemies."
 	end
+	if row.changed then return "it was " .. row.changed.before .. " before", "Auto-configure chose its own value. Change it here if yours is right." end
+	if row.options then
+		local names = { }
+		for index = 2, math.min(#row.options, 4) do names[index - 1] = row.options[index].name .. " " .. row.options[index].gain end
+		return "you get one at random", "The best one for you is " .. row.name .. "." .. (names[1] and " Next best: " .. table.concat(names, ", ") .. "." or "")
+	end
 	if row.bonus and not row.configured then
 		return question(row), "Your build has a bonus that only works while this is true, but PoB found nothing that makes it true. Turn it on if it is true in your fights."
 	end
@@ -64,6 +71,7 @@ local function omission(row, set)
 		return "your " .. row.hitter .. " hit, and PoB can't tell if that counts", "This works when you hit yourself. PoB can't confirm that these hits count too."
 	end
 	if row.other and not row.configured and not rare then
+		if row.reason and row.reason:match("^A hit removes %d+ ES [af]") then return "enemy hits take part of your Energy Shield", row.reason end
 		if row.reason and row.reason:match("^Only true for part of the fight") then return "it is only true for part of the fight", row.reason end
 		if row.reason then return question(row), (row.reason:gsub("Combat assumption: ", "")) end
 		if #row.sources > 0 then return question(row), "PoB found a source, but can't tell how often it works in your fights." end
@@ -104,6 +112,17 @@ end
 
 -- What an effect that is left out would add, for a certain amount if it has one.
 function M.Missed(row)
+	if row.changed then return row.gain .. " with " .. row.changed.before end
+	if row.options then return row.gain .. " with " .. row.name end
+	if row.with then
+		local parts = { }
+		for var, value in pairs(row.with) do
+			local option = model.optionsByName[var]
+			table.insert(parts, StripEscapes(option.label):gsub("[?: ]+$", "") .. " at " .. plainText.ValueLabel(var, option, value))
+		end
+		table.sort(parts)
+		return row.gain .. " with " .. table.concat(parts, ", ")
+	end
 	-- Without an amount PoB uses the maximum
 	local amount = type(row.on) == "number" and row.on or row.amountVar and not row.percent and row.maximum
 	if not amount then return row.gain .. " if active" end
@@ -259,12 +278,19 @@ end
 -- The third result says which of the two names the source.
 local function sentences(row, omitted)
 	local first = row.sources[1]
+	if row.changed and not row.active then
+		return row.changed.now and "This setup uses " .. row.changed.now .. "." or "This setup leaves the number empty.",
+			"It was " .. row.changed.before .. " before Auto-configure."
+	end
 	local ally = (row.reason or ""):match("Selected friendly %a+: ([^\n]+)%.")
 	local more = #row.sources > 1 and fmt(" %d other source%s in your build.", #row.sources - 1, #row.sources > 2 and "s" or "") or ""
 	if row.active then
+		-- A mode or a distance is a choice, not something your build does
+		if row.edited and (row.list or row.scale) then return "You chose " .. row.value .. ".", "" end
 		if row.edited or row.manual and row.configured then
 			return "On because you turned it on.", first and relation(row, first, true):gsub("^of ", "Because of ") .. "." .. more or "PoB found nothing in your build that does this.", first and 2
 		end
+		if row.was == "Off" then return "On because " .. (first and relation(row, first) or "PoB assumes it") .. ".", "It was off before Auto-configure.", first and 1 end
 		if ally then return "On because your " .. (row.reason:match("friendly (%a)") == "s" and "Spectre, " or "Minion, ") .. nameColour .. ally .. plainColour .. (row.title:find("buffs") and ", gives you its buffs." or ", provides it."), "" end
 		if not first then return "On because " .. (origins[row.var] or "your build provides it") .. ".", basis(row) end
 		local how = row.configured and basis(row) or ""
@@ -273,6 +299,7 @@ local function sentences(row, omitted)
 		return "On because " .. relation(row, first) .. ".", (how .. more):gsub("^ ", ""), 1
 	end
 	local why = (row.configured and "Turned on, but " or "Off because ") .. omitted .. (omitted:match("%?$") and "" or ".")
+	if row.options and first then return why, named(first) .. " gives one random " .. row.title:gsub("^Random ", "") .. ".", 2 end
 	if first then return why, relation(row, first, true) .. "." .. more, 2 end
 	return why, row.manualValue and "It was on before Auto-configure." or not row.reason and "PoB found nothing in your build that does this." or "It depends on your fight."
 end
@@ -439,6 +466,7 @@ local function explainResult(row, line)
 		end
 	end
 	if row.unmeasured and row.configured then line(row.unmeasured) end
+	if row.was and row.amountVar and not row.changed then line(fmt("You had %s before Auto-configure.", row.was)) end
 	if row.custom then
 		line("Check the custom group before comparing builds.", amber)
 	elseif row.active and row.unknown then
