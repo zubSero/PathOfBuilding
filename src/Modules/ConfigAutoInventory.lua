@@ -114,7 +114,7 @@ for _, actor in ipairs({ { "conditionKilledRecently", "player" }, { "conditionTo
 	{ "conditionMinionsKilledRecently", "minion" } }) do
 	rule(actor[1], "Regular kills by the main " .. actor[2] .. ".", nil, actor[2] == "player" and RATES or nil)
 end
-rule("channellingCycloneCheck", "An enabled self-used Cyclone.", "Confirm auxiliary Cyclone use.")
+rule("channellingCycloneCheck", "An enabled self-used Cyclone.", "Your main skill, or the skill that triggers it.")
 rule("conditionUsedSkillRecently", "An enabled main skill in use.", nil, RATES)
 rule("conditionUsedBrandRecently", "The main skill is a Brand.")
 for _, element in ipairs({ "Fire", "Cold" }) do rule("conditionUsed" .. element .. "SkillRecently", "The main skill is a " .. element .. " skill.",
@@ -123,17 +123,14 @@ for _, entry in ipairs({ { "conditionUsedWarcryRecently", "Warcry" }, { "conditi
 	{ "conditionUsedDashRecently", "Dash" } }) do
 	rule(entry[1], "A self-used " .. entry[2] .. " with cooldown <= 4s.", "Confirm longer intervals.")
 end
-rule("conditionConvergence", "A Convergence source on unique hits.", "Confirm the Convergence window.", ENABLING, "assisted")
-rule("summonLightningGolemEnableWrath", "An enabled Summon Lightning Golem.", "Confirm the aura reaches you.", ENABLING, "assisted")
+rule("conditionConvergence", "A Convergence source on unique hits.", "It lasts 4 of every 8 seconds.", ENABLING, "assisted")
+rule("summonLightningGolemEnableWrath", "An enabled Summon Lightning Golem.", "Your golem stays near you.", ENABLING, "assisted")
 rule("waveOfConvictionExposureType", "Wave of Conviction's highest elemental hit.", "Confirm use and hits.", "Wave of Conviction hit and upkeep.")
 rule("elementalArmyExposureType", "Elemental Army minion's highest element.", "Confirm minion hits and uptime.", "Supported minion's element.",
 	"assisted")
 for _, question in ipairs(advanced.skillQuestions) do
 	local requirements = question.minion and " Needs a minion skill." or ""
-	if question.needsMinion then requirements = requirements .. " Needs another minion." end
 	if question.projectile then requirements = requirements .. " Needs projectiles." end
-	if question.other then requirements = requirements .. " Needs " .. question.other .. "." end
-	if question.otherBlade then requirements = requirements .. " Needs Lingering Blades." end
 	rule(question.var, "Enabled: " .. t_concat(question.skills, " / ") .. "." .. requirements, question.question)
 end
 -- Support questions the scanner asks for a support gem it finds applied.
@@ -163,22 +160,22 @@ rule("MomentumSwiftnessStacks", "Momentum applied to the main attack.", "Confirm
 for _, entry in ipairs({ { "multiplierKilledRecently", "player" }, { "multiplierTotemsKilledRecently", "totem" },
 	{ "multiplierMinionsKilledRecently", "minion" } }) do rule(entry[1], "Regular kills by the main " .. entry[2] .. " in 4s.") end
 rule("multiplierRampage", "A Rampage source and 15+ expected kills.")
-rule("useSiphoningCharges", "A Siphoning Charge source on skill use.", "Confirm Siphoning Charge buildup.")
-rule("useChallengerCharges", "A Challenger Charge source in your stance.", "Confirm stance and trigger.")
-rule("useBlitzCharges", "A Blitz Charge source on crit.", "Confirm buildup.")
-rule("buffHerEmbrace", "Her Embrace on Ignite, with Ignite chance.", "Confirm the Her Embrace window.")
-rule("buffDivinity", "Divine Charge generation and Divinity source.", "Confirm the Divinity window.")
-rule("conditionChampionIntimidate", "Intimidate on full-Life hit source.", "Confirm hitting full-Life enemies.")
-rule("conditionInsane", "Enabled Unhinge.", "Confirm the Insane state.")
-rule("changedStance", "Enabled Blood and Sand or Flesh and Stone.", "Confirm a stance change in 4s.")
-rule("linkedToMinion", "A Link skill that can target minions.", "Confirm linking a minion.")
-rule("intensifyIntensity", "The Intensity your casts keep up, capped.", "Confirm the number you keep.")
-rule("OverloadedIntensity", "Stacks from the Intensity you lose.", "Confirm the number you keep.")
-rule("multiplierWitheredStackCount", "Wither applications, max 15.", "Confirm continued application.")
-rule("sigilOfPowerStages", "Sigil of Power stages from mana spent.", "Confirm spending inside the Sigil.")
-rule("conditionSacrificeMinion", "A bow modifier sacrifices a minion.", "Confirm keeping minions up.")
-rule("conditionBleeding", "A Bleed reflection source.", "Confirm the reflected Bleed.")
-rule("conditionPoisoned multiplierPoisonOnSelf", "A Poison reflection source, max 100.", "Confirm self-poison uptime.")
+rule("useSiphoningCharges", "A Siphoning Charge source on skill use.", "Uses how often you use skills.")
+rule("useChallengerCharges", "A Challenger Charge source in your stance.", "Uses how often you hit or kill.")
+rule("useBlitzCharges", "A Blitz Charge source on crit.", "Uses how often you crit.")
+rule("buffHerEmbrace", "Her Embrace on Ignite, with Ignite chance.", "Uses how often you Ignite.")
+rule("buffDivinity", "Divine Charge generation and Divinity source.", "On when it is active at least half of the time.")
+rule("conditionChampionIntimidate", "Intimidate on full-Life hit source.", "Your first hit is on a full-Life enemy.")
+rule("conditionInsane", "Enabled Unhinge.", "You are Sane until you use Unhinge.")
+rule("changedStance", "Enabled Blood and Sand or Flesh and Stone.", "Uses the cooldown of that skill.")
+rule("linkedToMinion", "A Link skill that can target minions.", "You keep a minion linked.")
+rule("intensifyIntensity", "The Intensity your casts keep up, capped.", "Uses the average.")
+rule("OverloadedIntensity", "Stacks from the Intensity you lose.", "Uses the average.")
+rule("multiplierWitheredStackCount", "Wither applications, max 15.", "You keep using Wither.")
+rule("sigilOfPowerStages", "Sigil of Power stages from mana spent.", "You stand in your Sigil.")
+rule("conditionSacrificeMinion", "A bow modifier sacrifices a minion.", "You keep minions up.")
+rule("conditionBleeding", "A Bleed reflection source.", "Uses how often you inflict Bleeding.")
+rule("conditionPoisoned multiplierPoisonOnSelf", "A Poison reflection source, max 100.", "Uses how often you inflict Poison.")
 -- Event counters and timing.
 for _, resource in ipairs({ "Mana", "Life" }) do rule("multiplier" .. resource .. "SpentRecently", resource .. " paid in 4s.",
 	"Confirm low recovery or resummoning.") end

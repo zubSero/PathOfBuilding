@@ -57,6 +57,7 @@ local function openSource(config, source)
 		local list = config.setupView.controls.effects
 		for i, effect in ipairs(list.list) do
 			if effect.var == source.effect then
+				if effect.folded and not list.unfolded then list:SetUnfolded(true) end
 				list.selIndex = i
 				list.scrollBar:ScrollIntoView(effect.y, effect.height)
 				list.onSelect(effect)
@@ -193,14 +194,25 @@ local function setRows(view, config)
 	-- Keep the last result while a changed build is being checked again, so
 	-- a card does not jump back and forth after every edit.
 	local results = view.impact.set == set and view.impact.results or { }
+	-- Fold away what makes no difference, once every setting is measured. What you
+	-- turned on yourself stays in sight.
+	local measured = view.impact.set == set and view.impact.complete
+	local function fold(row, result)
+		local yours = row.edited or row.configured and not set.autoActivity
+		-- A failed measurement has no `off`
+		row.folded = measured and not yours and result.off ~= nil and not result.text or nil
+		row.changesNothing = result.none
+	end
 	for _, row in ipairs(list.list) do
 		local result = results[row.var]
 		if result and (result.off or false) == not row.configured then
 			if not result.none then
-				row.gain, row.small = result.text, result.small
+				row.gain, row.also, row.small = result.text, result.also, result.small
 			elseif row.configured and row.active then
 				row.active, row.noImpact = false, true
 			end
+			-- A counted effect that does a little stays in sight
+			if not row.active then fold(row, result) end
 		end
 	end
 	-- Any other setting gets a card once it is known to matter for this build.
@@ -209,16 +221,20 @@ local function setRows(view, config)
 	for _, row in ipairs(view.others) do
 		local result = results[row.var]
 		if result and (result.off or false) == not row.configured then
-			row.gain, row.small = result.text, result.small
+			row.gain, row.also, row.small = result.text, result.also, result.small
 			-- A choice that only costs damage is not something you miss.
 			local worse = not row.configured and row.choice and (result.change or 0) < 0
 			if row.random and not row.configured and not row.edited then
 				random[row.random] = random[row.random] or { }
 				if row.gain and result.change > 0 then table.insert(random[row.random], row) end
-			elseif row.gain and not worse or row.edited then
-				if result.none then row.active, row.noImpact = false, true end
-				table.insert(list.list, row)
+			elseif not worse or row.edited then
+				if result.none and row.configured then row.active, row.noImpact = false, true end
+				fold(row, result)
+				if row.gain or row.edited or row.folded then table.insert(list.list, row) end
 			end
+		elseif row.edited then
+			-- Your own change stays in sight while PoB measures it
+			table.insert(list.list, row)
 		end
 	end
 	-- You get only one of these buffs at a time, so they share a card
@@ -243,7 +259,7 @@ local function setRows(view, config)
 		view.average = flasks
 		table.insert(list.list, flasks)
 	end
-	sources.Sort(list.list, view.impact.set == set and view.impact.damage)
+	sources.Sort(list.list, view.impact.set == set and view.impact.changes)
 	for index, row in ipairs(list.list) do
 		row.saved = set.autoActivity and not current
 		row.tooWeak = current and current.tooWeak[row.var]
@@ -254,8 +270,6 @@ local function setRows(view, config)
 				or "PoB can't show how much this adds, because your build also has it without this setting."
 		end
 		row.manual = row.configured and not set.autoActivity
-		local first = row.sources[1]
-		row.trigger = first and first.trigger
 		actions(row, set, edited)
 		effectTooltip.Describe(row, set, summary)
 		if selection == row.var then list.selIndex = index end
@@ -271,7 +285,7 @@ local function checkImpact(view, config)
 	if view.settings or build.viewMode ~= "CONFIG" or main.popups[1] or view.revision ~= build.outputRevision
 		or view.set ~= config.configSets[config.activeConfigSetId] then return end
 	if impact.set ~= view.set then
-		impact.set, impact.results, impact.damage, impact.revision = view.set, { }, { }, nil
+		impact.set, impact.results, impact.changes, impact.revision, impact.complete = view.set, { }, { }, nil, nil
 	end
 	if impact.revision ~= build.outputRevision then
 		impact.revision, impact.queue = build.outputRevision, { }
@@ -299,18 +313,18 @@ local function checkImpact(view, config)
 	local result = row.flasks and impact.results[row.var] or sources.Impact(config, row, view.summary and view.summary.damageGroup) or { }
 	if not row.other and row.configured and (result.none or false) ~= (previous and previous.none or false) then view.revision = nil end
 	impact.results[row.var] = result
-	row.gain = result.text
+	row.gain, row.also = result.text, result.also
 	-- Order the cards once, after the last effect, so they do not keep moving.
 	if #impact.queue == 0 then
-		impact.damage = { }
-		for var, entry in pairs(impact.results) do impact.damage[var] = entry.damage end
+		impact.changes, impact.complete = { }, true
+		for var, entry in pairs(impact.results) do impact.changes[var] = entry.change end
 		view.revision = nil
 	end
 end
 
 function M.New(config, ui)
 	local view = new("ControlHost"):ControlHost()
-	view.impact = { results = { }, damage = { } }
+	view.impact = { results = { }, changes = { } }
 	local controls = view.controls
 	function view:Status()
 		if self.updated and self.updated == ui.Active(config) and GetTime() < self.confirmUntil and not config.autoSetupError then
@@ -346,10 +360,10 @@ function M.New(config, ui)
 	end)
 	controls.manual.shown = function() return ui.Enabled() and view.settings and ui.Active(config) ~= nil end
 	controls.manual.tooltipText = "Turn Auto-configure off and set everything yourself.\nMapping and Boss fight keep their own setup."
-	controls.markers = new("CheckBoxControl"):CheckBoxControl(nil, { 0, 0, 16 }, "Show scan indicators", function(state)
+	controls.markers = new("CheckBoxControl"):CheckBoxControl(nil, { 0, 0, 16 }, "Show check marks", function(state)
 		main.showAutoConfigureMarkers = state
 		main:SaveSettings()
-	end, "Green check: fits your build. Red x: does not fit. Orange ?: PoB can't be sure.", main.showAutoConfigureMarkers ~= false)
+	end, "Beside each setting. Green check: fits your build. Red x: does not fit. Orange ?: PoB can't be sure.", main.showAutoConfigureMarkers ~= false)
 	controls.markers.labelRight = true
 	controls.markers.shown = controls.back.shown
 	controls.settings = new("ButtonControl"):ButtonControl(anchor, { 0, 0, 130, 24 }, "All settings", function()
@@ -413,6 +427,7 @@ function M.New(config, ui)
 	controls.update.tooltipText = "Check your build again and keep your edits."
 	controls.details = new("ButtonControl"):ButtonControl(anchor, { 0, 70, 90, 22 }, "Details...", function() ui.OpenDetails(config) end)
 	controls.details.tooltipText = "See every setting Auto-configure changed, and how PoB estimates your fights."
+	controls.details.shown = function() return ui.Active(config) ~= nil end
 	-- The window keeps its rows, so wait until the setup matches the build.
 	controls.details.enabled = function() return not config.build.buildFlag and not config.autoSetupPending end
 	-- The same boss types as in All settings. The choice stays with this setup.
@@ -599,6 +614,7 @@ function M.OpenEffect(config, ui, row, action)
 	-- Say why the effect counts or not before asking for a change
 	label(StripEscapes(row.first))
 	if row.second and row.second ~= "" then label(StripEscapes(row.second), muted) end
+	if row.share then label(row.share .. ".", muted) end
 	if row.omission and not row.killToggle then label(row.omission, muted) end
 	y = y + 8
 	-- An unchecked option can still have an old count in the full form.

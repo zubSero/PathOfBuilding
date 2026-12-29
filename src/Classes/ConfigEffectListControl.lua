@@ -2,6 +2,7 @@
 --
 -- Configuration effect groups. The grid scrolls independently of the
 -- activity buttons. A source link and its setting have separate hit areas.
+-- Rows marked `folded` come last in the list, behind one line that opens on click.
 local m_floor, m_max, m_min = math.floor, math.max, math.min
 local effectTooltip = require("Modules.ConfigEffectTooltip")
 local EffectList = newClass("ConfigEffectListControl", "Control", "TooltipHost")
@@ -84,7 +85,10 @@ end
 
 -- What the effect is worth and how sure that is, next to the sentences
 local function results(row)
+	-- Drawn every frame; only a new measurement changes it
+	if row.side and row.sideGain == row.gain then return row.side end
 	local lines = { }
+	row.side, row.sideGain = lines, row.gain
 	if row.gain and row.active then
 		table.insert(lines, "^x87DAC2" .. row.gain)
 	elseif row.gain then
@@ -95,6 +99,7 @@ local function results(row)
 	elseif row.active and row.unmeasured then
 		table.insert(lines, "^xAAAFB3Gain not measured")
 	end
+	if row.share then table.insert(lines, "^xEDBE74" .. row.share) end
 	if row.badge ~= "" then table.insert(lines, (row.attention and "^xEDBE74" or "^xB6C5CE") .. row.badge) end
 	return lines
 end
@@ -156,10 +161,19 @@ end
 function EffectList:ConfigEffectListControl(anchor, onSelect)
 	self:Control(anchor)
 	self:TooltipHost()
-	self.list = { }
+	self.list, self.groups, self.visible = { }, { }, 0
 	self.onSelect = onSelect
 	self.scrollBar = new("ScrollBarControl"):ScrollBarControl({ "TOPRIGHT", self, "TOPRIGHT" }, { 0, 0, 16, 0 }, 80, "VERTICAL", true)
 	return self
+end
+
+-- What the folded line says. Some of these settings do something, but too little to matter.
+local function foldLabel(self)
+	local count, nothing = self.fold.count, true
+	for index = #self.list - count + 1, #self.list do nothing = nothing and self.list[index].changesNothing end
+	local one = count == 1
+	return count .. (one and " setting " or " settings ") .. (nothing and (one and "doesn't change your results" or "don't change your results")
+		or (one and "changes" or "change") .. " your damage and Effective Hit Pool by less than 0.5%")
 end
 
 function EffectList:Layout(width, height)
@@ -171,13 +185,18 @@ function EffectList:Layout(width, height)
 	local function place()
 		local cell = m_floor((self.contentWidth + 10) / self.columns)
 		local y, group = 0
-		self.groups = { }
+		self.groups, self.visible, self.fold = { }, 0, nil
 		for index, row in ipairs(self.list) do
-			if not group or group.active ~= row.active then
+			local kind = row.folded and "folded" or row.active and "active" or "off"
+			if not group or group.kind ~= kind then
 				if group then y = y + group.rowHeight + gap + 12 end
-				group = { active = row.active, y = y, size = 0, rowHeight = 0 }
+				group = { kind = kind, y = y, size = 0, rowHeight = 0 }
 				table.insert(self.groups, group)
 				y = y + 32
+				if kind == "folded" then
+					group.count, self.fold = #self.list - index + 1, group
+					if not self.unfolded then break end
+				end
 			end
 			row.column = group.size % self.columns
 			if row.column == 0 and group.size > 0 then y = y + group.rowHeight + gap end
@@ -197,7 +216,7 @@ function EffectList:Layout(width, height)
 			local count = m_max(#row.lines + (row.killToggle and 1 or 0), #side + (row.meter and 0.4 or 0))
 			group.rowHeight = m_max(group.rowHeight, 70, m_floor(39 + count * lineHeight))
 			for before = index - row.column, index do self.list[before].height = group.rowHeight end
-			group.size = group.size + 1
+			group.size, self.visible = group.size + 1, index
 		end
 		return group and y + group.rowHeight + gap or 0
 	end
@@ -210,10 +229,19 @@ function EffectList:Layout(width, height)
 		size = place()
 	end
 	bar:SetContentDimension(size, height)
-	for _, row in ipairs(self.list) do
+	self.foldText = self.fold and foldLabel(self)
+	for index = 1, self.visible do
+		local row = self.list[index]
 		if self.reveal == row.var then bar:ScrollIntoView(row.y, row.height) end
 	end
 	self.reveal = nil
+end
+
+-- Show or hide the settings that make no difference
+function EffectList:SetUnfolded(unfolded)
+	self.unfolded, self.layoutList = unfolded, nil
+	self:Layout(self.width, self.height)
+	if unfolded and self.fold then self.scrollBar:ScrollIntoView(self.fold.y, m_min(self.height, 200)) end
 end
 
 function EffectList:IsMouseOver()
@@ -225,7 +253,9 @@ function EffectList:GetHoverIndex()
 	local cx, cy = GetCursorPos()
 	local x, y = self:GetPos()
 	cx, cy = cx - x, cy - y + self.scrollBar.offset
-	for index, row in ipairs(self.list) do
+	if self.fold and cy >= self.fold.y and cy < self.fold.y + 28 then return nil, "fold" end
+	for index = 1, self.visible do
+		local row = self.list[index]
 		if cx >= row.x and cx < row.x + row.width and cy >= row.y and cy < row.y + row.height then
 			local dx, line = cx - row.x - 66, m_floor((cy - row.y - 31) / lineHeight) + 1
 			if dx >= 0 and dx < row.textWidth then
@@ -244,12 +274,14 @@ function EffectList:Draw(viewPort, noTooltip)
 	local hover, action = self:GetHoverIndex()
 	SetViewport(x, y, self.contentWidth, self.height)
 	for _, group in ipairs(self.groups) do
-		local label = (group.active and "Counted in your stats" or "Not counted in your stats") .. "   " .. group.size
+		local folded, over = group.kind == "folded", action == "fold" or self.hasFocus and self.selIndex and self.selIndex > self.visible
+		local label = folded and self.foldText or (group.kind == "active" and "Counted in your stats" or "Not counted in your stats") .. "   " .. group.size
 		local w = DrawStringWidth(18, "VAR", label)
-		text(0, group.y - top + 3, 18, (group.active and "^x87DAC2" or "^xB3BABF") .. label, self.contentWidth)
+		text(0, group.y - top + 3, 18, (group.kind == "active" and "^x87DAC2" or folded and over and "^7" or "^xB3BABF") .. label, self.contentWidth)
 		local right = self.contentWidth
-		local hint = group == self.groups[1] and group.active and "Hover a card to see why. Click it to check or change it."
-			or not group.active and "Is one of these active in your fights? Click it to count it."
+		local hint = folded and ((over and "^xFFE1A8" or "^xE9C686") .. (self.unfolded and "Hide" or "Show"))
+			or group == self.groups[1] and group.kind == "active" and "Hover a card to see why. Click it to check or change it."
+			or group.kind == "off" and "Is one of these active in your fights? Click it to count it."
 		if hint and right > w + DrawStringWidth(14, "VAR", hint) + 32 then
 			DrawString(right, group.y - top + 5, "RIGHT_X", 14, "VAR", "^xB3B3B3" .. hint)
 			right = right - DrawStringWidth(14, "VAR", hint) - 12
@@ -257,7 +289,8 @@ function EffectList:Draw(viewPort, noTooltip)
 		SetDrawColor(0.27, 0.26, 0.23)
 		DrawImage(nil, w + 12, group.y - top + 13, right - w - 12, 1)
 	end
-	for index, row in ipairs(self.list) do
+	for index = 1, self.visible do
+		local row = self.list[index]
 		if row.y + row.height > top and row.y < top + self.height then
 			drawEffect(main.tree[latestTreeVersion], row.x, row.y - top, row.width, row.height, row, hover == index or self.hasFocus and index == self.selIndex, hover == index and action)
 		end
@@ -279,17 +312,21 @@ function EffectList:OnKeyDown(key)
 		self.pressed, self.pressedAction = self.list[index], action
 	elseif key == "ESCAPE" then
 		return
+	elseif key == "RETURN" and self.selIndex and self.selIndex > self.visible then
+		self:SetUnfolded(not self.unfolded)
 	elseif key == "RETURN" and self.selIndex then
 		self.onSelect(self.list[self.selIndex], IsKeyDown("CTRL") and "source" or nil)
-	elseif key == "SPACE" and self.selIndex and self.list[self.selIndex].killToggle then
+	elseif key == "SPACE" and self.selIndex and self.selIndex <= self.visible and self.list[self.selIndex].killToggle then
 		self.onSelect(self.list[self.selIndex], "kills")
 	else
 		local step = ({ UP = -self.columns, DOWN = self.columns, LEFT = -1, RIGHT = 1 })[key]
 		if step or key == "HOME" or key == "END" then
-			local index = step and (self.selIndex and self.selIndex + step or 1) or key == "END" and #self.list or 1
-			self.selIndex = m_max(1, m_min(#self.list, index))
-			local row = self.list[self.selIndex]
-			self.scrollBar:ScrollIntoView(row.y, row.height)
+			-- The line that opens the folded settings comes after the last card
+			local last = self.visible + (self.fold and 1 or 0)
+			local index = step and (self.selIndex and self.selIndex + step or 1) or key == "END" and last or 1
+			self.selIndex = m_max(1, m_min(last, index))
+			local row = self.selIndex > self.visible and self.fold or self.list[self.selIndex]
+			self.scrollBar:ScrollIntoView(row.y, row.height or 28)
 		end
 	end
 	return self
@@ -299,6 +336,7 @@ function EffectList:OnKeyUp(key)
 	if key == "LEFTBUTTON" then
 		local index, action = self:GetHoverIndex()
 		local row = self.list[index]
+		if action == "fold" and self.pressedAction == "fold" then self:SetUnfolded(not self.unfolded) end
 		-- A refresh between press and release replaces the rows
 		if self.pressed and row and row.var == self.pressed.var and self.pressedAction == action then
 			self.selIndex = index

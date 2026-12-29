@@ -159,37 +159,295 @@ capability("conditionEnemyFrozen conditionFrozenEnemyRecently", "automatic",
 capability("multiplierPoisonOnEnemy", "automatic",
 	"Uses PoB's expected poison stacks.")
 
--- Each entry names a real active skill or an actually applied support. The
--- question describes the missing action/position instead of treating a socketed
--- gem, or a bonus conditional on a buff, as proof of activation.
+-- ----------------------------------------------------------------------------
+-- What you do at the moment your damage dealer attacks. PoB shows that moment.
+-- ----------------------------------------------------------------------------
+-- The skill you use yourself: your main skill, or the one that triggers it.
+local function ownAttack(context)
+	local main = context.mainSkill
+	if not model.IsTriggered(main) then return main end
+	local uuid = main.skillData.triggerSourceUUID
+	for _, skill in ipairs(context.facts.Active()) do
+		if uuid and skill ~= main and cacheSkillUUID(skill, context.env) == uuid then return skill end
+	end
+end
+-- Exactly one of: stands, moves, teleports, or `free` to walk. `why` says so in a
+-- clause. A teleport never counts as moving, and "while stationary" keeps working:
+-- https://www.poewiki.net/wiki/Moving  https://www.poewiki.net/wiki/Stationary
+-- (PoeDb has no page about either)
+function Advanced.Stance(context)
+	if context.stance then return context.stance end
+	local main, stance = context.mainSkill, { }
+	local flags, types, name = main.skillFlags, main.skillTypes, main.activeEffect.grantedEffect.name
+	context.stance = stance
+	if flags.totem or flags.trap or flags.mine then
+		stance.free, stance.dealer = true, flags.totem and "Totems" or flags.trap and "Traps" or "Mines"
+		stance.why = "your " .. stance.dealer .. " hit while you walk"
+		return stance
+	elseif main.minion or types[SkillType.CreatesMinion] then
+		-- Minions that last only a few seconds keep you casting
+		local out = context.env.player.output
+		local limit, duration = out.ActiveMinionLimit or 0, out.Duration or 0
+		-- Some skills summon more than one per cast. https://poedb.tw/us/Summon_Skeletons
+		local perCast = 0
+		for stat, value in pairs(context.facts.Stats(main)) do
+			if stat:match("^number_of_%a+_%a+_to_summon$") then perCast = perCast + value end
+		end
+		local casting = model.IsDirect(main) and not types[SkillType.Instant] and duration > 0 and limit / math.max(1, perCast) / duration * (out.Time or 0) or 0
+		if casting >= 0.5 then
+			stance.skill, stance.name, stance.output = main, name, out
+			stance.stands, stance.why = true, "you keep casting " .. name
+			return stance
+		end
+		stance.free, stance.dealer = true, "minions"
+		stance.why = casting >= 0.1 and string.format("you cast %s only about %.0f%% of the time", name, casting * 100) or "your minions fight while you walk"
+		return stance
+	end
+	local skill = ownAttack(context)
+	if not skill then
+		stance.free, stance.why = true, name .. " is triggered, so you can walk while it hits"
+		return stance
+	end
+	types = skill.skillTypes
+	stance.skill, stance.name = skill, skill.activeEffect.grantedEffect.name
+	local probe = context.facts.Probe(skill)
+	stance.output = probe and probe.player.output or { }
+	local description = (skill.activeEffect.grantedEffect.description or ""):lower()
+	if types[SkillType.Movement] or types[SkillType.Travel] then
+		if types[SkillType.Blink] or description:find("teleport", 1, true) then
+			stance.teleports, stance.why = true, stance.name .. " teleports you, which does not count as moving"
+		else
+			stance.moves, stance.why = true, stance.name .. " moves you while you attack"
+		end
+	elseif context.env.player.modDB:GetCondition("Moving") then
+		stance.moves, stance.why = true, "your build makes you count as moving"
+	elseif types[SkillType.HasReservation] then
+		stance.free, stance.why = true, stance.name .. " is always on, so you can walk"
+	elseif not model.IsDirect(skill) or types[SkillType.Instant] or (stance.output.Time or 0) <= 0 then
+		stance.free, stance.why = true, "you can walk while you use " .. stance.name
+	else
+		stance.stands, stance.why = true, "you stand still while you attack"
+	end
+	return stance
+end
+
+-- How far away the enemy is while you attack, in PoB's units. An area around you
+-- only hits what is inside it, so you are never further away than its radius.
+function Advanced.Distance(context)
+	local stance, input, placeholder = Advanced.Stance(context), context.env.configInput, context.env.configPlaceholder
+	local skill = stance.skill
+	if skill and skill.skillFlags.melee then return input.meleeDistance or placeholder.meleeDistance or 0 end
+	local distance = input.projectileDistance or placeholder.projectileDistance or 0
+	-- The blades of Blade Vortex circle around you. https://poedb.tw/us/Blade_Vortex
+	local radius = skill and (skill.skillTypes[SkillType.Nova] or skill.activeEffect.grantedEffect.id:match("^BladeVortex")) and stance.output.AreaOfEffectRadius or 0
+	return radius > 0 and math.min(distance, radius) or distance
+end
+-- Does an area around you reach the enemy?
+function Advanced.Reaches(context, radius) return radius >= Advanced.Distance(context) end
+function Advanced.Radius(context, skill)
+	local probe = context.probeSkill(skill)
+	return probe and probe.player.output.AreaOfEffectRadius or 0
+end
+
+-- ----------------------------------------------------------------------------
+-- Answers. Each is a table with `on` or `off`, the clause after "On because" or
+-- "Off because", and optionally more: onMore, offMore, share, only, data.
+-- ----------------------------------------------------------------------------
+-- An effect that you start yourself counts when it covers at least half of the time.
+local function covers(share, on, onMore, data)
+	share = math.max(0, math.min(1, share))
+	local about = { share = share * 100, data = data }
+	if share >= 0.5 - 1e-6 then about.on, about.onMore = on, onMore
+	else about.off, about.offMore = string.format("it is active only about %.0f%% of the time", share * 100), "Turn it on to see your damage while it is active." end
+	return about
+end
+-- An effect that needs a skill which neither is your main skill nor triggers it
+local function unused(use, name)
+	if use.kind == "other" or use.kind == "triggered" and use.only then
+		return { off = "it only works while you also use " .. use.only, offMore = "PoB calculates your damage while you use your main skill.", only = use.only }
+	elseif use.kind == "triggered" then
+		return { off = "PoB has no source for how often " .. name .. " is triggered" }
+	end
+end
+-- An aura effect that starts once the enemy has been inside for `delay` seconds
+local function held(context, skill, delay, on)
+	local name, radius = skill.activeEffect.grantedEffect.name, Advanced.Radius(context, skill)
+	if radius > 0 and not Advanced.Reaches(context, radius) then return { off = "your enemy is outside the area of " .. name } end
+	local boss = context.pace.tier
+	local life = boss and policy.BossTime(context.pace, context.env) or not boss and context.pace.killTime
+	if not life then return { on = on } end
+	local about = covers(1 - delay / life, on, "PoB assumes the enemy stays near you.", { duration = life })
+	if about.off then
+		about.off = boss and "the boss dies too soon" or "monsters die too soon"
+		about.offMore = string.format("It starts after %g seconds, and %s in about %.1fs.", delay, boss and "the boss dies" or "monsters die", life)
+	end
+	return about
+end
+-- Turns an answer into a proposal. A setting that PoB turns on by default is turned off.
+local function settle(context, var, source, answer, value, requires)
+	if not answer then return end
+	local on = answer.on ~= nil
+	local default = not on and byName[var].type == "check" and byName[var].defaultState
+	if default then value = false end
+	context.suggest(var, source, not on and not default, nil, value, requires,
+		on and policy.Scenario(answer.onMore or "You keep using this.") or nil, nil, nil, answer)
+end
+
+local function onFrostbolt(context, skill, enabled)
+	local name = skill.activeEffect.grantedEffect.name
+	if not enabled.Frostbolt then return { off = "you have no Frostbolt to cast it on" } end
+	return unused(context.facts.Use(skill), name)
+		or { on = "you cast " .. name .. " on your Frostbolts", onMore = "PoB assumes you cast Frostbolt first." }
+end
+-- A new relic has a random element. It joins the others, or renews the one of its own
+-- element, so you can have all three. 25% chance per kill or per hit on a boss, at most
+-- once per 0.3 seconds, for 5 seconds. As with charges, PoB counts the average number,
+-- rounded, in the order of the Configuration tab.
+-- https://poedb.tw/us/Summon_Elemental_Relic  https://poedb.tw/us/Unwavering_Crusade
+local function relics(context, skill, order)
+	local env, stats, probe = context.env, context.facts.Stats(skill), context.facts.Probe(skill)
+	local chance = (stats["skill_triggered_by_nearby_allies_kill_or_hit_rare_unique_%_chance"] or 0) / 100
+	local minion = env.minion and not env.minion.hostile and env.minion.output
+	local tries = context.mapping and context.pace.killRate
+		or minion and policy.HitRate(context, minion) * math.max(1, env.player.output.ActiveMinionLimit or 1) or policy.HitRate(context, env.player.output)
+	local duration = probe and probe.player.output.Duration or 0
+	if chance <= 0 or tries <= 0 or duration <= 0 then return { off = "PoB has no source for how often you get a relic" } end
+	local rate = 1 / ((probe.player.output.Cooldown or 0) + 1 / (tries * chance))
+	local average = 3 * policy.Share(rate / 3, duration)
+	local data = { rate = rate, duration = duration, limit = 3 }
+	local count = math.floor(average + 0.5)
+	if order > count then
+		return { off = string.format("you have about %.1f of the three relics at a time", average),
+			offMore = count > 0 and string.format("Their element is random. PoB counts %s first.", count == 1 and "Anger" or "Anger and Hatred") or nil, data = data }
+	end
+	return { on = "you keep getting new relics", onMore = string.format("You have about %.1f of the three at a time. Their element is random.", average), data = data }
+end
+local function resummon(kind)
+	return function() return { off = "you keep your " .. kind .. " alive instead of summoning them again" } end
+end
+
+-- Each entry names a real active skill or an applied support. `decide` answers for
+-- this build; the question is what the Details popup shows.
 local skillQuestions = {
+	-- ConfigAutoRulesCombat decides when you plant a banner
 	{ skills = { "Dread Banner", "War Banner", "Defiance Banner" }, var = "bannerPlanted", question = "Do you fight inside your banner?" },
-	{ skills = { "Unbound Avatar" }, var = "Unbound", question = "Include the Unbound window?" },
-	{ skills = { "Embrace Madness" }, var = "embraceMadnessActive", question = "Do you activate Embrace Madness?" },
-	{ skills = { "Gluttony" }, var = "Disgorged", question = "Include Gluttony's Disgorge window?" },
-	{ skills = { "Summon Greater Harbinger of Time" }, var = "greaterHarbingerOfTimeSlipstream", question = "Are you in your Slipstream?" },
-	{ skills = { "Summon Harbinger of Time" }, var = "harbingerOfTimeSlipstream", question = "Are you in your Harbinger's Slipstream?" },
+	{ skills = { "Unbound Avatar" }, var = "Unbound", question = "Include the Unbound window?", decide = function(context)
+		-- One Unbound Fury for each Elemental Ailment your hits inflict, at most one per
+		-- 0.2s for each type. 100 of them make you Unbound for 15 seconds.
+		-- https://poedb.tw/us/Unbound_Avatar
+		if not context.facts.MainHit() then return { off = "only your own hits give Unbound Fury" } end
+		local out, fury = context.env.player.output, 0
+		for _, ailment in ipairs({ "Ignite", "Chill", "Freeze", "Shock", "Scorch", "Brittle", "Sap" }) do
+			fury = fury + math.min(5, model.AilmentRate(context.env, out, policy.HitRate(context, out), ailment))
+		end
+		fury = fury * context.pace.fighting
+		if fury <= 0 then return { off = "your hits inflict no Elemental Ailments" } end
+		return covers(15 / (15 + 100 / fury), "your hits inflict enough Elemental Ailments", string.format("You become Unbound about every %.0fs.", 15 + 100 / fury),
+			{ rate = fury, duration = 15 })
+	end },
+	{ skills = { "Embrace Madness" }, var = "embraceMadnessActive", question = "Do you activate Embrace Madness?", decide = function(context)
+		-- It gives a random Touched Debuff every 2 seconds. You can end it after 9 seconds,
+		-- with about 4 debuffs of 4 kinds. https://poedb.tw/us/Embrace_Madness
+		settle(context, "touchedDebuffsCount", "Enabled source: Embrace Madness.", { on = "you end Embrace Madness before they pile up",
+			onMore = "PoB assumes you use the skill again as soon as you can, about every 9 seconds." }, 1, { "embraceMadnessActive" })
+		return { on = "you use Embrace Madness", onMore = "It stays until you use the skill again." }
+	end },
+	{ skills = { "Gluttony" }, var = "Disgorged", question = "Include Gluttony's Disgorge window?", decide = function(context, skill)
+		-- 10 casts give Disgorge, for 4 seconds. https://poedb.tw/us/Gluttony (the duration is in PoB's skill data)
+		local use = context.facts.Use(skill)
+		if use.kind ~= "main" then return unused(use, skill.activeEffect.grantedEffect.name) end
+		if use.rate <= 0 then return { off = "PoB has no cast rate for this skill" } end
+		return covers(4 / (4 + 10 / use.rate), "you cast fast enough for it", string.format("You get it after every 10 casts, about %.1fs.", 10 / use.rate),
+			{ rate = use.rate / 10, duration = 4 })
+	end },
+	-- PoB's tooltips for these two settings give 8 seconds, with a cooldown of 10 or 20
+	{ skills = { "Summon Greater Harbinger of Time" }, var = "greaterHarbingerOfTimeSlipstream", question = "Are you in your Slipstream?", decide = function()
+		return covers(8 / 10, "your Harbinger keeps creating it", "It lasts 8 seconds, every 10 seconds.", { duration = 8, rate = 1 / 10 })
+	end },
+	{ skills = { "Summon Harbinger of Time" }, var = "harbingerOfTimeSlipstream", question = "Are you in your Harbinger's Slipstream?", decide = function()
+		return covers(8 / 20, "your Harbinger keeps creating it", nil, { duration = 8, rate = 1 / 20 })
+	end },
 	{ skills = { "Fresh Meat" }, var = "freshMeatBuffs", minion = true,
-		question = "Are minions in the first 10% of their duration?" },
-	{ skills = { "Meat Shield" }, var = "meatShieldEnemyNearYou", minion = true, question = "Does your minion fight near you?" },
-	{ skills = { "Eldritch Blasphemy" }, var = "conditionEnemyMalignantMadness", question = "Is this enemy in Malignant Madness?" },
-	{ skills = { "Misty Reflection" }, var = "enemyHitMistyReflection", question = "Does Misty Reflection hit this enemy?" },
-	{ skills = { "Summon Elemental Relic" }, var = "summonElementalRelicEnableAngerAura", question = "Is an Anger relic active near you?" },
-	{ skills = { "Summon Elemental Relic" }, var = "summonElementalRelicEnableHatredAura", question = "Is a Hatred relic active near you?" },
-	{ skills = { "Summon Elemental Relic" }, var = "summonElementalRelicEnableWrathAura", question = "Is a Wrath relic active near you?" },
-	{ skills = { "Summon Holy Relic" }, var = "summonHolyRelicEnableHolyRelicBoon", question = "Is your Holy Relic's Boon on you?" },
-	{ skills = { "Raise Spectre" }, var = "conditionSummonedSpectreInPast8Sec", question = "Do you resummon a spectre every 8s?" },
-	{ skills = { "Raise Zombie" }, var = "conditionSummonedZombieInPast8Sec", question = "Do you resummon a zombie every 8s?" },
-	{ skills = { "Summon Reaper" }, var = "summonReaperConsumeRecently", needsMinion = true,
-		question = "Does your Reaper consume a minion?" },
-	{ skills = { "Flame Wall" }, var = "flameWallAddedDamage", projectile = true, question = "Do projectiles pass through Flame Wall?" },
-	{ skills = { "Ice Nova of Frostbolts" }, var = "iceNovaCastOnFrostbolt", other = "Frostbolt", question = "Do you cast Ice Nova on Frostbolts?" },
-	{ skills = { "Vortex of Projection" }, var = "vortexCastOnFrostbolt", other = "Frostbolt", question = "Do you cast Vortex on your Frostbolts?" },
-	{ skills = { "Animate Weapon", "Animate Weapon of Ranged Arms" }, var = "animateWeaponLingeringBlade", otherBlade = true,
-		question = "Do you animate your Lingering Blades?" },
-	{ skills = { "Pride" }, var = "prideEffect", value = "MAX", question = "Does the enemy stay in Pride for 4s?" },
+		question = "Are minions in the first 10% of their duration?", decide = function(context, skill)
+		-- 10% of their duration, at most 10 seconds. https://poedb.tw/us/Fresh_Meat_Support
+		local probe = context.facts.Probe(skill)
+		local out = probe and probe.player.output or { }
+		local duration = out.Duration or 0
+		if skill.skillFlags.permanentMinion or duration <= 0 then return { off = "it ends a few seconds after you summon them" } end
+		-- At the limit, each new minion replaces your oldest one
+		local rate, limit = context.facts.Use(skill).rate, math.max(1, out[skill.minion.minionData.limit or ""] or 1)
+		local life = rate > 0 and math.min(duration, limit / rate) or duration
+		return covers(math.min(10, duration / 10) / life, "you keep summoning new minions", nil, { duration = math.min(10, duration / 10), limit = limit })
+	end },
+	-- They stay close to you and always target the enemies around you. https://poedb.tw/us/Meat_Shield_Support
+	{ skills = { "Meat Shield" }, var = "meatShieldEnemyNearYou", minion = true, question = "Does your minion fight near you?", decide = function()
+		return { on = "Meat Shield makes them attack enemies near you" }
+	end },
+	-- After 5 seconds in the aura. https://poedb.tw/us/Eldritch_Blasphemy_Support
+	{ skills = { "Eldritch Blasphemy" }, var = "conditionEnemyMalignantMadness", question = "Is this enemy in Malignant Madness?", decide = function(context, skill)
+		return held(context, skill, 5, "the enemy stays in your Eldritch Blasphemy aura")
+	end },
+	{ skills = { "Misty Reflection" }, var = "enemyHitMistyReflection", question = "Does Misty Reflection hit this enemy?", decide = function(context, skill)
+		-- An enemy has to kill the copy, which lasts 3 seconds. The debuff lasts 4.
+		-- https://poedb.tw/us/Misty_Reflection  https://poedb.tw/us/Taunt
+		local pace, probe = context.pace, context.probeSkill(skill)
+		if pace.tier then
+			return { off = "an enemy has to kill your copy", offMore = "Some bosses can't be Taunted, so PoB can't count on them to attack it." }
+		elseif not pace.killTime then
+			return { off = "PoB can't calculate how fast you kill monsters" }
+		end
+		local cooldown = probe and probe.player.output.Cooldown or 6
+		return covers(math.min(1, (pace.killTime + pace.travel) / cooldown) * math.min(1, 4 / pace.killTime) * policy.Share(pace.incoming, 3),
+			"monsters kill your copy", "PoB assumes you use it at each pack.", { duration = 4, rate = 1 / cooldown })
+	end },
+	-- https://poedb.tw/us/Summon_Elemental_Relic
+	{ skills = { "Summon Elemental Relic" }, var = "summonElementalRelicEnableAngerAura", question = "Is an Anger relic active near you?", decide = function(context, skill) return relics(context, skill, 1) end },
+	{ skills = { "Summon Elemental Relic" }, var = "summonElementalRelicEnableHatredAura", question = "Is a Hatred relic active near you?", decide = function(context, skill) return relics(context, skill, 2) end },
+	{ skills = { "Summon Elemental Relic" }, var = "summonElementalRelicEnableWrathAura", question = "Is a Wrath relic active near you?", decide = function(context, skill) return relics(context, skill, 3) end },
+	-- Your attack hits trigger it, and it lasts 4 seconds. https://poedb.tw/us/Summon_Holy_Relic
+	{ skills = { "Summon Holy Relic" }, var = "summonHolyRelicEnableHolyRelicBoon", question = "Is your Holy Relic's Boon on you?", decide = function(context)
+		if not context.facts.MainHit() or not context.mainSkill.skillTypes[SkillType.Attack] then return { off = "only your own attack hits trigger it" } end
+		local rate = policy.HitRate(context, context.env.player.output)
+		return covers(4 * rate, "your attack hits keep triggering it", nil, { rate = rate, duration = 4 })
+	end },
+	{ skills = { "Raise Spectre" }, var = "conditionSummonedSpectreInPast8Sec", question = "Do you resummon a spectre every 8s?", decide = resummon("spectres") },
+	{ skills = { "Raise Zombie" }, var = "conditionSummonedZombieInPast8Sec", question = "Do you resummon a zombie every 8s?", decide = resummon("zombies") },
+	{ skills = { "Summon Reaper" }, var = "summonReaperConsumeRecently",
+		question = "Does your Reaper consume a minion?", decide = function(context, _, _, otherMinion)
+		-- PoeDb lists the skill without its numbers: https://poedb.tw/us/Summon_Reaper
+		-- https://www.poewiki.net/wiki/Summon_Reaper gives the same as PoB's skill data.
+		if not otherMinion then return { off = "you have no other minion that it can consume" } end
+		local consume = context.env.data.skills.ReaperConsumeMinionForBuff
+		local duration, cooldown = 6, consume and consume.levels[1].cooldown or 25
+		return covers(duration / cooldown, "it consumes your other minions", nil, { duration = duration, rate = 1 / cooldown })
+	end },
+	-- Projectiles of you and your allies. https://poedb.tw/us/Flame_Wall
+	{ skills = { "Flame Wall" }, var = "flameWallAddedDamage", projectile = true, question = "Do projectiles pass through Flame Wall?", decide = function()
+		return { on = "your projectiles go through your Flame Wall", onMore = "PoB assumes you keep a Flame Wall in front of the enemy." }
+	end },
+	-- https://poedb.tw/us/Ice_Nova_of_Frostbolts  https://poedb.tw/us/Vortex_of_Projection
+	{ skills = { "Ice Nova of Frostbolts" }, var = "iceNovaCastOnFrostbolt", question = "Do you cast Ice Nova on Frostbolts?", decide = onFrostbolt },
+	{ skills = { "Vortex of Projection" }, var = "vortexCastOnFrostbolt", question = "Do you cast Vortex on your Frostbolts?", decide = onFrostbolt },
+	-- https://poedb.tw/us/Bladefall  https://www.poewiki.net/wiki/Lingering_blade
+	{ skills = { "Animate Weapon", "Animate Weapon of Ranged Arms" }, var = "animateWeaponLingeringBlade",
+		question = "Do you animate your Lingering Blades?", decide = function(_, _, enabled)
+		local source = enabled.Bladefall and "Bladefall" or enabled["Ethereal Knives"] and "Ethereal Knives"
+		if not source then return { off = "no skill of yours leaves Lingering Blades" } end
+		return { on = "you animate the blades that " .. source .. " leaves" }
+	end },
+	-- https://poedb.tw/us/Pride
+	{ skills = { "Pride" }, var = "prideEffect", value = "MAX", question = "Does the enemy stay in Pride for 4s?", decide = function(context, skill)
+		return held(context, skill, 4, "the enemy stays in your Pride aura")
+	end },
 	{ skills = { "Righteous Fire", "Scorching Ray" }, var = "enemyInRFOrScorchingRay",
-		question = "Is the enemy in RF or Scorching Ray?" },
+		question = "Is the enemy in RF or Scorching Ray?", decide = function(context, skill)
+		local name = skill.activeEffect.grantedEffect.name
+		if name:match("^Righteous Fire") then
+			if Advanced.Reaches(context, Advanced.Radius(context, skill)) then return { on = "the enemy is inside your Righteous Fire" } end
+			return { off = "your enemy is outside your Righteous Fire" }
+		end
+		return unused(context.facts.Use(skill), name) or { on = "you keep the enemy in Scorching Ray" }
+	end },
 }
 Advanced.skillQuestions = skillQuestions
 for _, rule in ipairs(skillQuestions) do
@@ -200,32 +458,116 @@ capability("channellingCycloneCheck", "automatic", "Detects self-used Cyclone.")
 capability("useSiphoningCharges useChallengerCharges useBlitzCharges minionsUsePowerCharges minionsUseFrenzyCharges minionsUseEnduranceCharges buffHerEmbrace "
 	.. "buffDivinity conditionChampionIntimidate conditionInsane changedStance linkedToMinion", "assisted",
 	"Needs a source; confirm the window.")
+capability("touchedDebuffsCount", "assisted", "Debuffs when you end Embrace Madness in time.")
 capability("intensifyIntensity", "assisted", "Average from your cast rate and movement.")
 capability("OverloadedIntensity", "assisted", "Average from the Intensity you lose.")
 capability("multiplierWitheredStackCount", "assisted", "Stacks from your Wither sources.")
 capability("sigilOfPowerStages", "assisted", text.sigilOfPowerStages.method)
 capability("conditionSacrificeMinion conditionBleeding conditionPoisoned multiplierPoisonOnSelf", "assisted", "Needs the exact source; confirm use.")
 
+-- Low and full Life of the player. Never both.
+local function playerLife(context)
+	local env, out, db = context.env, context.env.player.output, context.env.player.modDB
+	local life, lowest = out.Life or 0, out.LowLifePercentage or 50
+	local low = db:GetCondition("LowLife")
+	if life <= 0 then return end
+	if not low then
+		if out.ChaosInoculation then
+			context.decline("conditionLowLife", "Chaos Inoculation keeps you on full Life")
+		elseif db:GetCondition("AffectedByPetrifiedBlood") then
+			-- Only a Flask can raise your Life above half. https://poedb.tw/us/Petrified_Blood
+			local flask = model.ActiveFlasks(env, true)[1]
+			if flask then
+				context.decline("conditionLowLife", "your Life Flask lifts you above half Life",
+					"Petrified Blood keeps you on low Life when you don't use a Life Flask.", "Enabled source: Petrified Blood.")
+			else
+				low = true
+				context.suggest("conditionLowLife", "Enabled source: Petrified Blood.", false, "Low Life from Petrified Blood", nil, nil,
+					policy.Scenario("You use no Life Flask."), nil, nil,
+					{ on = "Petrified Blood keeps you there", onMore = "Only a Life Flask can raise your Life above half." })
+			end
+		else
+			local free = 100 * (out.LifeUnreserved or life) / life
+			context.decline("conditionLowLife", string.format("you have %.0f%% of your Life free", free),
+				string.format("Low Life starts at %g%% of your maximum Life.", lowest))
+		end
+	end
+	if db:GetCondition("FullLife") then return end
+	local name = context.mainSkill.activeEffect.grantedEffect.name
+	local reserved = 100 * (1 - (out.LifeUnreserved or life) / life)
+	if low then
+		context.decline("conditionFullLife", "you are on low Life")
+	elseif reserved > 100 - (out.FullLifePercentage or 100) then
+		context.decline("conditionFullLife", string.format("you reserve %.0f%% of your Life", reserved), "Reserved Life doesn't count, so you can't reach full Life.")
+	elseif math.max(out.LifeCost or 0, out.LifePerSecondCost or 0) > 0 and skillEnabled(context.mainSkill) then
+		context.decline("conditionFullLife", name .. " costs Life")
+	elseif (out.NetLifeRegen or 0) < 0 then
+		context.decline("conditionFullLife", "you lose Life over time")
+	else
+		local hit = context.facts.SingleHit(env)
+		if hit and life - hit.lifeLost >= life * (out.FullLifePercentage or 100) / 100 then
+			context.suggest("conditionFullLife", "The enemy hit that PoB calculates with takes no Life.", false, nil, nil, nil,
+				policy.Scenario("Your Energy Shield takes the hits."), nil, nil, { on = "your Energy Shield takes the hits" })
+		else
+			context.decline("conditionFullLife", "enemy hits take part of your Life")
+		end
+	end
+end
 
--- Does an area around you reach the enemy, at the distance PoB calculates with?
-function Advanced.Reaches(context, radius)
-	local var = context.mainSkill.skillFlags.melee and "meleeDistance" or "projectileDistance"
-	return radius >= (context.env.configInput[var] or context.env.configPlaceholder[var] or 0)
+-- Stacks that build up while you stand in the Sigil. https://poedb.tw/us/Sigil_of_Power
+local function sigilOfPower(context, active)
+	local out, pace = context.env.player.output, context.pace
+	local stats = calcLib.buildSkillInstanceStats(active.activeEffect, active.activeEffect.grantedEffect)
+	local threshold, cap = stats.base_circle_of_power_mana_spend_per_upgrade or 0, stats.circle_of_power_max_stages or 0
+	local probe = context.probeSkill(active)
+	local duration, cooldown = probe and probe.player.output.Duration or 0, probe and probe.player.output.Cooldown or 0
+	local spending = (out.ManaPerSecondCost or 0) * policy.Activity(context, out)
+	if threshold <= 0 or cap <= 0 or duration <= 0 then return end
+	local reason = string.format("Enabled Sigil of Power: %g mana per new stage, maximum %g.\nMain skill spends %.2f mana/s.", threshold, cap, spending)
+	local function off(clause, more, extra) context.decline("sigilOfPowerStages", clause, more, reason, extra) end
+	if context.env.player.modDB:Flag(nil, "EnergyShieldProtectsMana") then return off("your Energy Shield may pay the Mana cost") end
+	if spending <= 0 then return off("your main skill spends no Mana") end
+	if Advanced.Stance(context).moves then return off(Advanced.Stance(context).name .. " moves you out of its area") end
+	-- In maps you place one at each pack, as often as its cooldown allows
+	local window = math.min(duration, pace.killTime or duration)
+	local share = cooldown <= 0 and 1 or math.min(1, (pace.killTime and pace.killTime + pace.travel or duration) / cooldown)
+	if share < 0.5 then return off(string.format("you have it at only %.0f%% of the packs", share * 100), "Its cooldown is longer than your time per pack.", { share = share * 100 }) end
+	-- At least 1 second between stages
+	local interval, total = math.max(1, threshold / spending), 0
+	for stage = 1, cap do total = total + math.max(0, window - (stage - 1) * interval) / window end
+	local count = math.max(1, math.floor(total + 0.5))
+	local assumption = policy.Scenario("You stand in your Sigil while you attack.")
+	assumption.calculation = { average = total, retained = count, unit = "stages" }
+	context.suggest("sigilOfPowerStages", reason, false, "Sigil of Power stages: " .. count, count, nil, assumption, nil, nil,
+		{ on = "the Mana you spend builds them up", onMore = "PoB assumes you stand in your Sigil while you attack.", share = share * 100,
+			data = { rate = 1 / interval, limit = cap, duration = duration } })
 end
-function Advanced.Radius(context, skill)
-	local probe = context.probeSkill(skill)
-	return probe and probe.player.output.AreaOfEffectRadius or 0
-end
+
 function Advanced.Detect(context)
-	local env, emit = context.env, context.suggest
+	local env, emit, facts = context.env, context.suggest, context.facts
 	local actor = env.minion or env.player
 	local output, skill = actor.output, actor.mainSkill
 	local ownerOutput = env.player.output
 	local mainEnabled = skillEnabled(context.mainSkill)
 	local rate = mainEnabled and policy.HitRate(context, output) or 0
+	Advanced.Stance(context)
 	local name = context.mainSkill.activeEffect.grantedEffect.name .. (env.minion and " minion" or "")
 	local selfHit = context.selfHit and not env.minion
 	local seconds = policy.FightSeconds(context)
+	-- What an effect that depends on chance needs is PoB's own rule, policy.Refresh
+	local function kept(perSecond, duration, on, onMore, window)
+		local assumption = policy.Refresh(context.settings, perSecond, duration, window or seconds)
+		local share = policy.Share(perSecond, duration)
+		local about = { share = share * 100, data = { rate = perSecond, duration = duration ~= math.huge and duration or nil } }
+		if assumption.automatic then about.on, about.onMore = on, onMore
+		else
+			about.off = perSecond <= 0 and "your hits never give it" or share >= 0.5 and "you don't apply it often enough"
+				or string.format("it is active only about %.0f%% of the time", share * 100)
+			about.offMore = share >= 0.5 and string.format("You apply it about %.1f times while it lasts, and PoB needs %g.", assumption.expected, assumption.threshold)
+				or "Turn it on to see your damage while it is active."
+		end
+		return assumption, about
+	end
 	-- A chilling area left by a travel skill only covers the target while that
 	-- skill is reused before its ground expires. When such a skill alone accounts
 	-- for the independent source, its use rate decides instead.
@@ -243,9 +585,9 @@ function Advanced.Detect(context)
 			local probe = context.probeSkill(source)
 			local out = probe and probe.player.output or { }
 			local interval = out.Cooldown or out.Time or 0
-			local assumption = policy.Refresh(context.settings, interval > 0 and 1 / interval or 0, out.Duration or 0, seconds)
+			local assumption, about = kept(interval > 0 and 1 / interval or 0, out.Duration or 0, "you keep using " .. source.activeEffect.grantedEffect.name)
 			assumption.area = true
-			return source.activeEffect.grantedEffect.name, assumption
+			return source.activeEffect.grantedEffect.name, assumption, about
 		end
 	end
 	for _, rule in ipairs(Advanced.ailments) do
@@ -263,15 +605,15 @@ function Advanced.Detect(context)
 			local magnitude = math.max(guaranteed, estimate)
 			if magnitude > 0 then
 				local usesEstimate = estimate > guaranteed
-				local assumption = usesEstimate and policy.Refresh(context.settings, frequency, output[ailment .. "Duration"] or 0, seconds) or nil
-				local frequent = not usesEstimate or (not critOnly and assumption.automatic)
+				local assumption, about
+				if usesEstimate then assumption, about = kept(frequency, output[ailment .. "Duration"] or 0, "your hits keep it up") end
 				local reason = guaranteed > 0 and ("Your build applies " .. ailment .. " of at least " .. guaranteed .. "% to the enemy.") or ""
-				local travelName, travelUse
-				if not usesEstimate then travelName, travelUse = travelSource(ailment, guaranteed) end
+				local travelName
+				if not usesEstimate then travelName, assumption, about = travelSource(ailment, guaranteed) end
 				if travelName then
-					assumption, frequent = travelUse, travelUse.automatic
 					reason = reason .. " It comes from " .. travelName .. ", which you use again before its area is gone."
 				end
+				local frequent = not assumption or assumption.automatic
 				if usesEstimate then
 					-- The combined estimate uses the best hand. Read its hit and
 					-- threshold together instead of combining the inputs separately.
@@ -288,21 +630,22 @@ function Advanced.Detect(context)
 						.. (guaranteed > 0 and " This exceeds the independent source." or "")
 				end
 				reason = reason .. "\nActual uptime can vary."
-				if not usesEstimate and not travelName and env.enemy.modDB:GetCondition(rule.condition:match("^conditionEnemy(.+)$")) then
+				if not assumption and env.enemy.modDB:GetCondition(rule.condition:match("^conditionEnemy(.+)$")) then
 					-- PoB already applies the state and this effect itself (Skitterbots);
 					-- the checkbox would only go stale when the source is removed.
 					for _, var in ipairs({ rule.condition, rule.magnitude }) do
 						if context.derived and not context.derived[var] then context.derived[var] = reason end
 					end
 				else
+					-- Each setting gets its own copy: the scan may turn one of them off
 					context.propose({ var = rule.condition, reason = reason, review = not frequent, assumption = assumption,
-						label = frequent and ("Enemy " .. ailment:lower() .. " from your build")
-							or ("Do you keep " .. ailment .. " applied during this fight?") })
-					emit(rule.magnitude, reason, not frequent, ailment .. " effect: " .. magnitude .. "%", magnitude, { rule.condition }, assumption)
+						label = "Enemy " .. ailment:lower() .. " from your build", about = about and copyTable(about) or nil })
+					emit(rule.magnitude, reason, not frequent, ailment .. " effect: " .. magnitude .. "%", magnitude, { rule.condition }, assumption,
+						nil, nil, about and copyTable(about) or nil)
 				end
 				if rule.recent and selfHit and estimate > 0 and chance > 0 then
 					local assumption = policy.Rate(context.settings, frequency, math.min(seconds, 4))
-					emit(rule.recent, reason .. "\nNeeds an application within 4s.", critOnly or not assumption.automatic,
+					emit(rule.recent, reason .. "\nNeeds an application within 4s.", not assumption.automatic,
 						"Recently applied " .. ailment .. " with your main skill", nil, nil, assumption)
 				end
 			end
@@ -314,12 +657,18 @@ function Advanced.Detect(context)
 		conditionEnemyFrozen = rate > 0 and output.FreezeCanApply == 0 and (output.FreezeChance or 0) > 0,
 		conditionEnemyShocked = rate > 0 and output.ShockHitEffectEstimate == 0 and (output.ShockChance or 0) > 0,
 	}
+	for var, verb in pairs({ conditionEnemyFrozen = "Freeze", conditionEnemyShocked = "Shock" }) do
+		if context.tooWeak[var] then
+			context.decline(var, "your hits are too small to " .. verb .. " this enemy",
+				"How long a Freeze lasts and how strong a Shock is depends on your damage against the enemy's Life.")
+		end
+	end
 	if rate > 0 and (output.FreezeCanApply or 0) > 0 and (output.FreezeChance or 0) > 0
 		and not env.enemy.modDB:Flag(nil, "FreezeImmune", "ElementalAilmentImmune") then
 		local frequency = (output.FreezeChance or 0) / 100 * rate * output.FreezeCanApply
 		local reason = name .. " can freeze for at least 0.3s."
-		local assumption = policy.Refresh(context.settings, frequency, 0.3, seconds)
-		emit("conditionEnemyFrozen", reason, not assumption.automatic, "Enemy frozen by your main damage source", nil, nil, assumption)
+		local assumption, about = kept(frequency, 0.3, "your hits keep freezing it")
+		emit("conditionEnemyFrozen", reason, not assumption.automatic, "Enemy frozen by your main damage source", nil, nil, assumption, nil, nil, about)
 		if selfHit then
 			local assumption = policy.Rate(context.settings, frequency, math.min(seconds, 4))
 			emit("conditionFrozenEnemyRecently", reason, not assumption.automatic, "Recently froze an enemy with your main skill", nil, nil, assumption)
@@ -331,31 +680,33 @@ function Advanced.Detect(context)
 		return (out.PoisonStacks or 0) * math.min(1, seconds / duration) * policy.Activity(context, out, "hit")
 	end
 	local poisonStacks = poisonCount(output)
-	if mainEnabled and skill.skillFlags.hit and poisonStacks and poisonStacks >= 1 and (output.PoisonChance or 0) > 0
+	if mainEnabled and skill.skillFlags.hit and poisonStacks >= 1 and (output.PoisonChance or 0) > 0
 		and (output.PoisonDPS or 0) > 0 and (output.PoisonDuration or 0) > 0 then
 		local amount = math.floor(poisonStacks)
-		local review = env.minion ~= nil or skill.skillData.showAverage or false
 		local reason = "PoB calculates " .. string.format("%.2f", poisonStacks) .. " expected poison stacks for " .. name
 			.. ".\nRounded down; assumes continued use."
-		local assumption = policy.Refresh(context.settings, poisonStacks / math.min(seconds, output.PoisonDuration or seconds),
-			math.min(seconds, output.PoisonDuration or seconds), seconds)
-		emit("conditionEnemyPoisoned", reason, review or not assumption.automatic, "Enemy poisoned by your main damage source", nil, nil, assumption)
-		emit("multiplierPoisonOnEnemy", reason, review, "Poison stacks from your main source: " .. amount, amount, { "conditionEnemyPoisoned" },
-			policy.Scenario("Keep using your Poison skill."))
-	end
-
-	-- https://poedb.tw/us/Petrified_Blood
-	local db = env.player.modDB
-	if db:GetCondition("AffectedByPetrifiedBlood") and not db:GetCondition("LowLife") then
-		local drinks = false
-		for index = 1, 5 do
-			local slot = context.build.itemsTab.slots["Flask " .. index]
-			local item = slot and slot.active and context.build.itemsTab.items[slot.selItemId]
-			if item and (item.base.subType == "Life" or item.base.subType == "Hybrid") then drinks = true end
+		-- PoB has no hit rate for a skill that shows its average hit
+		if skill.skillData.showAverage then
+			context.decline("conditionEnemyPoisoned", "PoB has no hit rate for " .. name, nil, reason)
+		else
+			local window = math.min(seconds, output.PoisonDuration)
+			local assumption, about = kept(poisonStacks / window, window, "your hits keep it Poisoned")
+			emit("conditionEnemyPoisoned", reason, not assumption.automatic, "Enemy poisoned by your main damage source", nil, nil, assumption, nil, nil, about)
+			if assumption.automatic then
+				emit("multiplierPoisonOnEnemy", reason, false, "Poison stacks from your main source: " .. amount, amount, { "conditionEnemyPoisoned" },
+					policy.Scenario("Keep using your Poison skill."), nil, nil, { on = "your hits keep it Poisoned", onMore = "PoB assumes you keep hitting." })
+			else
+				context.decline("multiplierPoisonOnEnemy", about.off, about.offMore, reason, { share = about.share })
+			end
 		end
-		emit("conditionLowLife", "Enabled source: Petrified Blood.\n" .. (drinks and "Does your Life Flask keep you above half Life?" or "Only a Life Flask can raise your Life above half."), drinks, "Low Life from Petrified Blood",
-			nil, nil, policy.Scenario("You save your Life Flask for emergencies."))
 	end
+	if rate > 0 and skill.skillFlags.hit and (output.PoisonChance or 0) > 0 and poisonStacks < 1 and not model.AilmentImmune(env, "Poison") then
+		local off = (output.PoisonDPS or 0) <= 0 and "your hits don't deal damage that can Poison"
+			or string.format("your hits keep only %.1f Poisons on the enemy on average", poisonStacks)
+		context.decline("conditionEnemyPoisoned", off)
+		context.decline("multiplierPoisonOnEnemy", off)
+	end
+	playerLife(context)
 
 	local enabled, otherMinion = { }, false
 	for _, active in ipairs(env.player.activeSkillList) do
@@ -367,7 +718,8 @@ function Advanced.Detect(context)
 	end
 	for _, active in ipairs(env.player.activeSkillList) do
 		if skillEnabled(active) then
-			local sourceName = active.activeEffect.grantedEffect.name
+			local sourceName, use = active.activeEffect.grantedEffect.name, facts.Use(active)
+			local source = "Enabled source: " .. sourceName .. "."
 			local applied = { [sourceName] = true }
 			for _, effect in ipairs(active.effectList) do applied[effect.grantedEffect.name] = true end
 			for _, rule in ipairs(skillQuestions) do
@@ -375,78 +727,84 @@ function Advanced.Detect(context)
 				for _, candidate in ipairs(rule.skills) do
 					if applied[candidate] or sourceName:sub(1, #candidate + 4) == candidate .. " of " then matched = true end
 				end
-				-- https://poedb.tw/us/Pride
-				local dies = matched and rule.var == "prideEffect" and (context.pace.tier and policy.BossTime(context.pace, env) or context.pace.killTime)
-				if dies and dies >= 8 and context.pace.tier and Advanced.Reaches(context, Advanced.Radius(context, active)) then
-					emit(rule.var, "Enabled source: " .. sourceName .. ".", false, "Pride at full strength", rule.value, nil,
-						policy.Scenario("The boss stays in your Pride aura."))
-				elseif dies and dies < 8 then
-					emit(rule.var, "Enabled source: " .. sourceName .. ".\n" .. string.format("%s in about %.1fs, before Pride is at full strength.",
-						context.pace.tier and "The boss dies" or "Monsters die", dies), true, rule.question, rule.value)
-				elseif matched and rule.var ~= "bannerPlanted" and (not rule.minion or active.minion)
-					and (not rule.needsMinion or otherMinion)
-					and (not rule.projectile or context.mainSkill.skillTypes[SkillType.Projectile])
-					and (not rule.other or enabled[rule.other])
-					and (not rule.otherBlade or enabled.Bladefall or enabled["Ethereal Knives"]) then
-					emit(rule.var, "Enabled source: " .. sourceName .. ".\n" .. rule.question
-						.. "\nConfirm when this is active.", true, rule.question, rule.value)
+				if matched and rule.decide and (not rule.minion or active.minion)
+					and (not rule.projectile or context.mainSkill.skillTypes[SkillType.Projectile]) then
+					settle(context, rule.var, source, rule.decide(context, active, enabled, otherMinion), rule.value)
 				end
 			end
-			if sourceName:match("^Cyclone") and not active.skillData.triggered and not active.skillFlags.totem and not active.skillFlags.trap
-				and not active.skillFlags.mine then
-				local activity = active == context.mainSkill and policy.Activity(context, ownerOutput) or 1
-				if activity > 0 then
-					emit("channellingCycloneCheck", "Enabled self-used skill: " .. sourceName .. ".", active ~= context.mainSkill or activity < 1,
-						"Channelling your Cyclone during combat")
+			if sourceName:match("^Cyclone") and not active.skillFlags.totem and not active.skillFlags.trap and not active.skillFlags.mine then
+				if policy.Activity(context, ownerOutput) > 0 then
+					settle(context, "channellingCycloneCheck", "Enabled skill: " .. sourceName .. ".", use.kind ~= "main" and use.kind ~= "linked"
+						and { off = "it only works while you also use " .. sourceName, offMore = "PoB calculates your damage while you use your main skill.", only = sourceName } or { on = use.kind == "main" and "it is your main skill" or "it triggers your main skill", onMore = "PoB assumes you keep channelling." })
 				end
 			end
 			if sourceName == "Unhinge" then
-				emit("conditionInsane", "Unhinge grants the Insane window.",
-					true, "Include the Insane window?")
+				-- You are Sane until you use the skill. https://poedb.tw/us/Unhinge
+				settle(context, "conditionInsane", source, { off = "you are Sane until you use Unhinge",
+					offMore = "Sane, you take less damage. Insane, you have more Critical Strike Chance. Turn it on if you use Unhinge." })
 			end
 			if sourceName == "Blood and Sand" or sourceName == "Flesh and Stone" then
-				emit("changedStance", "Enabled stance skill: " .. sourceName .. ".\nConfirm you change stance.", true,
-					"Do you change stance every 4 seconds?")
+				-- https://poedb.tw/us/Blood_and_Sand
+				local probe = context.probeSkill(active)
+				local cooldown = probe and probe.player.output.Cooldown or 0
+				settle(context, "changedStance", source, covers(cooldown > 0 and policy.recentWindow / cooldown or 0, "you can change stance with " .. sourceName,
+					string.format("Its cooldown is %.1fs. PoB assumes you keep changing.", cooldown), { rate = cooldown > 0 and 1 / cooldown or nil, duration = policy.recentWindow }))
 			end
 			if sourceName:match(" Link$") and env.player.modDB:Flag(nil, "Condition:CanLinkToMinions") and otherMinion then
-				emit("linkedToMinion", "Enabled " .. sourceName .. " can link to an eligible minion.", true,
-					"Do you keep this Link on your minion?")
+				settle(context, "linkedToMinion", source, { on = "you link your minion", onMore = "PoB assumes you keep using " .. sourceName .. "." })
 			end
 			if sourceName == "Wither" then
-				local probe = active == context.mainSkill and env or context.probeSkill(active)
-				if probe then
-					local out = probe.player.output
-					local rate = (out.Speed or 0) * (active.skillFlags.totem and 1 or policy.Activity(context, out))
-					local count = math.min(15, math.floor(rate * math.min(seconds, out.Duration or 0)))
-					if count > 0 then
-						emit("multiplierWitheredStackCount", "Enabled Wither: " .. string.format("%.2f", rate) .. " applications/s, "
-							.. string.format("%.2f", out.Duration or 0) .. "s duration, " .. seconds .. "s window; capped at 15.", not active.skillFlags.totem, "Maintain " .. count
-							.. " Withered stacks using Wither?", count)
-					end
+				-- https://poedb.tw/us/Wither  https://poedb.tw/us/Withered
+				local probe = facts.Probe(active)
+				local out = probe and probe.player.output or { }
+				local rate = (out.Speed or 0) * (active.skillFlags.totem and 1 or policy.Activity(context, out))
+				local count = math.min(15, math.floor(rate * (out.Duration or 0) + 0.5))
+				local off = not active.skillFlags.totem and unused(use, sourceName)
+				if off then
+					settle(context, "multiplierWitheredStackCount", source, off, math.max(1, count))
+				elseif count > 0 then
+					settle(context, "multiplierWitheredStackCount", string.format("Enabled Wither: %.2f applications/s, %.2fs duration, maximum 15.", rate, out.Duration or 0),
+						{ on = active.skillFlags.totem and "your Totem keeps casting Wither" or "you keep channelling Wither",
+							data = { rate = rate, duration = out.Duration, limit = 15 } }, count)
 				end
 			end
-			if sourceName == "Sigil of Power" and not env.player.modDB:Flag(nil, "EnergyShieldProtectsMana") then
-				local stats = calcLib.buildSkillInstanceStats(active.activeEffect, active.activeEffect.grantedEffect)
-				local threshold = stats.base_circle_of_power_mana_spend_per_upgrade or 0
-				local cap = stats.circle_of_power_max_stages or 0
-				local probe = context.probeSkill(active)
-				local time = math.min(seconds, probe and probe.player.output.Duration or 0)
-				local spending = (env.player.output.ManaPerSecondCost or 0) * policy.Activity(context, env.player.output)
-				if threshold > 0 and cap > 0 and spending > 0 and time > 0 then
-					local count = math.min(cap, 1 + math.floor(time * math.min(1, spending / threshold)))
-					emit("sigilOfPowerStages", "Enabled Sigil of Power: " .. threshold .. " mana per new stage, maximum " .. cap .. ".\nMain skill spends "
-						.. string.format("%.2f", spending) .. " mana/s over "
-						.. seconds .. "s.", true, "Build " .. count
-						.. " Sigil stages while fighting inside it?", count)
-				end
+			if sourceName == "Sigil of Power" then sigilOfPower(context, active) end
+			-- Support Gems with an effect of their own
+			if applied.Predator and active.minion then
+				-- Signal Prey lasts 8 seconds. https://poedb.tw/us/Predator_Support
+				settle(context, "deathmarkDeathmarkActive", source, context.mapping
+					and { off = "you rarely mark a pack in maps", offMore = "Turn it on if you use Signal Prey while mapping." }
+					or { on = "you use Signal Prey on the boss" })
+			end
+			if applied["Close Combat"] then
+				-- 2 seconds, on hit. https://poedb.tw/us/Close_Combat_Support
+				local assumption, about = kept(use.hits or 0, 2, "your hits with " .. sourceName .. " keep it up")
+				about = unused(use, sourceName) or about
+				emit("closeCombatCombatRush", source, about.on == nil, nil, nil, nil, assumption, nil, nil, about)
+			end
+			if applied.Innervate then
+				-- 8 seconds, for killing a Shocked enemy with this skill. https://poedb.tw/us/Innervate_Support
+				local killRate = active == context.mainSkill and policy.KillRate(context, "player") or 0
+				local shock = killRate > 0 and model.AilmentRate(env, ownerOutput, 1, "Shock") or 0
+				local assumption, about = kept(killRate * shock, 8, "you kill Shocked enemies with " .. sourceName)
+				if not context.mapping then about = { off = "it needs a kill, and a boss fight has none" }
+				else about = unused(use, sourceName) or about end
+				emit("innervateInnervation", source, about.on == nil, nil, nil, nil, assumption, nil, nil, about)
 			end
 		end
 	end
 	local main = context.mainSkill
-	local mainOutput = env.player.output
+	local mainOutput = ownerOutput
 	local activity = policy.Activity(context, mainOutput)
 	local selfCast = mainEnabled and activity > 0 and not main.skillData.triggered and not main.skillFlags.totem and not main.skillFlags.trap
 		and not main.skillFlags.mine and not main.minion
+	if main.skillModList:Flag(nil, "Condition:CanGainConvergence") then
+		-- 4 seconds, at most once every 8. https://poedb.tw/us/Convergence
+		local hits = selfHit and rate or 0
+		settle(context, "conditionConvergence", "Convergence from hitting a Unique enemy.", context.mapping and { off = "it needs a hit on a Unique enemy" }
+			or hits <= 0 and { off = "only your own hits give it" }
+			or covers(4 / math.max(8, 1 / hits), "you hit a Unique enemy", "It lasts 4 seconds, every 8 seconds.", { duration = 4, rate = math.min(1 / 8, hits) }))
+	end
 	if selfCast and main.skillTypes[SkillType.GainsIntensity] then
 		-- Repeats are not counted, as no source confirms that they grant Intensity.
 		local casts = (mainOutput.Speed or 0) / math.max(1, mainOutput.Repeats or 1) * activity
@@ -461,7 +819,9 @@ function Advanced.Detect(context)
 			local assumption = policy.Scenario(context.mapping and "You lose Intensity while travelling between packs." or "You stand still while casting.")
 			assumption.calculation = { average = average, retained = amount, minimum = 0, rate = rate, unit = name }
 			emit(var, reason .. string.format("\nAbout %.1f on average, maximum %d.", average, maximum), amount < 1,
-				name .. ": " .. math.max(1, amount), math.max(1, amount), nil, assumption)
+				name .. ": " .. math.max(1, amount), math.max(1, amount), nil, assumption, nil, nil,
+				{ on = amount >= 1 and "you keep casting" or nil, off = amount < 1 and string.format("you keep only %.1f on average", average) or nil,
+					onMore = context.mapping and "You lose Intensity while travelling between packs." or nil, data = { rate = rate, limit = maximum } })
 		end
 		if casts > 0 and cap > 0 then
 			local average, lost = policy.Intensity(casts, loss, cap, context.pace)
@@ -479,19 +839,6 @@ function Advanced.Detect(context)
 			end
 		end
 	end
-	for _, effect in ipairs(skill.effectList) do
-		if effect.grantedEffect.id == "SupportWitheringTouch" and skill.skillFlags.hit then
-			local stats = calcLib.buildSkillInstanceStats(effect, effect.grantedEffect)
-			local duration = (stats.support_withered_base_duration_ms or 0) / 1000 * calcLib.mod(skill.skillModList, skill.skillCfg, "Duration")
-			local count = math.min(15, math.floor(rate * (stats["withered_on_hit_chance_%"] or 0) / 100 * math.min(seconds, duration)))
-			if count > 0 then
-				emit("multiplierWitheredStackCount", "Applied Withering Touch on " .. name
-					.. ".\nUses hit rate and chance within " .. seconds
-					.. "s; capped at 15.", true, "Maintain approximately " .. count
-					.. " Withered stacks from Withering Touch?", count)
-			end
-		end
-	end
 	local triggers = { }
 	for _, line in ipairs(context.lines) do
 		local trigger = modLib.parseModTrigger(model.NormalizeLine(line.text), line.mods)
@@ -500,64 +847,79 @@ function Advanced.Detect(context)
 			t_insert(triggers, trigger)
 		end
 	end
+	local bleed = context.facts.SelfBleed()
+	if bleed then
+		local assumption = policy.Kept(context.settings, bleed.rate, bleed.duration, context.seconds)
+		assumption.effectRefresh = nil
+		local share = 100 * assumption.uptime
+		emit("conditionBleeding", bleed.reason, not assumption.automatic, "Bleeding", nil, nil, assumption, nil, nil,
+			{ on = assumption.automatic and "the attacks that hit you make you Bleed" or nil, off = not assumption.automatic and "the attacks that hit you don't do it often enough" or nil,
+				share = share, data = { rate = bleed.rate, duration = bleed.duration } })
+	end
+	local ownRate = context.selfHit and policy.HitRate(context, mainOutput) or 0
 	for _, trigger in ipairs(triggers) do
-		local kind = trigger.name
-		local reason = trigger.source .. "\nConfirm the trigger and duration."
+		local kind, share = trigger.name, (trigger.chance or 100) / 100
+		-- `duration` is how long it lasts, `perSecond` how often you gain it
+		local function gain(var, perSecond, duration, on, onMore)
+			local assumption, about = kept(perSecond, duration, on, onMore, duration)
+			emit(var, trigger.source, not assumption.automatic, nil, nil, nil, assumption, nil, nil, about)
+			return assumption.automatic
+		end
+		-- PoeDb gives no duration for Siphoning and Blitz Charges, so they have to
+		-- refresh within the 4 seconds of "Recently"
 		if kind == "SiphoningOnSkillUse" and selfCast then
-			emit("useSiphoningCharges", reason, true, "Use Siphoning Charges from skill use?")
+			gain("useSiphoningCharges", model.UseRate(context, main, mainOutput) * share, policy.recentWindow, "you keep using skills", "PoB counts your maximum.")
 		elseif kind == "BlitzOnCrit" and context.selfHit and (mainOutput.CritChance or 0) > 0 then
-			emit("useBlitzCharges", reason, true, "Use Blitz Charges from your crits?")
+			gain("useBlitzCharges", ownRate * mainOutput.CritChance / 100, policy.recentWindow, "your Critical Strikes keep them up", "PoB counts your maximum.")
+		elseif (kind == "ChallengerOnHit" or kind == "ChallengerOnKill") and (kind == "ChallengerOnKill") ~= (context.build.configTab.input.bloodSandStance == "SAND") then
+			-- Hits need Blood Stance and kills need Sand Stance. https://poedb.tw/us/Arena_Challenger
+			context.decline("useChallengerCharges", kind == "ChallengerOnKill" and "kills only give them in Sand Stance" or "hits only give them in Blood Stance", nil, trigger.source)
 		elseif kind == "ChallengerOnHit" and context.selfHit then
-			emit("useChallengerCharges", reason, true, "Use Challenger Charges (Blood Stance)?")
+			-- From Rare and Unique enemies. 10 seconds. https://poedb.tw/us/Arena_Challenger
+			if context.mapping then context.decline("useChallengerCharges", "it needs hits on a Rare or Unique enemy", nil, trigger.source)
+			else gain("useChallengerCharges", ownRate * share, 10, "you keep hitting the boss", "PoB counts your maximum. You gain them in Blood Stance.") end
 		elseif kind == "ChallengerOnKill" and policy.KillRate(context, "player") > 0
 			and policy.MainKillActor(env) == "player" then
-			emit("useChallengerCharges", reason, true, "Use Challenger Charges (Sand Stance)?")
-		elseif kind == "HerEmbrace" and context.selfHit and (mainOutput.IgniteChance or 0) > 0
-			and (mainOutput.IgniteDPS or 0) > 0 then
-			emit("buffHerEmbrace", reason, true, "Keep Her Embrace by igniting enemies?")
-		elseif kind == "Divinity" and context.selfHit then
+			gain("useChallengerCharges", policy.KillRate(context, "player"), 10, "you keep killing monsters", "PoB counts your maximum. You gain them in Sand Stance.")
+		elseif kind == "HerEmbrace" and context.selfHit and (mainOutput.IgniteDPS or 0) > 0 then
+			-- 3 seconds. https://poedb.tw/us/Oni-Goroshi
+			gain("buffHerEmbrace", ownRate * math.min(100, mainOutput.IgniteChance or 0) / 100, 3, "you keep Igniting enemies")
+		elseif kind == "Divinity" and context.selfHit and ownRate > 0 then
 			for _, generator in ipairs(triggers) do
 				if generator.name == "DivineOnHit" then
-					emit("buffDivinity", reason .. "\n" .. generator.source, true, "Include the Divinity window?")
+					-- 10 hits give Divinity for 10 seconds. https://poedb.tw/us/Divinity
+					settle(context, "buffDivinity", trigger.source .. "\n" .. generator.source, covers(10 / (10 + 10 / ownRate), "your hits keep giving it",
+						string.format("You get it after 10 hits, about %.1fs.", 10 / ownRate), { duration = 10, rate = ownRate / 10 }))
 				end
 			end
 		elseif kind == "ChampionIntimidate" and context.selfHit then
 			-- Your first hit lands on full Life, and the effect is permanent. https://poedb.tw/us/Champion
 			local assumption = policy.Refresh(context.settings, rate, math.huge, seconds)
 			assumption.automatic = true
-			emit("conditionChampionIntimidate", trigger.source .. "\nYour first hit on an enemy is on full Life.", false, "Champion: Intimidate", nil, nil, assumption)
+			emit("conditionChampionIntimidate", trigger.source, false, "Champion: Intimidate", nil, nil, assumption, nil, nil,
+				{ on = "your first hit on an enemy is on full Life", onMore = "On that enemy it never wears off." })
 		elseif kind == "SacrificeMinionOnAttack" and selfCast
 			and main.skillTypes[SkillType.Attack] and main.skillTypes[SkillType.Projectile] and otherMinion then
-			emit("conditionSacrificeMinion", reason, true, "Do you keep minions for bow sacrifices?")
+			settle(context, "conditionSacrificeMinion", trigger.source, { on = "your bow attacks sacrifice your minions", onMore = "PoB assumes you always have a minion left." })
 		elseif kind == "ReflectBleed" and context.selfHit and (mainOutput.BleedDPS or 0) > 0
 			and not env.player.modDB:Flag(nil, "BleedImmune") and (mainOutput.BleedAvoidChance or 0) < 100 then
-			emit("conditionBleeding", reason, true, "Are you Bleeding from reflected bleeds?")
+			gain("conditionBleeding", model.AilmentRate(env, mainOutput, ownRate, "Bleed"), mainOutput.BleedDuration or 0, "the Bleeding you inflict is reflected to you")
 		elseif kind == "ReflectPoison"
 			and context.selfHit and (mainOutput.PoisonDPS or 0) > 0
 			and not env.player.modDB:Flag(nil, "PoisonImmune") and (mainOutput.PoisonAvoidChance or 0) < 100 then
-			emit("conditionPoisoned", reason, true, "Are you Poisoned by reflected poisons?")
+			local on = "the Poison you inflict is reflected to you"
 			local count = math.min(100, math.floor(poisonCount(mainOutput)))
-			if count > 0 then
-				emit("multiplierPoisonOnSelf", reason .. "\nUses your poisons, capped at 100.", true, "Use approximately " .. count .. " reflected Poisons on yourself?",
-					count, { "conditionPoisoned" })
-			end
-		elseif kind == "WitherOnHit" and selfHit and rate > 0 and trigger.duration > 0
-			and (not trigger.condition or env.player.modDB:GetCondition(trigger.condition)) then
-			local witherChance, witherDuration = math.min(100, trigger.chance), trigger.duration
-			local count = math.min(15, math.floor(rate * witherChance / 100 * math.min(seconds, witherDuration)))
-			if count > 0 then
-				emit("multiplierWitheredStackCount", reason .. "\nUses " .. name .. "'s successful hit rate, " .. witherChance .. "% chance and the base "
-					.. witherDuration .. "s duration within " .. seconds .. "s; capped at 15.", true, "Maintain approximately "
-					.. count .. " Withered stacks from your hits?", count)
+			if gain("conditionPoisoned", model.AilmentRate(env, mainOutput, ownRate, "Poison"), mainOutput.PoisonDuration or 0, on) and count > 0 then
+				settle(context, "multiplierPoisonOnSelf", trigger.source .. "\nUses your poisons, capped at 100.", { on = on }, count, { "conditionPoisoned" })
 			end
 		elseif kind == "GrantChargeOnHit" and otherMinion and context.selfHit then
-			emit("minionsUse" .. trigger.charge .. "Charges", reason, true, "Do your nearby minions build " .. trigger.charge .. " Charges from your hits?")
+			gain("minionsUse" .. trigger.charge .. "Charges", ownRate * share, mainOutput[trigger.charge .. "ChargesDuration"] or 10,
+				"your hits give your minions " .. trigger.charge .. " Charges", "PoB counts their maximum.")
 		elseif kind == "MinionChargeOnHit" and env.minion and rate > 0 then
-			emit("minionsUse" .. trigger.charge .. "Charges", reason, true, "Do your minions build " .. trigger.charge .. " Charges from their hits?")
+			gain("minionsUse" .. trigger.charge .. "Charges", rate * share, 10, "their hits give them " .. trigger.charge .. " Charges", "PoB counts their maximum.")
 		end
 	end
 end
-
 M.Advanced = Advanced
 
 -- ============================================================================
@@ -659,37 +1021,6 @@ function Guided.Entries(configTab, inventory)
 		end
 	end
 	return entries, retired
-end
-function Guided.Set(entry, value, configTab)
-	if not entry.available then return false end
-	if entry.choices then
-		local allowed = false; for _, choice in ipairs(entry.choices) do if choice.val == value then allowed = true end end
-		if not allowed then return false end
-	else
-		local number = Guided.Number(entry, entry.valueBuild or configTab.build, value)
-		if number == nil then return false end
-		value = number
-	end
-	entry.value, entry.useDefault, entry.clearPlaceholder, entry.restorePlaceholder = value, false, false, nil
-	entry.choiceConfirmed, entry.selected = true, true
-	local shown = type(value) == "boolean" and (value and "On" or "Off") or tostring(value)
-	if not entry.choices then local _, _, scale = Guided.Bounds(entry, entry.valueBuild or configTab.build); shown = string.format("%g", value / scale) end
-	entry.label = entry.baseLabel .. ": " .. shown
-	return true
-end
-function Guided.Default(entry, configTab)
-	if not entry.available then return false end
-	local option = byName[entry.var]
-	if entry.choices then
-		local value = option.type == "list" and option.list[option.defaultIndex or 1].val or option.defaultState == true
-		Guided.Set(entry, value, configTab)
-	else
-		entry.value, entry.useDefault = nil, true
-		entry.restorePlaceholder = option.defaultPlaceholderState
-		entry.choiceConfirmed, entry.selected = true, true
-	end
-	entry.clearPlaceholder, entry.label = true, entry.baseLabel .. ": PoB default"
-	return true
 end
 M.Guided = Guided
 
@@ -812,48 +1143,116 @@ for _, var in ipairs({ "conditionOnProfaneGround", "minionConditionOnProfaneGrou
 end
 groundRule("conditionEnemyChilledByYourHits", text.conditionEnemyChilledByYourHits.condition, "Uses your Chill application rate.", "automatic")
 
+-- Do you hold the enemy inside an effect that this skill leaves where it lands?
+-- Nothing when you do, otherwise the reason.
+local function leaves(context, skill, delivered)
+	local name, use = skill.activeEffect.grantedEffect.name, context.facts.Use(skill)
+	local off = use.kind ~= "main" and use.kind ~= "linked" and unused(use, name)
+	if off then return off end
+	local probe = context.facts.Probe(skill)
+	local out = probe and probe.player.output or { }
+	local interval = out.Cooldown or 0
+	if use.kind ~= "main" and interval > (out.Duration or 0) then
+		local answer = covers((out.Duration or 0) / interval, delivered)
+		return answer.off and answer
+	end
+end
 function Ground.Detect(context)
 	local env, main, emit = context.env, context.mainSkill, context.suggest
-	local out, db = env.player.output, env.player.modDB
+	local out, db, pace = env.player.output, env.player.modDB, context.pace
 	local ownHit = skillEnabled(main) and context.selfHit
-	local ownKills = model.OwnDamage(main) and policy.KillRate(context, "player") > 0
 	local active, hasMinion = { }, false
 	for _, skill in ipairs(env.player.activeSkillList) do
 		if skillEnabled(skill) then t_insert(active, skill); hasMinion = hasMinion or skill.minion ~= nil end
 	end
-	-- `answer` says why it does not count, when that is no question
-	local function ask(var, source, trigger, answer)
-		local assumption = policy.Scenario(trigger)
-		assumption.answer = answer
-		emit(var, source .. "\n" .. trigger .. "\nConfirm position and trigger timing.", true,
-			nil, nil, nil, assumption)
+	local stance = Advanced.Stance(context)
+	-- Every source answers for you and for the enemy: nothing when they stand on the
+	-- ground at the moment you attack, otherwise the reason.
+	local further = { off = "your enemy is further away" }
+	-- A source around you, and the reason that you don't have it all the time
+	local function around(off, radius)
+		return off, off or not Advanced.Reaches(context, radius or 18) and { off = "it is around you, and your enemy is further away" } or nil
 	end
-	local standing = model.StandsStill(context)
-	local around
-	local consecrated, limitedConsecrated, profane, fungal, profaneAllies = { }, { }, { }, { }, { }
+	-- A trail that you leave while moving. It is under the enemy only when your skill
+	-- moves you through your enemies.
+	local function trail()
+		if stance.moves then return nil, not Advanced.Reaches(context, 18) and further or nil end
+		local off = { off = "you only drop it while moving, not while you attack", offMore = not stance.stands and stance.why:gsub("^%l", string.upper) .. "." or nil }
+		if stance.free then off = { off = "you drop it where you walk, not where " .. (stance.dealer and "your " .. stance.dealer .. " fight" or "the enemy stands") } end
+		return off, off
+	end
+	local function stationary()
+		return around(not (stance.stands or stance.teleports) and { off = "you only have it while you stand still", offMore = stance.why:gsub("^%l", string.upper) .. "." } or nil)
+	end
+	local nowhere = { off = "PoB has no source for where it appears" }
+
+	local consecrated, profane, fungal, brine = { }, { }, { }, { }
+	local function add(list, source, you, enemy) t_insert(list, { source = source, you = you, enemy = enemy }) end
+	-- The best source decides
+	local function place(var, list, who, on, onMore)
+		for _, entry in ipairs(list) do
+			local about = entry[who]
+			if about then
+				context.suggest(var, entry.source, true, nil, nil, nil, nil, nil, nil, copyTable(about))
+			else
+				emit(var, entry.source, false, nil, nil, nil, policy.Scenario(onMore), nil, nil, { on = on, onMore = onMore })
+			end
+		end
+	end
+	local function one(var, source, who, on, onMore) place(var, { { source = source, who = who or nil } }, "who", on, onMore) end
+
+	local convertsSkills, replaceProfane, replaceFungal = false, false, false
+	for _, line in ipairs(context.lines) do
+		local text = model.NormalizeLine(line.text)
+		if text == "create profane ground instead of consecrated ground" then replaceProfane = true end
+		if text == "create fungal ground instead of consecrated ground" then replaceFungal = true end
+		if text == "consecrated path and purifying flame create profane ground instead of consecrated ground" then convertsSkills = true end
+	end
 	for _, skill in ipairs(active) do
 		local id, name = skill.activeEffect.grantedEffect.id, skill.activeEffect.grantedEffect.name
 		local source = "Enabled skill: " .. name .. "."
 		if not skill.minion then
-			if skill.skillTypes[SkillType.ChillingArea] or skill.skillTypes[SkillType.NonHitChill] then
-				ask("conditionEnemyInChillingArea", source, "Keep the target inside this area.")
+			if id == "ArcticArmour" then
+				-- You drop it while moving. https://poedb.tw/us/Arctic_Armour
+				one("conditionEnemyInChillingArea", source, (select(2, trail())), "you move over the enemy", "PoB assumes the enemy stays on your trail.")
+			elseif id == "FrostShield" then
+				-- https://poedb.tw/us/Frost_Shield
+				local probe = context.probeSkill(skill)
+				local shield = probe and probe.player.output or { }
+				local cooldown, duration = shield.Cooldown or 0, shield.Duration or 0
+				local answer = cooldown > duration and covers(duration / cooldown) or { }
+				local _, enemy = around(answer.off and answer, shield.AreaOfEffectRadius)
+				if stance.moves then enemy = { off = stance.name .. " moves you out of its area" } end
+				one("conditionEnemyInFrostGlobe", source, enemy, "it covers you and the enemy next to you", "PoB assumes you stand in your Frost Shield.")
+				one("conditionEnemyInChillingArea", source, enemy, "the enemy is in your Frost Shield", "PoB assumes you stand in your Frost Shield.")
+			elseif skill.skillTypes[SkillType.ChillingArea] or skill.skillTypes[SkillType.NonHitChill] then
+				one("conditionEnemyInChillingArea", source, leaves(context, skill, "you keep using " .. name), "you keep using " .. name, "PoB assumes the enemy stays in its area.")
 			end
-			if id == "FrostShield" then ask("conditionEnemyInFrostGlobe", source, "Keep the enemy inside Frost Shield.") end
-			if id:match("^PurifyingFlame") or id:match("^ConsecratedPath") or id:match("^HolyFlameTotem") then
-				t_insert(consecrated, source .. " Creates Consecrated Ground.")
-			end
-			if id == "TriggeredShockedGround" then
-				ask("conditionEnemyOnShockedGround", source, "Keep the enemy on its Shocked Ground.")
-			end
-			if id == "CreateFungalGroundOnKill" and ownKills then
-				t_insert(fungal, source .. " Triggers on your kills.")
+			if id:match("^PurifyingFlame") or id:match("^ConsecratedPath") then
+				-- At the place you target. https://poedb.tw/us/Purifying_Flame
+				local enemy = leaves(context, skill, "you keep using " .. name)
+				local you = enemy or not Advanced.Reaches(context, 18) and { off = "it is under your enemy, and you stand further away" } or nil
+				-- Two replacements at once don't prove which ground wins
+				if not (convertsSkills and replaceFungal) then add(convertsSkills and profane or consecrated, source, you, enemy) end
+			elseif id:match("^HolyFlameTotem") then
+				-- https://poedb.tw/us/Holy_Flame_Totem
+				add(consecrated, source, { off = "it is around your Totem, not around you" }, { off = "it is around your Totem, and your enemy is further away" })
+			elseif id == "TriggeredShockedGround" then
+				-- Around you, for 5 seconds, when you are hit (PoB's skill data)
+				local _, enemy = around(covers(policy.Share(pace.incoming, 5)).off and { off = "you are not hit often enough" } or nil,
+					Advanced.Radius(context, skill))
+				one("conditionEnemyOnShockedGround", source, enemy, "you make it when you are hit", "PoB assumes the enemy stays next to you.")
+			elseif id == "CreateFungalGroundOnKill" then
+				local off = context.mapping and nowhere or { off = "it needs a kill, and a boss fight has none" }
+				add(fungal, source, off, off)
 			end
 		end
 	end
+	local profaneAllies
 	for _, line in ipairs(context.lines) do
 		local text = model.NormalizeLine(line.text)
 		local source = line.source .. "\n" .. line.text
-		if text == "profane ground you create also affects you and your allies, granting chaotic might" then t_insert(profaneAllies, source) end
+		if text == "profane ground you create also affects you and your allies, granting chaotic might" then profaneAllies = source end
 		local qualified = true
 		local body = text
 		-- Same gate as ModParser: ActorCondition enemy RareOrUnique / PinnacleBoss.
@@ -864,55 +1263,40 @@ function Ground.Detect(context)
 			qualified = env.enemy.modDB:GetCondition("PinnacleBoss")
 			body = body:gsub("^while a pinnacle atlas boss is in your presence, ", "")
 		end
-		for _, ground in ipairs({ "shocked", "scorched", "brittle", "sapped" }) do
-			local duration = tonumber(body:match("^drops? " .. ground .. " ground while moving, lasting ([%d%.]+) seconds$"))
-			if qualified and duration and duration > 0 then
-				ask("conditionEnemyOn" .. ground:gsub("^%l", string.upper) .. "Ground", source,
-					"Keep the target on the trail for " .. duration .. "s.", standing and "you only drop it while moving, not while you attack")
+		for _, ground in ipairs({ "Shocked", "Scorched", "Brittle", "Sapped" }) do
+			if qualified and body:match("^drops? " .. ground:lower() .. " ground while moving, lasting [%d%.]+ seconds$") then
+				one("conditionEnemyOn" .. ground .. "Ground", source, (select(2, trail())), "your trail is under the enemy you move over", "PoB assumes the enemy stays on your trail.")
 			end
 		end
-		if text == "drop brine ground while moving, lasting 4 seconds" and db:Flag(nil, "CanCreateBrineGround") then
-			ask("conditionOnBrineGround", source, "Stand on your own Brine Ground trail.")
-			ask("conditionEnemyOnBrineGround", source, "Keep the enemy on your Brine Ground.")
-			if hasMinion then ask("minionConditionOnBrineGround", source, "Keep minions on your Brine Ground.") end
+		if text == "drop brine ground while moving, lasting 4 seconds" and db:Flag(nil, "CanCreateBrineGround") then add(brine, source, trail()) end
+		if text == "you have fungal ground around you while stationary" then add(fungal, source, stationary()) end
+		if text == "you have consecrated ground around you while stationary" then add(consecrated, source, stationary()) end
+		if text == "you have consecrated ground around you while stationary if strength is your highest attribute" then
+			local off = not db:GetCondition("StrHighestAttribute") and { off = "Strength is not your highest Attribute" }
+			if off then add(consecrated, source, off, off) else add(consecrated, source, stationary()) end
 		end
-		if text == "you have fungal ground around you while stationary" then
-			t_insert(fungal, source .. " Stay stationary to create it.")
+		local needed, influence = text:match("^consecrated ground around you while stationary if (%d+) (%a+) items are equipped$")
+		if needed then
+			local equipped = db:Sum("BASE", nil, "Multiplier:" .. influence:gsub("^%l", string.upper) .. "Item")
+			local off = equipped < tonumber(needed) and { off = "you have fewer than " .. needed .. " " .. influence:gsub("^%l", string.upper) .. " Items" }
+			if off then add(consecrated, source, off, off) else add(consecrated, source, stationary()) end
 		end
-		if text == "you have consecrated ground around you while stationary" then
-			t_insert(consecrated, source .. " Stay stationary to create it.")
-			if standing then around = consecrated[#consecrated] end
+		if text:match("^creates? consecrated ground on critical strike$") and ownHit and (out.CritChance or 0) > 0
+			or (tonumber(text:match("^([%d%.]+)%% chance to create consecrated ground when you block$")) or 0) > 0 and math.max(out.BlockChance or 0, out.SpellBlockChance or 0) > 0
+			or text == "create consecrated ground when you shatter an enemy" and ownHit and (out.FreezeCanApply or 0) > 0 and (out.FreezeChance or 0) > 0 then
+			add(consecrated, source, nowhere, nowhere)
 		end
-		if text:match("^creates? consecrated ground on critical strike$") and ownHit and (out.CritChance or 0) > 0 then
-			t_insert(consecrated, source .. " Critically hit to create the ground.")
-		end
-		local blockChance = tonumber(text:match("^([%d%.]+)%% chance to create consecrated ground when you block$")) or 0
-		if blockChance > 0 and math.max(out.BlockChance or 0, out.SpellBlockChance or 0) > 0 then
-			t_insert(consecrated, source .. " Block a hit to create it.")
-		end
-		if text == "create consecrated ground when you shatter an enemy" and ownKills and ownHit and (out.FreezeCanApply or 0) > 0
-			and (out.FreezeChance or 0) > 0 then
-			t_insert(consecrated, source .. " Shatter an enemy to create it.")
-		end
+		-- https://poedb.tw/us/Rational_Doctrine
 		local chance = tonumber(text:match("^([%d%.]+)%% chance to create profane ground on critical strike if intelligence is your highest attribute$"))
-		if chance and chance > 0 and ownHit and (out.CritChance or 0) > 0 and db:Flag(nil, "Condition:CreateProfaneGround") then
-			t_insert(profane, source .. " Crit with Intelligence highest.")
-		end
-		if text == "consecrated path and purifying flame create profane ground instead of consecrated ground" then
-			for _, skill in ipairs(active) do
-				if skill.activeEffect.grantedEffect.id:match("^PurifyingFlame") or skill.activeEffect.grantedEffect.id:match("^ConsecratedPath") then
-					t_insert(limitedConsecrated, "Enabled " .. skill.activeEffect.grantedEffect.name .. ": uses its Profane Ground replacement.")
-				end
-			end
+		if chance and chance > 0 and ownHit and (out.CritChance or 0) > 0 then
+			local off = not db:GetCondition("IntHighestAttribute") and { off = "Intelligence is not your highest Attribute" } or nowhere
+			add(profane, source, off, off)
 		end
 	end
-	-- Flask source text is inspected only when that actual slot is active.
-	local flaskOnly = #consecrated == 0
-	local reaching
 	for index = 1, 5 do
 		local slot = context.build.itemsTab.slots["Flask " .. index]
 		local item = slot and context.build.itemsTab.items[slot.selItemId]
-		if item and slot.active and item.flaskData then
+		if item and item.flaskData then
 			-- https://poedb.tw/us/Bottled_Faith
 			local creates, radius = item.baseName == "Sulphur Flask", 18
 			for _, line in ipairs(item.explicitModLines or { }) do
@@ -923,62 +1307,42 @@ function Ground.Detect(context)
 				end
 			end
 			if creates then
-				t_insert(consecrated, "Equipped and active flask: " .. item.name .. ". Use it to create Consecrated Ground.")
-				-- You move on from it in a map, but not in a boss fight
-				if context.pace.tier and Advanced.Reaches(context, radius) then reaching = consecrated[#consecrated] end
+				-- It stays where you use the flask, so in maps you need the charges for one use
+				-- at each pack. A normal monster gives 1 charge. https://poedb.tw/us/Flasks
+				local off = not slot.active and { off = "this Flask is turned off in the Items tab", offMore = item.name .. " makes the ground when you use it." } or nil
+				if context.mapping and not off then
+					local gained = (pace.packSize or 0) * (item.flaskData.gainMod or 1) * calcLib.mod(db, nil, "FlaskChargesGained")
+					local used = (item.flaskData.chargesUsed or 0) * calcLib.mod(db, nil, "FlaskChargesUsed")
+					local share = used > 0 and math.min(1, gained / used) or 1
+					if share < 0.5 then
+						off = { off = "you leave it behind on the way to the next pack", share = share * 100,
+							offMore = string.format("Normal monsters give enough charges to use the flask at about %.0f%% of the packs.", share * 100) }
+					end
+				end
+				add(consecrated, "Equipped flask: " .. item.name .. ".", around(off, radius))
 			end
 		end
 	end
-	local replaceProfane, replaceFungal = false, false
-	for _, line in ipairs(context.lines) do
-		local text = model.NormalizeLine(line.text)
-		if text == "create profane ground instead of consecrated ground" then replaceProfane = true end
-		if text == "create fungal ground instead of consecrated ground" then replaceFungal = true end
-	end
-	if #consecrated > 0 then
-		local source = table.concat(consecrated, "\n")
-		local remaining = { }
+	-- Multiple competing replacements do not prove which ground wins.
+	if replaceProfane and replaceFungal then consecrated = { }
+	elseif replaceProfane or replaceFungal then
 		for _, entry in ipairs(consecrated) do
-			local converted = #limitedConsecrated > 0 and (entry:match("^Enabled skill: Purifying Flame") or entry:match("^Enabled skill: Consecrated Path"))
-			if not converted then t_insert(remaining, entry) end
+			t_insert(replaceProfane and profane or fungal, entry)
+			local off = "your Consecrated Ground becomes " .. (replaceProfane and "Profane" or "Fungal") .. " Ground"
+			context.decline("conditionOnConsecratedGround", off, nil, entry.source)
+			context.decline("conditionEnemyOnConsecratedGround", off, nil, entry.source)
 		end
-		-- Multiple competing replacements do not prove which ground wins.
-		-- Independent crit/stationary generators remain in their own lists.
-		if replaceProfane and not replaceFungal then
-			t_insert(profane, source .. "\nA modifier makes it Profane Ground.")
-		end
-		if replaceFungal and not replaceProfane and #remaining > 0 then
-			t_insert(fungal, table.concat(remaining, "\n") .. "\nYour modifier makes it Fungal Ground.")
-		end
-		if not replaceProfane and not replaceFungal then
-			-- A skill-specific replacement does not convert other generators.
-			if reaching then
-				emit("conditionOnConsecratedGround", reaching, false, nil, nil, nil, policy.Scenario("You stay on your Consecrated Ground."))
-				emit("conditionEnemyOnConsecratedGround", reaching, false, nil, nil, nil, policy.Scenario("The boss stays on your Consecrated Ground."))
-			elseif #remaining > 0 then
-				local behind = context.mapping and flaskOnly and "you leave it behind on the way to the next pack"
-				if around then
-					-- https://poedb.tw/us/Sanctuary
-					emit("conditionOnConsecratedGround", around, false, nil, nil, nil, policy.Scenario("You stand still while you attack."))
-				else
-					ask("conditionOnConsecratedGround", table.concat(remaining, "\n"), "Keep you and minions on the ground.", behind)
-				end
-				if around and Advanced.Reaches(context, 18) then
-					emit("conditionEnemyOnConsecratedGround", around, false, nil, nil, nil, policy.Scenario("You stand still while you attack."))
-				else
-					ask("conditionEnemyOnConsecratedGround", table.concat(remaining, "\n"), "Keep the target on the ground.",
-						around and "it is around you, and your enemy is further away" or behind)
-				end
-			end
-		end
+		consecrated = { }
 	end
-	if not replaceFungal then for _, source in ipairs(limitedConsecrated) do t_insert(profane, source) end end
-	if #profane > 0 then ask("conditionEnemyOnProfaneGround", table.concat(profane, "\n"), "Keep the enemy on your Profane Ground.") end
-	if #profane > 0 and #profaneAllies > 0 then
-		local source = table.concat(profane, "\n") .. "\n" .. table.concat(profaneAllies, "\n")
-		ask("conditionOnProfaneGround", source, "Confirm you stand on this ground.")
+	local assumes = stance.stands and "PoB assumes you stand still while you attack." or "PoB assumes you stay on it."
+	place("conditionOnConsecratedGround", consecrated, "you", "you stand on your own Consecrated Ground", assumes)
+	place("conditionEnemyOnConsecratedGround", consecrated, "enemy", "the enemy stands on your Consecrated Ground", "PoB assumes the enemy stays on it.")
+	place("conditionEnemyOnProfaneGround", profane, "enemy", "the enemy stands on your Profane Ground", "PoB assumes the enemy stays on it.")
+	if #profane > 0 and profaneAllies then
+		place("conditionOnProfaneGround", profane, "you", "you stand on your own Profane Ground", assumes)
 		if hasMinion then
-			ask("minionConditionOnProfaneGround", source, "Confirm your minions stand on it.")
+			-- Your minions fight where the enemy is
+			place("minionConditionOnProfaneGround", profane, "enemy", "your minions stand on your Profane Ground", "PoB assumes they stay on it.")
 			local live = context.originalBuild
 			local mainEnv = live.calcsTab and live.calcsTab.mainEnv
 			local actor = mainEnv and mainEnv.minion
@@ -987,27 +1351,26 @@ function Ground.Detect(context)
 				for _, entry in ipairs(actor.modDB:Tabulate("FLAG", nil, "Condition:ChaoticMight")) do
 					local trigger = entry.mod[1]
 					if entry.mod.source ~= "Config" and trigger and trigger.type == "Condition" and trigger.var == "OnProfaneGround" then
-						context.derived.minionbuffChaoticMight = "Chaotic Might from Profane Ground.\n" .. source
+						context.derived.minionbuffChaoticMight = "Chaotic Might from Profane Ground.\n" .. profaneAllies
 						break
 					end
 				end
 			end
 		end
 	end
-	if #fungal > 0 then
-		ask("conditionOnFungalGround", table.concat(fungal, "\n"), "Stand on its Fungal Ground.")
-		ask("conditionEnemyOnFungalGround", table.concat(fungal, "\n"),
-			"Keep the enemy on its Fungal Ground.")
-	end
+	place("conditionOnFungalGround", fungal, "you", "you stand on your own Fungal Ground", assumes)
+	place("conditionEnemyOnFungalGround", fungal, "enemy", "the enemy stands on your Fungal Ground", "PoB assumes the enemy stays on it.")
+	place("conditionOnBrineGround", brine, "you", "you drop it while you attack", "PoB assumes you keep moving.")
+	place("conditionEnemyOnBrineGround", brine, "enemy", "your trail is under the enemy you move over", "PoB assumes the enemy stays on your trail.")
+	if hasMinion then place("minionConditionOnBrineGround", brine, "enemy", "your minions fight on your trail", "PoB assumes they stay on it.") end
 	if ownHit and (out.ChillHitEffectEstimate or 0) > 0 and not model.AilmentImmune(env, "Chill") then
-		local chance = out.ChillChance or 100
-		local critOnly = (out.ChillEstimateUsesCrit or 0) > 0
-		if critOnly then chance = math.min(chance, out.CritChance or 0) end
-		local rate = policy.HitRate(context, out) * chance / 100
+		local rate = model.AilmentRate(env, out, policy.HitRate(context, out), "Chill")
 		if rate > 0 then
 			local assumption = policy.Refresh(context.settings, rate, out.ChillDuration or 0, policy.FightSeconds(context))
-			emit("conditionEnemyChilledByYourHits", "Your own hits Chill the enemy.", critOnly or not assumption.automatic,
-				"Enemy chilled by your main skill's own hits", nil, nil, assumption)
+			local share = 100 * policy.Share(rate, out.ChillDuration or 0)
+			emit("conditionEnemyChilledByYourHits", "Your own hits Chill the enemy.", not assumption.automatic,
+				"Enemy chilled by your main skill's own hits", nil, nil, assumption, nil, nil, { share = share, on = assumption.automatic and "your hits keep it Chilled" or nil,
+					off = not assumption.automatic and "your hits Chill it too rarely" or nil })
 		end
 	end
 end
@@ -1142,7 +1505,10 @@ end
 decision("bloodSandStance", text.bloodSandStance.condition, "Choose the stance you maintain.", function(facts)
 	local skill = facts.Find("BloodAndSand") or facts.Find("FleshAndStone")
 	if skill then
-		return { choices = { { val = "BLOOD", label = "Blood Stance" }, { val = "SAND", label = "Sand Stance" } }, reason = skill.activeEffect.grantedEffect.name .. " alternates between Blood Stance and Sand Stance." }
+		-- "You are in Blood Stance by default." https://poedb.tw/us/Bladestorm
+		local sand = facts.context.originalBuild.configTab.input.bloodSandStance == "SAND"
+		return { choices = { { val = "BLOOD", label = "Blood Stance" }, { val = "SAND", label = "Sand Stance" } }, reason = skill.activeEffect.grantedEffect.name .. " alternates between Blood Stance and Sand Stance.",
+			about = sand and { on = "you chose Sand Stance yourself" } or { on = "you are in Blood Stance until you switch", onMore = "Choose Sand Stance if you attack in that stance." } }
 	end
 end, true)
 decision("doomBlastSource", text.doomBlastSource.condition, text.doomBlastSource.confirmation, function(facts)
@@ -1204,39 +1570,36 @@ for _, var in ipairs(Choices.sentinelVars) do
 		local maximum = sentinelCapacity(facts)
 		if maximum <= 0 then return end
 		return { choices = { { val = false, label = "This aura is absent" }, { val = true, label = "Confirm this aura is present" } },
-			assumption = { automatic = false, description = "Confirm your Sentinels' actual auras.", selectionBudget = { group = "divineSentinel",
+			about = { off = "each Sentinel gets a random aura", offMore = "Turn on the auras that your Sentinels have." },
+			assumption = { automatic = false, description = "Your Sentinels' auras are random.", selectionBudget = { group = "divineSentinel",
 				maximum = maximum, vars = Choices.sentinelVars } },
-			reason = "Divine Sentinel capacity " .. maximum .. ". Confirm this aura covers you." }
+			reason = "Your Sentinels can have " .. maximum .. " of these auras." }
 	end, false)
 end
-decision("linkedSourceRate", text.linkedSourceRate.condition, text.linkedSourceRate.confirmation, function(facts)
+decision("linkedSourceRate", text.linkedSourceRate.condition, "You link the minion that hits most often.", function(facts)
 	if not facts.Find("IntuitiveLink") or not facts.env.player.modDB:Flag(nil, "Condition:CanLinkToMinions") then return end
-	local choices = { }
+	local best, name
 	for _, skill in ipairs(facts.Active()) do
 		if skill.minion and not skill.minion.hostile and not skill.skillTypes[SkillType.MinionsAreUndamagable] then
 			local probe = facts.Probe(skill)
 			local actor = probe and probe.minion
 			if actor and not actor.modDB:Flag(nil, "Condition:CannotBeDamaged") and actor.mainSkill.skillFlags.hit then
 				local rate = policy.HitRate(facts.context, actor.output)
-				local label = actor.minionData.name .. ": " .. actor.mainSkill.activeEffect.grantedEffect.name
-				local groupIndex = 0
-				for index, group in ipairs(facts.context.build.skillsTab.socketGroupList) do if group == skill.socketGroup then groupIndex = index break end end
-				if rate > 0 and rate < math.huge then
-					t_insert(choices, { val = rate, label = string.format("%s (%s, group %g; %.3f successful hits/s)", label,
-						skill.activeEffect.grantedEffect.name, groupIndex, rate) })
-				end
+				if rate > (best or 0) and rate < math.huge then best, name = rate, actor.minionData.name end
 			end
 		end
 	end
-	table.sort(choices, function(a, b) return a.label < b.label end)
-	if #choices > 0 then return { choices = choices, requires = { "linkedToMinion" }, reason = "Intuitive Link can link to " .. #choices .. " of your minion skill" .. (#choices == 1 and "" or "s") .. "." } end
-end)
+	if best then
+		return { value = best, requires = { "linkedToMinion" }, reason = string.format("Your %s hits %.2f times per second.", name, best),
+			assumption = policy.Scenario("You link the minion that hits most often."), about = { on = "you link your " .. name, onMore = "It hits most often of your minions.", data = { rate = best } } }
+	end
+end, false, "setting", "automatic")
 -- The on-hit Blind adapter is its own rule so that the override reset below
 -- never proposes its parent as a side effect. "BlindChance" is the only native
 -- mod name (ModParser: "chance to blind enemies on hit"); the native enemy
 -- state from CalcPerform is handled separately by ConfigAutoConditions.
 decision("conditionEnemyBlinded", text.conditionEnemyBlinded.condition,
-	"Confirm lower application frequency.",
+	"Your hits have to Blind often enough.",
 		function(facts)
 	-- A Blind PoB already applies (Blind Enemies on Hit) needs no checkbox.
 	if not facts.MainHit() or facts.context.derived and facts.context.derived.conditionEnemyBlinded then return end
@@ -1249,10 +1612,11 @@ decision("conditionEnemyBlinded", text.conditionEnemyBlinded.condition,
 		chance = math.max(chance, raw or 0)
 	end
 	if chance <= 0 or facts.env.enemy.modDB:Flag(nil, "Condition:CannotBeBlinded", "BlindImmune", "UnaffectedByBlind") then return end
-	local assumption = policy.Refresh(facts.context.settings, policy.HitRate(facts.context, facts.env.player.output) * math.min(100, chance) / 100, 4,
-		facts.seconds)
-	return { value = true, review = not assumption.automatic, assumption = assumption, reason = "Actual personal Blind-on-hit chance " .. chance
-		.. "%. Confirm Blind stays on the target." }
+	local rate = policy.HitRate(facts.context, facts.env.player.output) * math.min(100, chance) / 100
+	-- Blind lasts 4 seconds. https://poedb.tw/us/Blind
+	local assumption = policy.Refresh(facts.context.settings, rate, 4, facts.seconds)
+	return { value = true, review = not assumption.automatic, assumption = assumption, reason = "Your hits have " .. chance .. "% chance to Blind.",
+		about = { on = assumption.automatic and "your hits keep it Blinded" or nil, share = 100 * policy.Share(rate, 4), data = { rate = rate, duration = 4 } } }
 end, false, "boolean", "automatic")
 -- Clearing a user's explicit override is a deliberate choice: always a review row.
 decision("overrideBuffBlinded", text.overrideBuffBlinded.condition, text.overrideBuffBlinded.confirmation, function(facts)
@@ -1372,63 +1736,39 @@ M.Choices = Choices
 -- ============================================================================
 local Minions = { capabilities = { }, neutralInputs = { } }
 local function minionRule(var, condition, confirmation, kind) model.RegisterRule(Minions, var, condition, confirmation, kind) end
-minionRule("minionsConditionFullLife", "Uses your minion's defences vs a hit.",
-	"Confirm your minion is below full Life.")
 minionRule("darkPactSkeletonLife", text.darkPactSkeletonLife.condition, text.darkPactSkeletonLife.confirmation, "automatic")
-minionRule("carrionGolemNearbyMinion", text.carrionGolemNearbyMinion.condition, "Confirm these minions stay near it.")
+minionRule("carrionGolemNearbyMinion", text.carrionGolemNearbyMinion.condition, "Your minions fight together.")
 local golemPairs = { { "carrionGolemEqualsChaosGolem", "Carrion", "Chaos" }, { "chaosGolemEqualsStoneGolem", "Chaos", "Stone" },
 	{ "stoneGolemEqualsCarrionGolem", "Stone", "Carrion" } }
 for _, entry in ipairs(golemPairs) do
-	minionRule(entry[1], "Enabled " .. entry[2] .. " and " .. entry[3] .. " Golems fit the global limit.", "Confirm equal counts of both Golems.")
+	minionRule(entry[1], "Enabled " .. entry[2] .. " and " .. entry[3] .. " Golems fit the global limit.", "You summon the same number of both.")
 end
-minionRule("raiseSpectreEnableBuffs", text.raiseSpectreEnableBuffs.condition, "Confirm using that spectre's buffs.")
-minionRule("raiseSpectreEnableCurses", "Needs a spectre with a curse.", "Confirm the spectre curses your target.")
-minionRule("raiseSpectreEnableSummonedUrsaRallyingCry", "Needs Summoned Ursa's Rallying Cry.", "Confirm using its Rallying Cry.")
-minionRule("raiseSpectreEnableSlashingHorrorEnrage", "Needs Slashing Horror's Enrage.", "Confirm allowing its Enrage.")
+minionRule("raiseSpectreEnableBuffs", text.raiseSpectreEnableBuffs.condition, "Your spectre uses its own buffs.")
+minionRule("raiseSpectreEnableCurses", "Needs a spectre with a curse.", "Your spectre curses the enemy you fight.")
+minionRule("raiseSpectreEnableSummonedUrsaRallyingCry", "Needs Summoned Ursa's Rallying Cry.", "It lasts 4 of every 5 seconds.")
+minionRule("raiseSpectreEnableSlashingHorrorEnrage", "Needs Slashing Horror's Enrage.", "It lasts 5 of every 12 seconds.")
 minionRule("raiseSpectreEnableSanguimancerDemonLowLife", "Needs the Sanguimancer Demon's buff.",
-	"Confirm it stays above Low Life.")
+	"PoB counts your minions on full Life.")
 for _, entry in ipairs({ { "configSpectralTigerCount", "Tiger" }, { "configSpectralWolfCount", "Wolf" } }) do
-	minionRule(entry[1], "An enabled Summon Spectral " .. entry[2] .. " has a kill or crit trigger.", "Confirm the trigger actually happens.", "automatic")
+	minionRule(entry[1], "An enabled Summon Spectral " .. entry[2] .. " has a kill or crit trigger.", "Uses how often you trigger it.", "automatic")
 end
 minionRule("raiseSpidersSpiderCount", text.raiseSpidersSpiderCount.condition, text.raiseSpidersSpiderCount.confirmation)
-minionRule("ActiveBrands", text.ActiveBrands.condition, "Confirm your other Brand casting.", "automatic")
-minionRule("targetBrandedEnemy", "Needs a Brand on the target.", "Confirm you target the branded enemy.")
+minionRule("ActiveBrands", text.ActiveBrands.condition, "You keep casting your Brand.", "automatic")
+minionRule("targetBrandedEnemy", "Needs a Brand on the target.", "You attack the enemy your Brand is on.")
 
 local baseBrands = { ArmageddonBrand = true, StormBrand = true, BrandSupport = true, PenanceBrand = true, WintertideBrand = true }
+-- Cooldowns and durations: https://poedb.tw/us/Summoned_Ursa  https://poedb.tw/us/Slashing_Horror
 local specificSpectre = {
-	DropBearSummonedRallyingCry = { var = "raiseSpectreEnableSummonedUrsaRallyingCry", value = true, question = "Use the selected Ursa's Rallying Cry?",
-		buffs = true },
-	AzmeriDualStrikeDemonFireEnrage = { var = "raiseSpectreEnableSlashingHorrorEnrage", value = false,
-		question = "Allow Slashing Horror's Enrage?", buffs = true },
-	ABTTAzmeriShepherdSpellDamage = { var = "raiseSpectreEnableSanguimancerDemonLowLife", value = true,
-		question = "Is the Sanguimancer above Low Life?" },
+	DropBearSummonedRallyingCry = { var = "raiseSpectreEnableSummonedUrsaRallyingCry", label = "Rallying Cry of your Summoned Ursa", buffs = true,
+		about = { on = "your Summoned Ursa keeps using it", onMore = "It lasts 4 seconds, every 5 seconds.", share = 80 } },
+	AzmeriDualStrikeDemonFireEnrage = { var = "raiseSpectreEnableSlashingHorrorEnrage", label = "Slashing Horror without Enrage", buffs = true,
+		about = { on = "it is Enraged for only 5 of every 12 seconds", onMore = "PoB shows your damage without it. Turn this off to see your damage while it is Enraged." } },
+	ABTTAzmeriShepherdSpellDamage = { var = "raiseSpectreEnableSanguimancerDemonLowLife", label = "Sanguimancer Demon above low Life",
+		about = { on = "PoB counts your minions on full Life" } },
 }
-
-local function proposeMinionPoolStates(context)
-	local env, input = context.env, context.originalBuild.configTab.input
-	local actor = env.minion
-	if not context.mainSkill.minion or not actor or actor.hostile or actor.modDB:Flag(nil, "Condition:CannotBeDamaged") then return end
-	local hit = context.facts.SingleHit(env, actor)
-	if not hit or hit.after.Life < 1 then return end
-	local out = actor.output
-	local belowLowLife = hit.after.Life <= out.Life * (out.LowLifePercentage or data.misc.LowPoolThreshold * 100) / 100
-	if belowLowLife then
-		for _, skill in ipairs(env.player.modDB:List(nil, "ExtraMinionSkill")) do
-			if skill.skillId == "MinionInstability" then return end
-		end
-	end
-	-- Low Life and Leeching are derived by PoB; only an old Full Life claim is cleared here.
-	if hit.lifeLost > 0 and input.minionsConditionFullLife == true and not actor.modDB:GetCondition("FullLife") then
-		local reason = string.format("Hit leaves your %s at %g/%g Life.", actor.minionData.name, hit.after.Life, out.Life)
-		local confirmation = "Confirm your minion takes this hit."
-		context.suggest("minionsConditionFullLife", reason, true, "Clear Full Life for your minion?", false, nil,
-			policy.Scenario(confirmation))
-	end
-end
 
 function Minions.Detect(context)
 	local env, main, emit = context.env, context.mainSkill, context.suggest
-	proposeMinionPoolStates(context)
 	local seconds, out = policy.FightSeconds(context), env.player.output
 	local active, lines = { }, { }
 	for _, skill in ipairs(env.player.activeSkillList) do if skillEnabled(skill) then t_insert(active, skill) end end
@@ -1442,19 +1782,19 @@ function Minions.Detect(context)
 		if skill == main then return env end
 		return context.probeSkill(skill)
 	end
-	local function number(var, amount, reason, review, requires)
-		if not context.options[var] or amount <= 0 then return end
-		local expected = amount
-		amount = math.floor(amount + 1e-8)
-		if amount < 1 then amount, review = 1, true; reason = reason .. "\nConfirm the event actually happens." end
-		emit(var, reason, review or false, StripEscapes(context.options[var].label):gsub(":$", "") .. ": " .. amount, amount, requires,
-			policy.Scenario(string.format("Over %gs: about %.2f.", seconds, expected)))
+	local function number(var, expected, reason, on, off)
+		if not context.options[var] or expected <= 0 then return end
+		local amount = math.floor(expected + 1e-8)
+		if off then return context.decline(var, off.off, off.offMore, reason, off) end
+		if amount < 1 then return context.decline(var, string.format("you have only %.1f on average", expected), nil, reason) end
+		emit(var, reason, false, StripEscapes(context.options[var].label):gsub(":$", "") .. ": " .. amount, amount, nil,
+			policy.Scenario(string.format("About %.1f on average.", expected)), nil, nil, { on = on })
 	end
 	local ownHit = skillEnabled(main) and context.selfHit
 	local killRate = model.OwnDamage(main) and policy.KillRate(context, "player") or 0
 	local golems, golemFamilies = { }, { }
 	local skeletonLives, skeletonUnknown, skeletonAmbiguous, nearby, nearbyReasons = { }, false, false, { }, { }
-	local darkPact, bestBrands = false, nil
+	local darkPact, bestBrands, targetBrand = false, nil, nil
 	for _, skill in ipairs(active) do
 		local id, name = skill.activeEffect.grantedEffect.id, skill.activeEffect.grantedEffect.name
 		if id == "DarkPact" and skill.skillPart == 2 then darkPact = true end
@@ -1509,24 +1849,25 @@ function Minions.Detect(context)
 					curse = curse or definition.skillTypes[SkillType.Hex] or definition.skillTypes[SkillType.Mark]
 						or definition.skillTypes[SkillType.AppliesCurse]
 				end
-				local source = "Selected friendly " .. (isSpectre and "spectre: " or "minion: ") .. (data.name or skill.minion.type)
-					.. "."
-				if isSpectre and buff then emit("raiseSpectreEnableBuffs", source, true, "Use buffs from your selected spectre?", true) end
-				if isSpectre and curse then emit("raiseSpectreEnableCurses", source, true, "Use curses from your selected spectre?", true) end
+				local minionName = data.name or skill.minion.type
+				local source = "Selected friendly " .. (isSpectre and "spectre: " or "minion: ") .. minionName .. "."
+				local function own(var, label, about) emit(var, source, false, label, true, nil, policy.Scenario(about.onMore or "Your minion uses its own skills."), nil, nil, copyTable(about)) end
+				if isSpectre and buff then own("raiseSpectreEnableBuffs", "Buffs from your spectre", { on = "your Spectre, " .. minionName .. ", gives you its buffs" }) end
+				if isSpectre and curse then own("raiseSpectreEnableCurses", "Curses from your spectre", { on = "your Spectre, " .. minionName .. ", curses the enemy" }) end
 				for skillId, choice in pairs(specificSpectre) do
 					if definitions[skillId] then
-						emit(choice.var, source .. "\nActual ability: " .. definitions[skillId].name .. ".\n" .. choice.question, true, choice.question,
-							choice.value,
-							isSpectre and choice.buffs and { "raiseSpectreEnableBuffs" } or nil)
+						emit(choice.var, source, false, choice.label, true, isSpectre and choice.buffs and { "raiseSpectreEnableBuffs" } or nil,
+							policy.Scenario(choice.about.onMore or "Your minion is not damaged."), nil, nil, copyTable(choice.about))
 					end
 				end
 			end
 		end
 		if skill.skillTypes[SkillType.Brand] then
-			emit("targetBrandedEnemy", "Enabled Brand: " .. name .. ". Confirm it brands your target.", true,
-				"Target the enemy branded by " .. name .. "?", true, nil,
-					policy.Scenario("Attack the enemy your Brand marks."))
-			if baseBrands[id] and model.IsDirect(skill) then
+			local off = unused(context.facts.Use(skill), name)
+			if not targetBrand or targetBrand.answer.off and not off then
+				targetBrand = { name = name, answer = off or { on = "you attack the enemy your Brand is on" } }
+			end
+			if baseBrands[id:gsub("Alt[XY]$", "")] and model.IsDirect(skill) then
 				local result = probe(skill)
 				local calculated = result and result.player.output
 				if calculated then
@@ -1536,7 +1877,7 @@ function Minions.Detect(context)
 					if (calculated.Cooldown or 0) > 0 then rate = math.min(rate, 1 / calculated.Cooldown) end
 					local count = math.min(cap, rate * math.min(seconds, duration))
 					if count > 0 and (not bestBrands or count > bestBrands.count) then
-						bestBrands = { count = count, name = name, review = skill ~= main, duration = duration, rate = rate, cap = cap }
+						bestBrands = { count = count, name = name, off = off, duration = duration, rate = rate, cap = cap }
 					end
 				end
 			end
@@ -1583,11 +1924,8 @@ function Minions.Detect(context)
 					local var = id == "RaiseSpiders" and "raiseSpidersSpiderCount" or id == "SummonSpectralTiger" and "configSpectralTigerCount"
 						or "configSpectralWolfCount"
 					local expected = rate * math.min(seconds, duration)
-					local triggers = math.max(1, math.floor(expected + 1e-8))
-					number(var, math.min(cap, triggers * perTrigger), table.concat(reasons, "\n") .. string.format("\n%.2f/s, %g each, %gs life, cap %g.", rate,
-						perTrigger, duration, cap)
-						.. (expected < 1 and "\nConfirm a trigger actually happens." or ""),
-						id == "RaiseSpiders" or expected < 1)
+					number(var, math.min(cap, expected * perTrigger), table.concat(reasons, "\n") .. string.format("\n%.2f/s, %g each, %gs life, cap %g.", rate,
+						perTrigger, duration, cap), id == "RaiseSpiders" and "your kills keep raising them" or "you trigger it often enough")
 				end
 			end
 		end
@@ -1597,15 +1935,15 @@ function Minions.Detect(context)
 		for value in pairs(skeletonLives) do life, count = value, count + 1 end
 		if count == 1 then
 			emit("darkPactSkeletonLife", "Dark Bargain casts on your Skeleton."
-				.. (skeletonAmbiguous and "\nConfirm which Skeleton you target." or "\nOnly one Skeleton type applies."), skeletonAmbiguous,
-				"Calculated Skeleton maximum Life: " .. life, life)
+				.. (skeletonAmbiguous and "" or "\nOnly one Skeleton type applies."), false, "Calculated Skeleton maximum Life: " .. life, life, nil,
+				policy.Scenario("You cast it on a Skeleton with full Life."), nil, nil, { on = "PoB knows the Life of your Skeletons" })
 		end
 	end
 	if golems.Carrion then
 		local count = 0
 		for _, value in pairs(nearby) do count = count + value end
 		if count > 0 then
-			number("carrionGolemNearbyMinion", count, table.concat(nearbyReasons, "\n") .. "\nConfirm these minions stay nearby.", true)
+			number("carrionGolemNearbyMinion", count, table.concat(nearbyReasons, "\n"), "your minions fight next to it")
 		end
 	end
 	local familyCount = 0
@@ -1618,15 +1956,16 @@ function Minions.Detect(context)
 		for _, pair in ipairs(golemPairs) do
 			if golems[pair[2]] and golems[pair[3]] then
 				emit(pair[1], "Golem limit " .. globalLimit .. " fits one of each of "
-					.. familyCount .. " families.\nConfirm equal counts.", true, "Maintain equal positive "
-					.. pair[2] .. " and " .. pair[3] .. " Golem counts?")
+					.. familyCount .. " families.", false, "As many " .. pair[2] .. " as " .. pair[3] .. " Golems", true, nil,
+					policy.Scenario("You summon the same number of each Golem."), nil, nil, { on = "you can have the same number of both", onMore = "PoB assumes you summon the same number of each Golem." })
 			end
 		end
 	end
 	if bestBrands then
 		number("ActiveBrands", bestBrands.count, string.format("%s: %.2f casts/s, %gs, limit %g.", bestBrands.name, bestBrands.rate,
-			bestBrands.duration, bestBrands.cap), bestBrands.review)
+			bestBrands.duration, bestBrands.cap), "you keep casting " .. bestBrands.name, bestBrands.off)
 	end
+	if targetBrand then settle(context, "targetBrandedEnemy", "Enabled Brand: " .. targetBrand.name .. ".", targetBrand.answer) end
 end
 
 M.Minions = Minions
@@ -1636,10 +1975,6 @@ M.Minions = Minions
 -- first-hit profile are explicit assumptions; geometry is not invented.
 -- ============================================================================
 local Position = model.Registry()
-Position.parentRules = { conditionMoving = {
-	condition = text.conditionMoving.condition,
-	confirmation = "Select it with the stationary timer.",
-} }
 local function placement(var, mode, condition, confirmation, evaluate, kind)
 	Position.Define({ var = var, model = mode, kind = kind or "assisted", condition = condition, confirmation = confirmation, evaluate = evaluate })
 end
@@ -1678,8 +2013,13 @@ local function friendly(facts)
 	return result
 end
 placement("conditionStationary", "amount", text.conditionStationary.condition, "Confirm gaps and clear Always Moving.", function(facts)
-	local main, out = facts.context.mainSkill, facts.env.player.output
-	if not model.StandsStill(facts.context) then return end
+	local main, out, stance = facts.context.mainSkill, facts.env.player.output, Advanced.Stance(facts.context)
+	if stance.teleports then
+		return { amount = 1, assumption = policy.Scenario("You don't walk while you attack."), reason = stance.name .. " teleports you.",
+			about = { on = stance.name .. " teleports you, which counts as standing still", onMore = "Each teleport starts the count again." } }
+	elseif not stance.stands then
+		return { off = stance.why, offMore = "Turn it on if you stand still during your fights." }
+	end
 	local assumption = policy.Scenario("You stand still while you attack.")
 	local original = facts.context.originalBuild.configTab
 	local moving = original.input.conditionMoving == true
@@ -1697,25 +2037,39 @@ placement("conditionStationary", "amount", text.conditionStationary.condition, "
 	local window = pace.killTime or pace.stretch or pace.tier and policy.BossTime(pace, facts.env) or 0
 	local seconds = continuous and facts.seconds or math.max(1, math.floor(math.min(window, facts.seconds) / 2))
 	return { amount = seconds, assumption = assumption, review = moving,
+		about = not moving and { on = "you stand still while you attack", onMore = not continuous and "PoB counts half of the time you attack in one go." or nil } or nil,
 		reason = continuous and ("Your main skill " .. main.activeEffect.grantedEffect.name .. " channels in place for " .. facts.seconds
 			.. "s main-skill window.")
 			or ("Your main skill " .. main.activeEffect.grantedEffect.name .. " casts in place.") }
 end, "automatic")
+-- https://www.poewiki.net/wiki/Moving (PoeDb has no page about it)
+placement("conditionMoving", "boolean", text.conditionMoving.condition, "Uses how your main skill moves you.", function(facts)
+	local context = facts.context
+	local stance = Advanced.Stance(context)
+	if context.derived and context.derived.conditionMoving or stance.stands and context.originalBuild.configTab.input.conditionMoving == true then return end
+	if not stance.moves then
+		return { off = stance.why, offMore = "Turn it on if you keep moving during your fights." }
+	end
+	return { reason = "Your skill moves you: " .. (stance.name or "") .. ".", assumption = policy.Scenario("You keep moving while you attack."), about = { on = stance.why } }
+end, "automatic")
 placement("multiplierNearbyAlly", "amount", text.multiplierNearbyAlly.condition, text.multiplierNearbyAlly.confirmation, function(facts)
 	local population = friendly(facts)
 	if population.count > 0 then
-		return { amount = population.count, reason = population.reason .. "\nConfirm these minions stay nearby." }
+		return { amount = population.count, known = true, reason = population.reason, assumption = policy.Scenario("Your minions stay near you."),
+			about = { on = "your minions are near you", onMore = "PoB assumes they stay near you." } }
 	end
 end)
 placement("multiplierNearbyCorpse", "amount", text.multiplierNearbyCorpse.condition, text.multiplierNearbyCorpse.confirmation, function(facts)
 	local best
 	for _, skill in ipairs(facts.Active()) do
-		if model.IsDirect(skill) and not skill.minion and skill.skillTypes[SkillType.CreatesCorpse] then
+		-- Your main skill can also trigger the skill that makes them
+		local linked = not skill.minion and skill.skillTypes[SkillType.CreatesCorpse] and facts.Use(skill).kind == "linked"
+		if (linked or model.IsDirect(skill)) and not skill.minion and skill.skillTypes[SkillType.CreatesCorpse] then
 			local stats, probe = facts.Stats(skill), facts.Probe(skill)
 			local out = probe and probe.player.output
 			local cap = stats.desecrate_maximum_number_of_corpses or 0
 			local perUse = stats.desecrate_number_of_corpses_to_create or (out and out.ProjectileCount or 0)
-			local rate = out and model.UseRate(facts.context, skill, out) or 0
+			local rate = linked and facts.Use(skill).rate or out and model.UseRate(facts.context, skill, out) or 0
 			local uses = math.floor(rate * facts.seconds + 1e-8)
 			if out and cap > 0 and perUse > 0 and uses > 0 then
 				-- A conservative initial budget avoids counting recovery that
@@ -1728,7 +2082,8 @@ placement("multiplierNearbyCorpse", "amount", text.multiplierNearbyCorpse.condit
 				if cost > (out.ManaUnreserved or 0) or lifeCost >= (out.LifeUnreserved or 0) then uses = 0 end
 				local count = math.min(cap, uses * perUse)
 				if count > 0 and (not best or count > best.amount) then
-					best = { amount = count, review = true, reason = string.format("%s: %g uses in %gs, %g corpses each.", skill.activeEffect.grantedEffect.name, uses,
+					best = { amount = count, assumption = policy.Scenario("You make them next to the enemy."),
+						about = { on = "you make them with " .. skill.activeEffect.grantedEffect.name, onMore = "PoB assumes you use it when you arrive." }, reason = string.format("%s: %g uses in %gs, %g corpses each.", skill.activeEffect.grantedEffect.name, uses,
 						facts.seconds, perUse, cap) }
 				end
 			end
@@ -1738,10 +2093,11 @@ placement("multiplierNearbyCorpse", "amount", text.multiplierNearbyCorpse.condit
 	local pace = facts.context.pace
 	if not best then
 		if (pace.volleys or 0) >= 2 then
-			return { amount = 1, reason = string.format("You need about %.0f hits to kill a pack, so there are corpses while you fight.", pace.volleys) }
+			return { amount = 1, reason = string.format("You need about %.0f hits to kill a pack, so there are corpses while you fight.", pace.volleys),
+				about = { on = "the first monsters of a pack leave corpses", onMore = string.format("You need about %.0f hits to kill a pack.", pace.volleys) } }
 		end
-		return { amount = 1, review = true, reason = facts.context.mapping and "A pack can die in one hit, before there are corpses."
-			or "Needs a corpse, and a boss may have nothing else to kill." }
+		if facts.context.mapping then return { off = "a pack can die in one hit, before there are corpses" } end
+		return { off = "a boss leaves no corpses, and you have no skill that makes them" }
 	end
 	return best
 end, "automatic")
@@ -1756,21 +2112,23 @@ end
 placement("multiplierLinkedTargets", "amount", text.multiplierLinkedTargets.condition, text.multiplierLinkedTargets.confirmation, function(facts)
 	local skill = link(facts)
 	if skill then
-		return { amount = 1, requires = { "linkedToMinion" }, reason = "Actual " .. skill.activeEffect.grantedEffect.name .. " can link a minion. Confirm the Link." }
+		return { amount = 1, known = true, requires = { "linkedToMinion" }, reason = skill.activeEffect.grantedEffect.name .. " links your minion.",
+			assumption = policy.Scenario("You keep one minion linked."), about = { on = "you link your minion with " .. skill.activeEffect.grantedEffect.name } }
 	end
 end)
 for _, var in ipairs({ "conditionNearLinkedTarget", "conditionBetweenYouAndLinkedTarget" }) do
 	placement(var, "boolean", text.linkedTargetPosition.condition, text.linkedTargetPosition.confirmation, function(facts)
-		local skill = link(facts)
-		if skill then
-			return { requires = { "linkedToMinion" }, reason = "Actual " .. skill.activeEffect.grantedEffect.name .. " links a target; confirm its position." }
-		end
+		if link(facts) then return { off = "PoB has no source for where your linked minion stands" } end
 	end)
 end
 placement("conditionAtCloseRange", "boolean", text.conditionAtCloseRange.condition, text.conditionAtCloseRange.confirmation, function(facts)
-	if facts.MainHit() and facts.context.mainSkill.skillTypes[SkillType.Melee] then
-		return { known = true, reason = "Your main skill is a melee attack.", assumption = policy.Scenario("You fight next to the enemy.") }
+	local main = facts.context.mainSkill
+	if not facts.MainHit() then return { off = "you don't hit the enemy yourself" } end
+	if not main.skillTypes[SkillType.Melee] then
+		return { off = "you attack from further away", offMore = "Turn it on if you use " .. main.activeEffect.grantedEffect.name .. " right next to the enemy." }
 	end
+	return { known = true, reason = "Your main skill is a melee attack.", assumption = policy.Scenario("You fight next to the enemy."),
+		about = { on = "you fight next to the enemy" } }
 end)
 placement("tornadoShotSecondaryHitChance", "default", text.tornadoShotSecondaryHitChance.condition, text.tornadoShotSecondaryHitChance.confirmation,
 	function(facts)
@@ -1796,7 +2154,7 @@ local incoming = {
 	{ "multiplierBeenHitRecently", "rate", "hit count", "Uses the Been Hit Recently rate.", "count" },
 	{ "conditionBeenHitByAttackRecently", "attack", "attack hit", "Only incoming attack hits count." },
 	{ "conditionHitBySpellDamageRecently", "spellDamage", "spell damage", "Only damaging spell hits count." },
-	{ "conditionBeenCritRecently", "critical", "critical hit", "Enemies can land critical hits.", nil, true },
+	{ "conditionBeenCritRecently", "critical", "critical hit", "Enemies can land critical hits." },
 }
 for _, element in ipairs({ "Fire", "Cold", "Lightning" }) do
 	t_insert(incoming, { "conditionHitBy" .. element .. "DamageRecently", element, element .. " damage",
@@ -1805,18 +2163,18 @@ for _, element in ipairs({ "Fire", "Cold", "Lightning" }) do
 end
 t_insert(incoming, { "conditionTakenFireDamageFromEnemyHitRecently", "Fire", "enemy Fire damage", "Enemy hits deal Fire damage to you." })
 for _, entry in ipairs(incoming) do
-	local var, key, label, condition, model, review = unpack(entry)
-	Batch.Define({ var = var, model = model or "event", kind = review and "assisted" or "automatic", window = 4,
+	local var, key, label, condition, model = unpack(entry)
+	Batch.Define({ var = var, model = model or "event", kind = "automatic", window = 4,
 		condition = "Uses your enemy hit rate. " .. condition,
 		confirmation = text.incomingEvent.confirmation,
 		evaluate = function(facts)
 			local hit = facts.Incoming()
 			local rate = hit[key] or hit.elemental[key] or 0
-			if rate > 0 then return { rate = rate, label = "Recent incoming " .. label, reason = hit.reason .. "\n" .. condition, review = review } end
+			if rate > 0 then return { rate = rate, label = "Recent incoming " .. label, reason = hit.reason .. "\n" .. condition } end
 		end,
 	})
 end
-Batch.Define({ var = "conditionBeenSavageHitRecently", model = "event", kind = "assisted", window = 4,
+Batch.Define({ var = "conditionBeenSavageHitRecently", model = "event", kind = "automatic", window = 4,
 	condition = text.conditionBeenSavageHitRecently.condition,
 	confirmation = text.conditionBeenSavageHitRecently.confirmation,
 	evaluate = function(facts)
@@ -1831,76 +2189,82 @@ Batch.Define({ var = "conditionBeenSavageHitRecently", model = "event", kind = "
 	end,
 })
 
--- neutral: the option's own "none" value during detection. Pass `nil` for lists
--- without a neutral entry (the input is cleared instead of set to a stray value).
-local function phase(var, condition, evaluate, neutral)
-	Batch.Define({ var = var, model = "choice", kind = "assisted", neutralValue = neutral,
-		condition = condition, confirmation = "Choose the window to model.", evaluate = evaluate })
-end
--- A timed cycle: the allowed set starts from the native None (0); collect adds
--- each proven phase and its source line, and returns the closing note.
-local function cycle(var, condition, collect)
-	phase(var, condition, function(facts)
-		local allowed, reasons = { [0] = true }, { }
-		local note = collect(facts, allowed, reasons)
-		if #reasons > 0 then return { allowed = allowed, reason = table.concat(reasons, "\n") .. "\n" .. note } end
-	end, 0)
-end
-cycle("buffPendulum", "Needs a timed Pendulum grant.", function(facts, allowed, reasons)
-	for _, line in ipairs(facts.Lines()) do
-		if line.text:match("gain %d+%% increased area of effect for %d+ seconds") then allowed.AREA = true; t_insert(reasons, line.source) end
-		if line.text:match("gain %d+%% increased elemental damage for %d+ seconds") then allowed.DAMAGE = true; t_insert(reasons, line.source) end
-	end
-	return "Choose a Pendulum window."
-end)
-cycle("buffConflux", text.buffConflux.condition, function(facts, allowed, reasons)
-	for _, line in ipairs(facts.Lines()) do
-		for _, kind in ipairs({ "chilling", "shocking", "igniting" }) do
-			if line.text:match("gain " .. kind .. " conflux for %d+ seconds") then allowed[kind:upper()] = true; t_insert(reasons, line.source) end
-		end
-		local chance = tonumber(line.text:match("(%d+)%% chance to gain elemental conflux for %d+ seconds when you kill an enemy"))
-		if chance and chance > 0 and facts.PersonalKills() then
-			allowed.ALL = true; t_insert(reasons, line.source .. "\nAssumes regular kills.")
+-- Effects of your passives and items that come and go on a timer. A grant is the
+-- value of the setting and a pattern that captures its duration in seconds.
+local function timed(facts, pattern)
+	for _, line in ipairs(facts.Paragraphs()) do
+		local first, last, duration = line.text:find(pattern)
+		if first then
+			return tonumber(duration), tonumber(line.text:sub(last + 1):match("^ every (%d+) seconds") or line.text:sub(1, first):match(".*every (%d+) seconds")),
+				line.source
 		end
 	end
-	return "Choose a phase from these sources."
+end
+local function cycle(var, condition, grants, extra)
+	Batch.Define({ var = var, model = "setting", kind = "automatic", neutralValue = type(grants[1][1]) ~= "boolean" and 0 or nil, condition = condition,
+		confirmation = "On when it is active at least half of the time.", evaluate = function(facts)
+		local best = extra and extra(facts)
+		for _, grant in ipairs(grants) do
+			local duration, period, source = timed(facts, grant[2])
+			if duration then
+				local about = period and covers(duration / period, "it is active often enough", string.format("It lasts %d seconds, every %d seconds.", duration, period),
+					{ duration = duration, rate = 1 / period }) or { off = "PoB has no source for how often it is active" }
+				if not best or (about.share or 0) > (best.about.share or 0) then best = { value = grant[1], reason = source, about = about } end
+			end
+		end
+		if best then
+			best.review = best.about.on == nil
+			best.assumption = not best.review and policy.Scenario("It is active at least half of the time.") or nil
+		end
+		return best
+	end })
+end
+cycle("buffPendulum", "Needs a timed Pendulum grant.", { { "AREA", "gain %d+%% increased area of effect for (%d+) seconds" },
+	{ "DAMAGE", "gain %d+%% increased elemental damage for (%d+) seconds" } })
+-- https://poedb.tw/us/Shaper_of_Desolation
+cycle("buffConflux", text.buffConflux.condition, { { "CHILLING", "gain chilling conflux for (%d+) seconds" }, { "SHOCKING", "gain shocking conflux for (%d+) seconds" },
+	{ "IGNITING", "gain igniting conflux for (%d+) seconds" } }, function(facts)
+	if not facts.PersonalKills() then return end
+	for _, line in ipairs(facts.Lines()) do
+		local chance, duration = line.text:match("(%d+)%% chance to gain elemental conflux for (%d+) seconds when you kill an enemy")
+		if chance then
+			local rate = policy.KillRate(facts.context, "player") * chance / 100
+			local about = { share = 100 * policy.Share(rate, tonumber(duration)), data = { rate = rate, duration = tonumber(duration) } }
+			if policy.Refresh(facts.context.settings, rate, tonumber(duration), tonumber(duration)).automatic then about.on = "your kills keep it up"
+			else about.off = "you kill too slowly to keep it up" end
+			return { value = "ALL", reason = line.source, about = about }
+		end
+	end
 end)
-cycle("buffHeartstopper", "Needs a timed Heartstopper grant.", function(facts, allowed, reasons)
+-- Less damage from hits for 5 seconds, then less damage over time for 5 seconds.
+-- https://poedb.tw/us/Heartstopper
+Batch.Define({ var = "buffHeartstopper", model = "setting", kind = "automatic", neutralValue = 0, condition = "Needs a timed Heartstopper grant.",
+	confirmation = "Uses the average of both.", evaluate = function(facts)
 	for _, line in ipairs(facts.Lines()) do
 		if line.text:match("take %d+%% less damage from hits for %d+ seconds") then
-			allowed.HIT, allowed.AVERAGE = true, true; t_insert(reasons, line.source)
-		end
-		if line.text:match("take %d+%% less damage over time for %d+ seconds") then
-			allowed.DOT, allowed.AVERAGE = true, true; t_insert(reasons, line.source)
+			return { value = "AVERAGE", label = "Heartstopper: average", reason = line.source, assumption = policy.Scenario("Average of both halves."),
+				about = { on = "each half is active half of the time", onMore = "PoB counts the average of both." } }
 		end
 	end
-	return "Choose a window or Average."
-end)
-for _, buff in ipairs({
-	{ "buffBastionOfHope", "a real periodic attack-block grant", "%+%d+%% chance to block attack damage for %d+ seconds? every %d+ seconds" },
-	{ "buffNgamahuFlamesAdvance", "a periodic extra-Fire grant",
-		"every %d+ seconds, gain %d+%% of physical damage as extra fire damage for %d+ seconds" },
-}) do
-	local var, source, pattern = unpack(buff)
-	Batch.Define({ var = var, model = "boolean", kind = "assisted", condition = "Find " .. source .. " on your gear or passives.",
-		confirmation = "Confirm the active window.",
-		evaluate = function(facts)
-			for _, line in ipairs(facts.Lines()) do
-				if line.text:match(pattern) then
-					return { reason = line.source .. "\nConfirm the active window." }
-				end
-			end
-		end,
-	})
-end
-phase("conditionHaveAugyre", "Choose an Augyre keystone window.", function(facts)
-	if facts.env.player.modDB:Flag(nil, "Condition:HaveAugyre") then return { reason = "Your Augyre grants a keystone that changes over time." } end
-end)
-phase("GamblesprintMovementSpeed", "Needs Gamblesprint.", function(facts)
-	if facts.env.player.modDB:Flag(nil, "Condition:HaveGamblesprint") then
-		return { reason = "Gamblesprint gives a random Movement Speed roll." }
-	end
-end, 0)
+end })
+cycle("buffBastionOfHope", "Needs a timed Block grant.", { { true, "%+%d+%% chance to block attack damage for (%d+) seconds?" } })
+-- https://poedb.tw/us/Magmatic_Strikes
+cycle("buffNgamahuFlamesAdvance", "Needs a timed grant of extra Fire Damage.", { { true, "gain %d+%% of physical damage as extra fire damage for (%d+) seconds" } })
+-- 8 seconds of one Keystone, then 8 of the other. https://poedb.tw/us/Augyre
+Batch.Define({ var = "conditionHaveAugyre", model = "setting", kind = "automatic", condition = "Needs Augyre.", confirmation = "Choose a Keystone.",
+	evaluate = function(facts)
+		if not facts.env.player.modDB:Flag(nil, "Condition:HaveAugyre") then return end
+		return { value = "EleOverload", review = true, reason = "Your Augyre grants a keystone that changes over time.",
+			about = { off = "it switches between two Keystones", offMore = "Each is active half of the time. Choose one to see your damage with it.", share = 50 } }
+	end })
+-- The boots give a new random roll when you are hit. https://poedb.tw/us/Gamblesprint
+Batch.Define({ var = "GamblesprintMovementSpeed", model = "setting", kind = "automatic", neutralValue = 0, condition = "Needs Gamblesprint.",
+	confirmation = "Uses PoB's default roll.", evaluate = function(facts)
+		if not facts.env.player.modDB:Flag(nil, "Condition:HaveGamblesprint") then return end
+		local option = byName.GamblesprintMovementSpeed
+		return { value = option.list[option.defaultIndex].val, reason = "Gamblesprint gives a random Movement Speed roll.",
+			assumption = policy.Scenario("You have the middle roll."), about = { on = "PoB counts the middle roll", onMore = "You get a new random roll when you are hit." } }
+	end })
 
 for _, family in ipairs({ { "Absolution", "absolutionSkillDamageCountedOnce" }, { "Dominating Blow", "dominatingBlowSkillDamageCountedOnce" },
 	{ "Holy Strike", "holyStrikeSkillDamageCountedOnce" } }) do

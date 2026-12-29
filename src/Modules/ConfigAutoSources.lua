@@ -8,6 +8,7 @@ local mechanics = require("Modules.ConfigAutoRulesCombat").Mechanics
 local scan = require("Modules.ConfigAutoScan")
 local grants = require("Modules.ConfigAutoGrants")
 local rules = require("Modules.ConfigAutoRulesBuild")
+local effectTooltip = require("Modules.ConfigEffectTooltip")
 local ailments, guided = rules.Advanced.ailments, rules.Guided
 local plainText = model.Text
 local t_insert = table.insert
@@ -328,7 +329,6 @@ local function stackSources(build, env, rows, lines)
 		for _, mod in ipairs(db.mods[stat .. "Max"] or { }) do
 			local name = sourceName(build, mod.source)
 			if name and mod.type == "BASE" and type(mod.value) == "number" and mod.value > 0 then
-				row.limitSource = name
 				row.limit = { name = name, id = mod.source, location = mod.sourceSlot, stat = mod.name,
 					detail = string.format("+%g to the maximum only.", mod.value) }
 				break
@@ -458,18 +458,24 @@ function M.Damage(output)
 	return (output.CombinedDPS or 0) + (output.Minion and output.Minion.CombinedDPS or 0)
 end
 
--- What an effect adds on top of everything else: damage first, then survival.
+-- What an effect adds on top of everything else: damage first, unless it does far
+-- more for your survival. Returns the text, the change in damage, the change in the
+-- text, and the other half when that also matters.
 local function gain(before, after)
-	for _, stat in ipairs({ { "damage", M.Damage }, { "Effective Hit Pool", function(output) return output.TotalEHP or 0 end } }) do
-		local with, without = stat[2](before), stat[2](after)
-		if stat[1] ~= "damage" and (with == math.huge) ~= (without == math.huge) then
-			return with == math.huge and "unlimited Effective Hit Pool" or "no more unlimited Effective Hit Pool", 0, with == math.huge and math.huge or -100
-		end
-		local change = without > 0 and without < math.huge and with < math.huge and (with / without - 1) * 100 or 0
-		if math.abs(change) >= 0.5 then
-			return string.format("%+.0f%% %s", change, stat[1]), stat[1] == "damage" and change or 0, change
-		end
+	local function change(with, without)
+		return without > 0 and without < math.huge and with < math.huge and (with / without - 1) * 100 or 0
 	end
+	local function label(size, name) return math.abs(size) >= 0.5 and string.format("%+.0f%% %s", size, name) or nil end
+	local damage = change(M.Damage(before), M.Damage(after))
+	local with, without = before.TotalEHP or 0, after.TotalEHP or 0
+	local life = change(with, without)
+	local damageText, lifeText = label(damage, "damage"), label(life, "Effective Hit Pool")
+	if (with == math.huge) ~= (without == math.huge) then
+		life = with == math.huge and math.huge or -100
+		lifeText = with == math.huge and "unlimited Effective Hit Pool" or "no more unlimited Effective Hit Pool"
+	end
+	if damageText and not (lifeText and math.abs(life) >= 3 * math.abs(damage)) then return damageText, damage, damage, lifeText end
+	return lifeText, damageText and damage or 0, life, lifeText and damageText
 end
 
 -- Calculate the build without one configured effect, or with one that is left
@@ -514,9 +520,9 @@ function M.Impact(config, row, group)
 		calcs.perform(env)
 		if not off and isActive(row, env) then return end
 		local same = sameResults(calcBase, env.player.output, counters(row))
-		local text, damage, change
+		local text, damage, change, also
 		if not same then
-			if off then text, damage, change = gain(env.player.output, calcBase) else text, damage, change = gain(calcBase, env.player.output) end
+			if off then text, damage, change, also = gain(env.player.output, calcBase) else text, damage, change, also = gain(calcBase, env.player.output) end
 		end
 		-- The effect can matter to another skill in Full DPS, or do the opposite there
 		if (fullBase.FullDPS or 0) > 0 and (not text or row.manualValue) then
@@ -524,11 +530,11 @@ function M.Impact(config, row, group)
 			local with, without = off and full.FullDPS or fullBase.FullDPS, off and fullBase.FullDPS or full.FullDPS
 			local fullChange = without > 0 and (with / without - 1) * 100 or 0
 			if math.abs(fullChange) >= 0.5 and (not text or damage * fullChange < 0) then
-				text, damage, change = string.format("%+.0f%% Full DPS", fullChange), fullChange, fullChange
+				text, damage, change, also = string.format("%+.0f%% Full DPS", fullChange), fullChange, fullChange, text
 			end
 			same = same and full.FullDPS == fullBase.FullDPS and full.FullDotDPS == fullBase.FullDotDPS
 		end
-		return { text = text, damage = damage, change = change, off = off, none = same, small = not off and not same and not text }
+		return { text = text, also = also, damage = damage, change = change, off = off, none = same, small = not off and not same and not text }
 	end)
 	for var, entry in pairs(saved) do input[var] = entry.value end
 	config:BuildModList()
@@ -591,7 +597,7 @@ function M.FlaskImpact(config, row, summary)
 			if control.selItemId == item.id and slot:match("^Flask") then active[control], control.active = control.active or false, false end
 		end
 		for _, entry in ipairs(summary) do
-			local source = (entry.reason or ""):match("[Aa]ctive flask: ([^\n]+)")
+			local source = entry.about and entry.about.flask or effectTooltip.FromSentences(entry).flask
 			if source and source:sub(1, #item.name) == item.name and input[entry.var] and saved[entry.var] == nil then
 				saved[entry.var], input[entry.var] = input[entry.var], nil
 			end
@@ -612,7 +618,7 @@ function M.FlaskImpact(config, row, summary)
 	local following = row.flasks[row.step + 1]
 	row.sum = row.sum + damage(output) * ((following and following.share or 1) - row.flasks[row.step].share)
 	if following then return end
-	local text, change = gain(calcBase, output)
+	local text, _, change = gain(calcBase, output)
 	if summary.damageSkill then
 		local without = damage(output)
 		change = without > 0 and (with / without - 1) * 100 or 0
@@ -621,14 +627,19 @@ function M.FlaskImpact(config, row, summary)
 	return { text = text, damage = change, change = change, small = not text, average = with > 0 and row.sum / with or nil }
 end
 
--- Effects in use first. Both groups start with the largest damage gain, after
--- the settings that need a check.
-function M.Sort(list, damage)
-	damage = damage or { }
+-- Effects in use first, the ones that change nothing last. Both groups start with the
+-- largest change, after the settings that need a check.
+function M.Sort(list, changes)
+	changes = changes or { }
+	local function size(row)
+		local change = changes[row.var] or 0
+		return row.active and math.abs(change) or change
+	end
 	table.sort(list, function(a, b)
+		if a.folded ~= b.folded then return not a.folded end
 		if a.active ~= b.active then return a.active end
 		if a.noImpact ~= b.noImpact then return a.noImpact == true end
-		local first, second = damage[a.var] or 0, damage[b.var] or 0
+		local first, second = size(a), size(b)
 		if first ~= second then return first > second end
 		return a.title < b.title
 	end)
@@ -701,9 +712,13 @@ local function grantSource(row, lines, evidence)
 	return found
 end
 
--- Name what the scan found, from the first line of its reason.
-local function scanSource(row, reason, lines, skills)
-	local evidence = reason:match("^[^\n]*")
+-- What the rule of a setting names as its source
+local function namedSource(entry)
+	return entry.about and entry.about.evidence or effectTooltip.FromSentences({ reason = entry.reason }).evidence
+end
+
+-- Find that source in the build.
+local function scanSource(row, evidence, lines, skills)
 	if grantSource(row, lines, evidence) then return end
 	for _, line in ipairs(lines) do
 		if evidence:find(line.source, 1, true) == 1 or line.itemId and evidence:find(line.name, 1, true) then
@@ -719,8 +734,8 @@ local function scanSource(row, reason, lines, skills)
 	if best then add(row, best, nil, nil, nil, nil, skills[best]) end
 end
 
--- Settings that have no card of their own. The overview measures each one and
--- shows it when it changes your damage or survivability.
+-- Settings that have no card of their own. The overview measures each one, shows it
+-- when it changes your damage or survivability, and folds it away when it does not.
 function M.Others(config, edited, summary, rows)
 	local build, env = config.build, config.build.calcsTab.mainEnv
 	local list, present = { }, { }
@@ -731,7 +746,12 @@ function M.Others(config, edited, summary, rows)
 	for _, row in ipairs(rows) do
 		present[row.var] = row
 		row.was = not row.edited and was[row.amountVar or row.var]
-		if row.amountVar and row.amountVar ~= row.var then present[row.amountVar] = { sources = { true } } end
+		if row.amountVar and row.amountVar ~= row.var then
+			present[row.amountVar] = { sources = { true } }
+			-- The rule can answer for the number instead of the checkbox
+			local switch, number = summary.checked[row.var], summary.checked[row.amountVar]
+			if number and number.about and next(number.about) and not (switch and switch.about and next(switch.about)) then row.about = number.about end
+		end
 	end
 	local lines = scan.SourceLines(env)
 	local mods, skills = sourceIndex(env, lines, config.customModLines)
@@ -744,7 +764,7 @@ function M.Others(config, edited, summary, rows)
 	for _, line in ipairs(scan.FlaskLines(env)) do t_insert(lines, line) end
 	for _, option in ipairs(require("Modules.ConfigOptions")) do
 		local var = option.var
-		local checked = var and (summary.checked[var] or edited(var) and config.input[var] and (option.type == "check" or option.type == "count") and { })
+		local checked = var and (summary.checked[var] or edited(var) and config.input[var] and option.type ~= "list" and option.type ~= "text" and { })
 		local changed = checked and not edited(var) and checked.changed
 		if checked and present[var] and checked.changed then
 			checked = nil
@@ -752,17 +772,17 @@ function M.Others(config, edited, summary, rows)
 			local row = present[var]
 			row.with = checked.with
 			-- Show what the full amount would add
-			row.answer, row.question = checked.answer, checked.question
+			row.answer, row.question, row.about = checked.answer, checked.question, row.about or checked.about
 			row.on, row.requires, row.reason = row.amountVar == var and row.maximum or checked.on, checked.requires, checked.reason
 			row.hitter = hitter
 			local known = #row.sources
-			local main = row.stat and row.active and checked.reason and checked.reason:match("^[^\n]*")
+			local main = row.stat and row.active and checked.reason and namedSource(checked)
 			for _, source in ipairs(row.sources) do
 				-- The scan names the main source of your charges first
 				if source == true or not source.minimum and (not main or main:find(source.name, 1, true)) then known = nil end
 			end
 			if known and checked.reason then
-				scanSource(row, checked.reason, lines, skills)
+				scanSource(row, namedSource(checked), lines, skills)
 				for index = known + 1, #row.sources do identify(build, row.sources[index], mods, skills) end
 			end
 		elseif checked then
@@ -784,14 +804,14 @@ function M.Others(config, edited, summary, rows)
 			row.value = row.amount and row.amount .. (row.maximum and " / " .. row.maximum or "") or on and "On" or "Off"
 			if on and (option.type == "list" or row.scale) then row.value = model.Text.ValueLabel(var, option, value) end
 			row.reason, row.changed = checked.reason, changed or nil
-			row.answer, row.question = checked.answer, checked.question
+			row.answer, row.question, row.about = checked.answer, checked.question, checked.about
 			if changed then
 				-- Without a number PoB assumes that all your Totems are up
 				if var == "TotemsSummoned" then changed.now = changed.now or "your maximum" end
 				row.value = changed.now and changed.now:gsub("^your m", "M") or "Not set"
 			end
 			if row.reason then
-				scanSource(row, row.reason, lines, skills)
+				scanSource(row, namedSource(checked), lines, skills)
 			else
 				for _, mod in ipairs(bonuses(env, option)) do
 					local source = add(row, sourceName(build, mod.source), nil, nil, mod.sourceSlot)

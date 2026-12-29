@@ -346,10 +346,6 @@ local function scanIsCurrent(state, force)
 	if current then state.outputRevision = revision end
 	return current
 end
--- Scan state for a suggestions table and whether it still matches the build,
--- for the ConfigAutoUI popups.
-function M.ScanState(suggestions) return scans[suggestions] end
-function M.ScanIsCurrent(state) return scanIsCurrent(state) end
 
 -- ============================================================================
 -- Detect: staged scan over one shared context table
@@ -503,7 +499,7 @@ function M.SourceLines(env)
 	return lines
 end
 -- Explain independently calculated conditions using their granting sources.
-local function conditionReason(actor, condition, build)
+local function conditionSources(actor, condition, build)
 	local sources = { }
 	for _, entry in ipairs(actor.modDB:Tabulate("FLAG", nil, "Condition:" .. condition)) do
 		local source = entry.mod.source or "Build"
@@ -519,7 +515,7 @@ local function conditionReason(actor, condition, build)
 	local names = { }
 	for source in pairs(sources) do t_insert(names, source) end
 	table.sort(names)
-	return #names > 0 and ("\nSource: " .. t_concat(names, ", ")) or ""
+	return #names > 0 and t_concat(names, ", ") or nil
 end
 local function exposureType(actorOutput)
 	local highest, damage, tied = nil, 0, false
@@ -577,10 +573,15 @@ end
 -- accepted entry, or nil when the proposal was filtered out. A later non-review
 -- proposal replaces an earlier review one for the same setting. A parent PoB
 -- derives itself satisfies `requires` and ifOption without a checkbox.
+-- Several sources can propose the same setting. One that turns it on always wins,
+-- then a question to the player, then a known reason why it is off.
+local function weight(about, asked) return (asked or about.ask) and 3 or about.off and 2 or 1 end
 local function proposeEntry(ctx, spec)
 	local var, reason, label, value, requires, assumption, choices, activation =
 		spec.var, spec.reason, spec.label, spec.value, spec.requires, spec.assumption, spec.choices, spec.activation
-	local review = not not spec.review
+	-- What the screen shows. Nothing else reads the sentences of a reason.
+	local about = spec.about or { }
+	local review, asked = not not spec.review, false
 	local option = optionsByName[var]
 	if not option or not support.IsInScope(var) then return end
 	local env, found, build = ctx.env, ctx.found, ctx.originalBuild
@@ -593,7 +594,7 @@ local function proposeEntry(ctx, spec)
 		assumption = policy.Scenario("Estimated from your enabled skills, not measured in combat.")
 	end
 	if assumption then reason = reason .. "\n" .. assumption.description end
-	if assumption and ctx.settings.askAllAssumptions then review = true end
+	if assumption and ctx.settings.askAllAssumptions and not review then review, asked = true, true end
 	if not requires and type(option.ifOption) == "string" then requires = { option.ifOption } end
 	local eligibility = option
 	if activation and activation.nativeFlag and env.player.modDB:Flag(nil, activation.nativeFlag) then
@@ -635,20 +636,36 @@ local function proposeEntry(ctx, spec)
 	if not visibility.isRelevantForBuild(eligibility, ctx.snapshot)
 		and not (useDefault and visibility.isRelevantForBuild(eligibility, build)) then return end
 	local existing = found[var]
-	if existing and (not existing.review or review) then return end
+	if existing and not existing.review then return end
 	local current = build.configTab.input[var]
-	if value == nil then value = true end
+	if value == nil then value = (option.type == "check" or option.type == "list") and true or 1 end
 	if useDefault then value = nil end
 	if ctx.mapping and not review and assumption and assumption.effectRefresh and not assumption.area
 		and (var:match("^conditionEnemy") or var == "conditionChampionIntimidate") then
-		local share, hits = policy.MonsterShare(ctx.pace, assumption.expected / m_max(0.001, m_min(assumption.window, ctx.seconds)))
+		local share, hits = policy.MonsterShare(ctx.pace, assumption.expected / m_max(0.001, m_min(assumption.window, ctx.seconds)), assumption.hitRate)
 		if share < 0.5 then
 			review = true
 			reason = reason .. string.format("\nA monster only takes about %.1f of your hits, so this comes too late.", hits)
 			assumption.automatic = false
 			assumption.calculation = assumption.calculation or { }
 			assumption.calculation.monsterHits = hits
+			about.on, about.onMore, about.share, about.data = nil, nil, nil, nil
+			about.off, about.offMore = "monsters die before it helps", string.format("A monster only takes about %.1f of your hits. Rare monsters live longer.", hits)
 		end
+	end
+	if review and assumption and not about.off and not about.ask then
+		if assumption.answer then about.off = assumption.answer
+		elseif assumption.rule == "event-rate" and assumption.expected and not assumption.automatic then
+			local expected, window = assumption.expected, assumption.window
+			about.share = about.share or 100 * (assumption.uptime or policy.Share(window > 0 and expected / window or 0, window))
+			about.off = assumption.effectRefresh and "you don't apply it often enough" or "it happens too rarely"
+			about.offMore = string.format(assumption.effectRefresh and "You apply it about %.1f times while it lasts, and PoB needs %g." or "It happens about %.1f times in "
+				.. string.format("%g", window) .. "s, and PoB needs %g.", expected, assumption.threshold)
+		end
+	end
+	if existing and review then
+		local now, before = weight(about, asked), weight(existing.about, existing.asked)
+		if now < before or now == before and (now ~= 2 or (about.share or 0) <= (existing.about.share or 0)) then return end
 	end
 	local selected = not review
 	if requires then
@@ -664,21 +681,22 @@ local function proposeEntry(ctx, spec)
 		if proposal and proposal.selected then parentValue = proposal.value end
 		if not enabledDependency(parentValue) then selected = false end
 	end
+	if about.share and about.share < 0.5 then about.share = nil end
 	found[var] = {
 		var = var, label = label or StripEscapes(option.label), value = value, useDefault = useDefault,
 		section = sectionsByName[var],
 		reason = reason, review = review or false, current = current,
 		-- A supported setting is ready to apply, including a currently off
 		-- checkbox. Only gameplay questions need an answer from the user.
-		selected = selected, requires = requires, assumption = assumption, choices = choices,
+		selected = selected, requires = requires, assumption = assumption, choices = choices, about = about, asked = asked,
 	}
 	return found[var]
 end
 -- Recent-activity proposal from a per-second rate over the fight window.
-local function proposeRecent(ctx, var, rate, reason, label)
+local function proposeRecent(ctx, var, rate, reason, label, evidence)
 	if rate <= 0 then return end
 	local assumption = policy.Rate(ctx.settings, rate, m_min(ctx.seconds, policy.recentWindow))
-	ctx.propose({ var = var, reason = reason, review = not assumption.automatic, label = label, assumption = assumption })
+	ctx.propose({ var = var, reason = reason, review = not assumption.automatic, label = label, assumption = assumption, about = { evidence = evidence } })
 end
 
 -- Your main skill can be one that does no damage, such as Immortal Call. The
@@ -721,7 +739,7 @@ local function newScanContext(build, mapping, seconds, planned, settings, charge
 		-- found: proposals by var. derived: states PoB already derives from the
 		-- build; they are reported and marked, never written, since a manual
 		-- checkbox would keep forcing the condition after its source is removed.
-		found = { }, derived = { },
+		found = { }, derived = { }, derivedFrom = { },
 		skillProbes = { [mainSkill] = env }, configProbes = { },
 		combatEnv = env, -- replaced by calculateCombat once conditions are established
 	}
@@ -732,9 +750,17 @@ local function newScanContext(build, mapping, seconds, planned, settings, charge
 	ctx.lines, ctx.flaskLines = M.SourceLines(env), M.FlaskLines(env)
 	function ctx.propose(spec) return proposeEntry(ctx, spec) end
 	-- Rule modules keep the positional form; in-file callers use propose().
-	function ctx.suggest(var, reason, review, label, value, requires, assumption, choices, activation)
+	function ctx.suggest(var, reason, review, label, value, requires, assumption, choices, activation, about)
 		return ctx.propose({ var = var, reason = reason, review = review, label = label, value = value,
-			requires = requires, assumption = assumption, choices = choices, activation = activation })
+			requires = requires, assumption = assumption, choices = choices, activation = activation, about = about })
+	end
+	-- PoB knows why this does not count. The card says so instead of asking.
+	-- `extra` adds other fields of `about`, such as share, only and data.
+	function ctx.decline(var, off, offMore, reason, extra)
+		local option, about = optionsByName[var], { off = off, offMore = offMore }
+		for key, value in pairs(extra or { }) do if about[key] == nil then about[key] = value end end
+		return ctx.propose({ var = var, reason = reason or off:gsub("^%l", string.upper) .. ".", review = true,
+			value = about.value or option and option.type ~= "check" and 1 or nil, about = about })
 	end
 	function ctx.probeSkill(skill) return probeSkill(ctx, skill) end
 	function ctx.probeConfig(overrides) return probeConfig(ctx, overrides) end
@@ -747,29 +773,28 @@ end
 -- Stage 2: states PoB derives itself on the player, minion and enemy actors.
 local function collectDerivedStates(ctx)
 	local env, build = ctx.env, ctx.originalBuild
-	local function noteDerived(var, reason)
-		if optionsByName[var] and support.IsInScope(var) and not ctx.derived[var] then ctx.derived[var] = reason end
+	local function noteDerived(var, reason, sources)
+		if optionsByName[var] and support.IsInScope(var) and not ctx.derived[var] then
+			ctx.derived[var], ctx.derivedFrom[var] = reason .. (sources and "\nSource: " .. sources or ""), sources
+		end
 	end
 	for var, condition in pairs(derivedConditions) do
 		if not policy.rateControlled[var] and not shrines.controlled[var] and env.player.modDB:GetCondition(condition) then
-			noteDerived(var, "PoB derives " .. condition .. " from your build."
-				.. conditionReason(env.player, condition, build))
+			noteDerived(var, "PoB derives " .. condition .. " from your build.", conditionSources(env.player, condition, build))
 		end
 	end
 	for var, condition in pairs(derivedEnemyConditions) do
 		-- Tombfist's Maim applies in the context of the hitting main attack.
 		local skillCfg = var == "conditionEnemyMaimed" and ctx.selfHit and ctx.hitRate > 0 and ctx.mainSkill.skillCfg or nil
 		if env.enemy.modDB:GetCondition(condition, skillCfg) then
-			noteDerived(var, "PoB calculates " .. condition .. " on the enemy from your build."
-				.. conditionReason(env.enemy, condition, build))
+			noteDerived(var, "PoB calculates " .. condition .. " on the enemy from your build.", conditionSources(env.enemy, condition, build))
 		end
 	end
 	-- A later rule can still propose the checkbox when it adds something PoB
 	-- does not derive (a stronger ailment from hits, a travel skill's uptime).
 	for var, condition in pairs(enemyConditions) do
 		if env.enemy.modDB:GetCondition(condition) then
-			noteDerived(var, "PoB derives the enemy's " .. condition .. " state from your build."
-				.. conditionReason(env.enemy, condition, build))
+			noteDerived(var, "PoB derives the enemy's " .. condition .. " state from your build.", conditionSources(env.enemy, condition, build))
 		end
 	end
 	-- These two flags describe how the selected skill applies ailments.
@@ -787,9 +812,8 @@ local function collectDerivedStates(ctx)
 		local condition = rule.flag:match("^Condition:(.+)$")
 		if not derivedEnemyConditions[var] and not policy.rateControlled[var] and not shrines.controlled[var]
 			and actor and condition and actor.modDB:GetCondition(condition) then
-			local reason = "PoB derives " .. condition .. " for the " .. rule.actor .. "."
-				.. conditionReason(actor, condition, build)
-			noteDerived(var, reason .. (rule.actor == "minion" and "\nChecked for the selected minion only." or ""))
+			noteDerived(var, "PoB derives " .. condition .. " for the " .. rule.actor .. "."
+				.. (rule.actor == "minion" and "\nChecked for the selected minion only." or ""), conditionSources(actor, condition, build))
 		end
 	end
 end
@@ -807,21 +831,21 @@ local function proposeSecondaryHits(ctx)
 	for _, skill in ipairs(ctx.env.player.activeSkillList) do
 		local weapon = skill.skillFlags.weapon1Attack or skill.skillFlags.weapon2Attack
 		if skill ~= ctx.mainSkill and skill.skillFlags.hit and (needHit or needSpell and skill.skillFlags.spell or needWeapon and weapon)
-			and playerUsesSkill(skill) and events.IsDirect(skill) then
-			local probe = ctx.probeSkill(skill)
+			and playerUsesSkill(skill) then
+			local use, probe = ctx.facts.Use(skill), ctx.probeSkill(skill)
 			if probe and model.HasGeneratingHit(probe.player.output) then
 				local name = skill.activeEffect.grantedEffect.name
-				local label = "Do you land a hit with " .. name .. " during this window?"
-				local reason = "Enabled skill: " .. name .. ". Confirm you hit with it recently."
-				if needHit then
-					needHit = not ctx.propose({ var = "conditionHitRecently", label = label, reason = reason, review = true })
+				local rate = use.hits or use.kind == "movement" and use.rate or 0
+				local function hit(var)
+					if rate > 0 then
+						proposeRecent(ctx, var, rate, "Enabled skill: " .. name .. "." .. (use.link and " " .. use.link or ""), "Recent hits with " .. name)
+						return ctx.found[var] ~= nil and not ctx.found[var].review
+					end
+					ctx.decline(var, "your main skill doesn't do this", "Only while you also hit with " .. name .. ".", nil, { only = name })
 				end
-				if needSpell and skill.skillFlags.spell then
-					needSpell = not ctx.propose({ var = "conditionHitSpellRecently", label = label, reason = reason, review = true })
-				end
-				if needWeapon and weapon then
-					needWeapon = not ctx.propose({ var = "conditionHitRecentlyWithWeapon", label = label, reason = reason, review = true })
-				end
+				if needHit then needHit = not hit("conditionHitRecently") end
+				if needSpell and skill.skillFlags.spell then needSpell = not hit("conditionHitSpellRecently") end
+				if needWeapon and weapon then needWeapon = not hit("conditionHitRecentlyWithWeapon") end
 				if not (needHit or needSpell or needWeapon) then return end
 			end
 		end
@@ -833,11 +857,12 @@ local function proposeIncomingEvents(ctx)
 	local mainSkill, output, env = ctx.mainSkill, ctx.output, ctx.env
 	if ctx.selfHit then
 		local reason = "Main skill: " .. mainSkill.activeEffect.grantedEffect.name .. ". Calculated from its hit rate."
-		proposeRecent(ctx, "conditionHitRecently", ctx.hitRate, reason, "Recent hits with your main skill")
-		if mainSkill.skillFlags.spell then proposeRecent(ctx, "conditionHitSpellRecently", ctx.hitRate, reason, "Recent spell hits with your main skill") end
+		local evidence = "Your main skill is " .. mainSkill.activeEffect.grantedEffect.name .. "."
+		proposeRecent(ctx, "conditionHitRecently", ctx.hitRate, reason, "Recent hits with your main skill", evidence)
+		if mainSkill.skillFlags.spell then proposeRecent(ctx, "conditionHitSpellRecently", ctx.hitRate, reason, "Recent spell hits with your main skill", evidence) end
 		if mainSkill.skillFlags.attack and (mainSkill.skillFlags.weapon1Attack or mainSkill.skillFlags.weapon2Attack)
 			and not env.player.modDB:GetCondition("Unarmed") then
-			proposeRecent(ctx, "conditionHitRecentlyWithWeapon", ctx.hitRate, reason, "Recent hits with your weapon")
+			proposeRecent(ctx, "conditionHitRecentlyWithWeapon", ctx.hitRate, reason, "Recent hits with your weapon", evidence)
 		end
 	end
 	proposeSecondaryHits(ctx)
@@ -889,8 +914,7 @@ end
 -- applicable on-crit source can turn this skill's crits into Elusive rolls.
 -- https://poedb.tw/us/Elusive  https://poedb.tw/us/Mistwalker
 -- https://poedb.tw/us/Nightblade_Support  https://poedb.tw/us/Withering_Step
-local function elusiveOnCrit(ctx)
-	local skill = ctx.mainSkill
+local function elusiveOnCrit(ctx, skill)
 	if skill.skillModList:Flag(skill.skillCfg, "SupportedByNightblade") then
 		return 100, skill.activeEffect.grantedEffect.name .. " is linked to Nightblade Support."
 	end
@@ -912,18 +936,172 @@ local function elusiveOnCrit(ctx)
 			end
 		end
 	end
-	return m_min(100, chance), table.concat(sources, "\n")
+	return m_min(100, chance), t_concat(sources, "\n")
+end
+-- The seconds one Elusive lasts and its average effect while it does. It loses 20%
+-- effect per second, and you cannot gain it again before it ends. This follows
+-- PoB's own Elusive calculation in CalcPerform. https://poedb.tw/us/Elusive
+local function elusiveTime(ctx)
+	local db, skillModList = ctx.env.player.modDB, ctx.mainSkill.skillModList
+	local inc = db:Sum("INC", nil, "ElusiveEffect", "BuffEffectOnSelf") + (db:Max({ source = "Skill" }, "ElusiveEffect") or 0)
+	if skillModList:Flag(nil, "SupportedByNightblade") then inc = inc + db:Sum("INC", nil, "NightbladeSupportedElusiveEffect") end
+	local start = (1 + inc / 100) * db:More(nil, "ElusiveEffect", "BuffEffectOnSelf") * 100
+	local lowest = db:Override(nil, "ElusiveEffectMinThreshold") or 0
+	local perSecond = 20 / (1 + db:Sum("INC", nil, "ElusiveEffectLossSlower") / 100)
+	local rising = db:Sum("BASE", nil, "ElusiveEffectIncreaseDuration")
+	local peak = start + perSecond * rising
+	local falling = m_max(0, peak - lowest) / perSecond
+	if rising + falling <= 0 then return 0, 0 end
+	return rising + falling, ((start + peak) / 2 * rising + (peak + lowest) / 2 * falling) / (rising + falling)
+end
+local function proposeElusive(ctx)
+	if not visibility.isRelevantForBuild(optionsByName.buffElusive, ctx.snapshot) then return end
+	local pace, player = ctx.pace, ctx.env.player
+	-- Gains per second over the whole fight, travel between packs included
+	local gains, reasons, only, moving, blink = 0, { }, nil, nil, false
+	local function add(rate, reason)
+		if rate > 0 then gains = gains + rate; t_insert(reasons, reason) end
+	end
+	for _, skill in ipairs(player.activeSkillList) do
+		if skill.activeEffect.grantedEffect.id == "WitheringStep" and model.SkillEnabled(skill) then blink = true end
+		if playerUsesSkill(skill) and skill.skillFlags.hit then
+			local chance, source = elusiveOnCrit(ctx, skill)
+			local use = chance > 0 and ctx.facts.Use(skill)
+			if use and use.kind == "movement" then
+				local probe = ctx.probeSkill(skill)
+				local crit = probe and probe.player.output.CritChance or 0
+				if crit > 0 then
+					moving = moving or skill.activeEffect.grantedEffect.name
+					-- Every monster you pass through can roll it
+					add(use.rate * (1 - (1 - crit / 100 * chance / 100) ^ (pace.perHit or 1)), source)
+				end
+			elseif use and (use.kind == "main" or use.kind == "linked") then
+				add((use.hits or 0) * pace.fighting * (use.output and use.output.CritChance or 0) / 100 * chance / 100, source)
+			elseif use and chance >= 100 then
+				only = only or use.only
+			end
+		end
+	end
+	local blocks = policy.Incoming(ctx.settings, ctx.output, ctx.env.configInput.enemyDamageType).blockRate
+	for _, line in ipairs(ctx.lines) do
+		local text = model.NormalizeLine(line.text)
+		local onKill = tonumber(text:match("^([%d%.]+)%% chance to gain elusive on kill$"))
+		local onBlock = tonumber(text:match("^([%d%.]+)%% chance to gain elusive when you block while dual wielding$"))
+		if onKill and ctx.killActor == "player" and policy.KillRate(ctx, "player") > 0 then
+			-- A pack dies at almost the same time, so it gives Elusive once at most
+			add((1 - (1 - m_min(100, onKill) / 100) ^ pace.packSize) / (pace.killTime + pace.travel), line.source .. "\n" .. line.text)
+		elseif onBlock and player.modDB:GetCondition("DualWielding") then
+			add(blocks * m_min(100, onBlock) / 100, line.source .. "\n" .. line.text)
+		end
+	end
+	local duration, effect = elusiveTime(ctx)
+	local share = policy.Share(gains, duration, true)
+	local data = { rate = gains, duration = duration, share = share * 100 }
+	if share >= 0.5 then
+		local assumption = policy.Scenario("You gain it again soon after it ends.")
+		assumption.uptime = share
+		local average = math.floor(effect * share + 0.5)
+		ctx.propose({ var = "buffElusive", label = "Elusive", assumption = assumption,
+			reason = t_concat(reasons, "\n") .. string.format("\nOne Elusive lasts %.1fs and you gain it again after about %.1fs.", duration, 1 / gains),
+			about = { on = "you gain it often enough", onMore = string.format("You have it about %.0f%% of the time.", share * 100), share = share * 100, data = data } })
+		ctx.propose({ var = "overrideBuffElusive", label = "Average effect of Elusive: " .. average, value = average, requires = { "buffElusive" }, assumption = assumption,
+			reason = string.format("Elusive starts strong and fades. Its average effect is %.0f%%, and you have it about %.0f%% of the time.", effect, share * 100),
+			about = { on = "Elusive fades and is not always up", share = share * 100, data = data } })
+	elseif gains > 0 then
+		ctx.decline("buffElusive", string.format("you have it only about %.0f%% of the time", share * 100),
+			"PoB counts it when you have it at least half of the time.", t_concat(reasons, "\n"), { share = share * 100, data = data })
+	elseif moving and ctx.mapping then
+		ctx.decline("buffElusive", "you travel with another skill", "Only while you also use " .. moving .. ".", nil, { only = moving })
+	elseif moving then
+		ctx.propose({ var = "buffElusive", review = true, label = "Do you keep using " .. moving .. " on bosses?",
+			reason = moving .. " can give you Elusive.", about = { ask = "Do you keep using " .. moving .. " on bosses?", only = moving } })
+	elseif only then
+		ctx.decline("buffElusive", "your main skill doesn't give it", "Only while you also use " .. only .. ".", nil, { only = only })
+	elseif blink then
+		-- https://poedb.tw/us/Withering_Step
+		ctx.decline("buffElusive", "Withering Step's Elusive ends when you use a skill")
+	else
+		ctx.decline("buffElusive", ctx.mapping and "nothing you do while mapping gives it" or "nothing you do in this fight gives it")
+	end
+end
+
+-- Buffs from one line on an item or passive, that PoB only offers as a checkbox.
+-- Each rule returns how much of the time you have it (0 to 1), or why you don't.
+local grantedStates = {
+	-- https://poedb.tw/us/Sacrificial_Zeal lasts 4 seconds
+	buffSacrificialZeal = function(ctx)
+		local rate = model.UseRate(ctx, ctx.mainSkill, ctx.output)
+		return m_min(1, 4 * rate), "you use a skill all the time"
+	end,
+	-- It lasts 4 seconds: the reminder text on the passive tree. Flasks that stay on
+	-- without using them, as with Mageblood, don't count as a use.
+	buffAlchemistsGenius = function(ctx)
+		local rate, chance = 0, 0
+		for _, line in ipairs(ctx.lines) do
+			local text = model.NormalizeLine(line.text)
+			if text == "gain alchemist's genius when you use a flask" then chance = 100 end
+			chance = m_max(chance, tonumber(text:match("^([%d%.]+)%% chance to gain alchemist's genius when you use a flask$")) or 0)
+		end
+		for _, flask in ipairs(flaskSupply(ctx)) do
+			if not flask.constant and flask.duration > 0 then
+				local covered = 1
+				if ctx.pace.bossTime then
+					local time, total = policy.FlaskTime(flask, ctx.pace)
+					covered = total > 0 and time / total or 0
+				end
+				rate = rate + covered / flask.duration
+			end
+		end
+		if rate <= 0 then return 0, nil, "you have no flasks turned on that you use yourself" end
+		return policy.Share(rate * m_min(100, chance) / 100, 4), "you use your flasks often enough"
+	end,
+	-- https://poedb.tw/us/Arborix (older versions of the bow)  https://poedb.tw/us/Vulconus
+	conditionHaveArborix = function() return 0.5, "it is on for 8s of every 16s" end,
+	conditionHaveVulconus = function() return 0.5, "it is on for 4s of every 8s" end,
+	conditionEnemyExcommunicated = function(ctx)
+		local duration = 0
+		for _, line in ipairs(ctx.lines) do
+			duration = m_max(duration, tonumber(model.NormalizeLine(line.text):match("^excommunicate enemies on melee hit for (%d+) seconds$")) or 0)
+		end
+		for _, effect in ipairs(ctx.mainSkill.effectList) do
+			local stats = calcLib.buildSkillInstanceStats(effect, effect.grantedEffect)
+			duration = m_max(duration, (stats.support_excommunicate_on_melee_attack_hit_for_X_ms or stats.excommunicate_on_melee_attack_hit_for_X_ms or 0) / 1000)
+		end
+		if duration <= 0 then return 0, nil, "your main skill doesn't do this" end
+		if not ctx.mainSkill.skillFlags.melee or not ctx.selfHit then return 0, nil, "only your own melee hits do this" end
+		return policy.Share(ctx.hitRate, duration), "your melee hits do this"
+	end,
+	-- https://poedb.tw/us/Vaal_Arc
+	buffVaalArcLuckyHits = function() return 0, nil, "it only lasts 4s after Vaal Arc" end,
+	buffWildSavagery = function() return 0, nil, "it only lasts a moment after you reach maximum Rage" end,
+	conditionCanBeCurseImmune = function() return 0, nil, "it needs a kill on an enemy with your Hex" end,
+	conditionHaveManaStorm = function() return 0, nil, "PoB has no source for how much Mana is left at each cast" end,
+	buffFanaticism = function() return 0, nil, "PoB has no source for how fast you gain Fanatic Charges" end,
+	-- https://poedb.tw/us/Everlasting_Sacrifice
+	EverlastingSacrifice = function() return 0, nil, nil, "Do you refill all your Energy Shield every 4s?" end,
+}
+local function proposeGrantedStates(ctx)
+	for var, flag in pairs(support.availability) do
+		if grantedStates[var] and (ctx.mainSkill.skillModList:Flag(nil, flag) or ctx.env.player.modDB:Flag(nil, flag)) then
+			local share, on, off, ask = grantedStates[var](ctx)
+			if ask then
+				ctx.propose({ var = var, review = true, label = ask, reason = "Your build can give you this.", about = { ask = ask } })
+			elseif share >= 0.5 then
+				local assumption = policy.Scenario(on:gsub("^%l", string.upper) .. ".")
+				assumption.uptime = share
+				ctx.propose({ var = var, label = StripEscapes(optionsByName[var].label), reason = "Your build gives you this.", assumption = assumption,
+					about = { on = on, share = share * 100 } })
+			else
+				ctx.decline(var, off or string.format("it is active only about %.0f%% of the time", share * 100), nil, nil, { share = share > 0 and share * 100 or nil })
+			end
+		end
+	end
 end
 
 local function proposeMainSkillEffects(ctx)
 	local mainSkill, output, env, build = ctx.mainSkill, ctx.output, ctx.env, ctx.originalBuild
 	local selfHit, hitRate, activity, killActor = ctx.selfHit, ctx.hitRate, ctx.activity, ctx.killActor
-	for var, flag in pairs(support.availability) do
-		if mainSkill.skillModList:Flag(nil, flag) or env.player.modDB:Flag(nil, flag) then
-			ctx.propose({ var = var, reason = "Your build can grant this. Include it only while active.",
-				review = true, label = "Include this available effect: " .. StripEscapes(optionsByName[var].label) })
-		end
-	end
+	proposeGrantedStates(ctx)
 	-- PoB counts empty sockets itself. Only an existing manual override that
 	-- disagrees with that count is worth a row: writing the computed number
 	-- would freeze a value the calculation already keeps up to date.
@@ -939,42 +1117,16 @@ local function proposeMainSkillEffects(ctx)
 	end
 	for _, line in ipairs(ctx.lines) do
 		local text = StripEscapes(line.text):lower()
-		local prefix = killActor == "minion" and "minions have " or ""
-		local chance, duration = text:match("^" .. prefix .. "([%d%.]+)%% chance to gain onslaught for ([%d%.]+) seconds on kill$")
-		local kills = (killActor == "player" or killActor == "minion") and policy.KillRate(ctx, killActor) or 0
+		-- Onslaught from your minions' kills is in ConfigAutoRulesCombat.
+		local chance, duration = text:match("^([%d%.]+)%% chance to gain onslaught for ([%d%.]+) seconds on kill$")
+		local kills = killActor == "player" and policy.KillRate(ctx, killActor) or 0
 		if kills > 0 and chance and tonumber(chance) > 0 then
-			local minion = killActor == "minion"
-			local probability, lifetime = m_min(100, tonumber(chance)) / 100, tonumber(duration)
-			local assumption = policy.Refresh(ctx.settings, kills * probability, lifetime, ctx.seconds)
-			-- A selected minion's combined kill rate does not prove each minion can refresh it.
-			ctx.propose({ var = minion and "minionBuffOnslaught" or "buffOnslaught", reason = line.source .. "\n" .. line.text,
-				review = minion or not assumption.automatic, label = minion and "Do your minions maintain Onslaught from their own kills?"
-					or "Onslaught from your kills", assumption = assumption })
-		end
-		-- Unnerve on hit is not derived natively. Unnerved enemies take increased
-		-- spell damage, so only a hitting main spell benefits from it.
-		local unnerve, unnerveDuration = text:match("^([%d%.]+)%% chance to unnerve enemies for ([%d%.]+) seconds on hit$")
-		if unnerve and tonumber(unnerve) > 0 and mainSkill.skillFlags.spell and ctx.facts.MainHit() and not ctx.derived.conditionEnemyUnnerved then
-			local assumption = policy.Refresh(ctx.settings, hitRate * m_min(100, tonumber(unnerve)) / 100, tonumber(unnerveDuration), ctx.seconds)
-			ctx.propose({ var = "conditionEnemyUnnerved", reason = line.source .. "\n" .. line.text
-				.. "\nUses your main spell's hit rate.",
-				review = not assumption.automatic, label = "Unnerve from your main spell's hits", assumption = assumption })
+			ctx.propose({ var = "buffOnslaught", reason = line.source .. "\n" .. line.text, label = "Onslaught from your kills",
+				assumption = policy.Refresh(ctx.settings, kills * m_min(100, tonumber(chance)) / 100, tonumber(duration), ctx.seconds) })
 		end
 	end
 	local name = mainSkill.activeEffect.grantedEffect.name
-	if selfHit and (output.CritChance or 0) > 0 and mainSkill.skillModList:Flag(mainSkill.skillCfg, "Condition:CanBeElusive") then
-		local chance, source = elusiveOnCrit(ctx)
-		if chance > 0 then
-			local crits = hitRate * output.CritChance / 100
-			local assumption = policy.Rate(ctx.settings, crits * chance / 100, m_min(ctx.seconds, 4))
-			assumption.calculation = { crits = crits * assumption.window, chance = chance }
-			ctx.propose({ var = "buffElusive", reason = source .. string.format("\n%.2f critical strikes with %g%% chance per crit.", assumption.calculation.crits, chance),
-				review = not assumption.automatic, label = "Elusive from your main skill's crits", assumption = assumption })
-		else
-			ctx.propose({ var = "buffElusive", reason = "Your build can grant Elusive. PoB could not verify a trigger on your main skill's critical strikes.",
-				review = true, label = "Do you maintain Elusive?" })
-		end
-	end
+	proposeElusive(ctx)
 	if selfHit and (output.CritChance or 0) > 0 then
 		local rate = output.CritChance / 100 * hitRate
 		local reason = "Main skill: " .. name .. ". Uses its crit chance and hit rate."
@@ -984,11 +1136,6 @@ local function proposeMainSkillEffects(ctx)
 	if selfHit and (output.CritChance or 0) < 100 then
 		proposeRecent(ctx, "conditionNonCritRecently", (1 - (output.CritChance or 0) / 100) * hitRate,
 			"Main skill: " .. name .. ". Uses its non-crit chance and hit rate.", "Recent non-crits with your main skill")
-	end
-	if selfHit and mainSkill.skillModList:Flag(nil, "Condition:CanGainConvergence") then
-		ctx.propose({ var = "conditionConvergence", reason = "Includes the temporary Convergence damage window from hitting a unique enemy."
-			.. conditionReason(env.player, "CanGainConvergence", build), review = true,
-			label = "Include the Convergence damage window?" })
 	end
 	if activity > 0 and playerUsesSkill(mainSkill) and not mainSkill.skillData.triggered
 		and (mainSkill.skillFlags.hit or mainSkill.skillTypes[SkillType.Channel]) then
@@ -1044,11 +1191,20 @@ local function proposeAuxiliarySkills(ctx)
 				if element then
 					local assumption, branded = waveApplication(ctx, skill, probe, element)
 					local automatic = assumption and assumption.automatic or false
-					local reason = automatic and (name .. " deals only " .. element:lower() .. " hit damage"
-						.. (branded and ", triggered by Arcanist Brand." or "."))
-						or ("Enabled skill: " .. name .. ". Confirm it mostly deals " .. element:lower() .. " damage and hits regularly.")
-					ctx.propose({ var = "waveOfConvictionExposureType", reason = reason, review = not automatic,
-						label = element .. " Exposure from Wave of Conviction", value = element, assumption = assumption })
+					local use = ctx.facts.Use(skill)
+					if automatic then
+						ctx.propose({ var = "waveOfConvictionExposureType", reason = name .. " deals only " .. element:lower() .. " hit damage"
+							.. (branded and ", triggered by Arcanist Brand." or "."),
+							label = element .. " Exposure from Wave of Conviction", value = element, assumption = assumption })
+					elseif use.kind == "main" or use.kind == "linked" then
+						-- PoB's average hit decides the element. https://poedb.tw/us/Wave_of_Conviction
+						local refresh = policy.Refresh(ctx.settings, use.hits or 0, probe.player.output.DurationSecondary or 0, ctx.seconds)
+						ctx.propose({ var = "waveOfConvictionExposureType", reason = name .. " deals mostly " .. element:lower() .. " damage.",
+							review = not refresh.automatic, label = element .. " Exposure from Wave of Conviction", value = element, assumption = refresh })
+					else
+						ctx.decline("waveOfConvictionExposureType", "your main skill doesn't use it", "Only while you also use " .. (use.only or name) .. ".",
+							name .. " deals mostly " .. element:lower() .. " damage.", { only = use.only or name, value = element })
+					end
 					if automatic and branded and found.waveOfConvictionExposureType
 						and found.waveOfConvictionExposureType.assumption == assumption then
 						ctx.arcanistWave = assumption
@@ -1059,9 +1215,8 @@ local function proposeAuxiliarySkills(ctx)
 				end
 			end
 			if skill.skillFlags.totem and not ctx.derived.conditionHaveTotem then
-				ctx.propose({ var = "conditionHaveTotem", reason = "Enabled skill: " .. name .. ". Keep it summoned.",
-					review = skill ~= mainSkill,
-					label = "Do you keep " .. name .. " summoned during the fight?" })
+				ctx.propose({ var = "conditionHaveTotem", reason = "Enabled skill: " .. name .. ".", label = name .. " is summoned",
+					assumption = policy.Scenario("You keep " .. name .. " summoned."), about = { on = "you use " .. name } })
 			end
 			local skillActivity = skill == mainSkill and activity or 1
 			if skillActivity > 0 and skill.skillTypes[SkillType.Warcry] then
@@ -1085,63 +1240,67 @@ local function proposeAuxiliarySkills(ctx)
 				local probe = ctx.probeSkill(skill)
 				local assumption = policy.SkillUse(probe and (probe.player.output.Cooldown or probe.player.output.Time), skillActivity)
 				ctx.propose({ var = "conditionUsedMovementSkillRecently", reason = "Enabled movement skill: " .. name .. ".",
-					review = not (ctx.mapping and assumption.automatic), label = "Recent use of " .. name, assumption = assumption })
+					review = not (ctx.mapping and assumption.automatic), label = "Recent use of " .. name, assumption = assumption,
+					about = not ctx.mapping and { ask = "Do you keep using " .. name .. " on bosses?" } or nil })
 			end
 			if name:match("^Summon Lightning Golem") then
 				ctx.propose({ var = "summonLightningGolemEnableWrath", reason = "Enabled skill: " .. name
-					.. ". Includes its aura while nearby.", review = true,
-					label = "Include your Lightning Golem's aura?" })
+					.. ". Its aura reaches nearby allies.", label = "Your Lightning Golem's aura",
+					-- https://poedb.tw/us/Summon_Lightning_Golem
+					assumption = policy.Scenario("Your golem stays near you and keeps casting its aura."),
+					about = { on = "your Lightning Golem casts it", onMore = "PoB assumes that the golem stays near you." } })
 			end
 			if playerUsesSkill(skill) then
+				local use = ctx.facts.Use(skill)
 				for _, effect in ipairs(skill.effectList) do
-					-- This establishes a source, not how much Fortification the hits sustain.
-					-- ConfigAutoGrants works that out for your main skill.
-					-- https://poedb.tw/us/Fortify_Support  https://poedb.tw/us/Vigilant_Strike
-					local fortify = effect.grantedEffect.id == "SupportFortify"
-					if (fortify or effect.grantedEffect.id == "VigilantStrike") and skill ~= mainSkill and not skill.skillData.triggered
-						and not ctx.derived.buffFortification then
-						ctx.propose({ var = "buffFortification", review = true,
-							label = "Do you keep maximum Fortification with " .. name .. "?",
-							reason = name .. (fortify and " is linked to Fortify Support." or " grants Fortification.") })
-					end
-					if effect.grantedEffect.id == "SupportInfusedChannelling" and skill.skillTypes[SkillType.Channel]
-						and (skill ~= mainSkill or activity > 0) then
-						ctx.propose({ var = "infusedChannellingInfusion", reason = "Enabled skill: " .. name
-							.. ", supported by Infused Channelling.",
-							review = skill ~= mainSkill or activity < 1,
-							label = skill == mainSkill and ("Infused Channelling while using " .. name) or ("Do you channel " .. name .. " during the fight?"),
-							assumption = policy.Scenario("Keep channelling the supported skill.") })
+					if effect.grantedEffect.id == "SupportInfusedChannelling" and skill.skillTypes[SkillType.Channel] then
+						-- https://poedb.tw/us/Infused_Channelling_Support
+						if skill == mainSkill and activity > 0 or use.kind == "linked" then
+							ctx.propose({ var = "infusedChannellingInfusion", reason = "Enabled skill: " .. name .. ", supported by Infused Channelling.",
+								label = "Infused Channelling while using " .. name, assumption = policy.Scenario("You keep channelling " .. name .. "."),
+								about = { on = "you keep channelling " .. name } })
+						else
+							ctx.decline("infusedChannellingInfusion", "you don't attack with " .. name, "Only while you also use " .. name .. ".",
+								"Enabled skill: " .. name .. ", supported by Infused Channelling.", { only = name })
+						end
 					end
 					local buff = resourceBuffs[effect.grantedEffect.id]
 					if buff then
 						local stats = calcLib.buildSkillInstanceStats(effect, effect.grantedEffect)
-						local threshold = stats[buff.threshold] or 0
-						local duration = (stats[buff.duration] or 0) / 1000
-						local cost = skill == mainSkill and (output[buff.resource .. "PerSecondCost"] or 0) * activity or 0
-						local window = m_min(duration, ctx.seconds)
-						local paidByShield = buff.resource == "Mana" and env.player.modDB:Flag(nil, "EnergyShieldProtectsMana")
-						-- With Eldritch Battery the displayed mana cost may be paid
-						-- with energy shield rather than mana; ask instead.
-						local sustain = threshold > 0 and cost * window >= threshold and not paidByShield
-						if skill ~= mainSkill or cost > 0 then
-							local assumption = policy.Scenario("Keep using the supported skill and paying its cost.")
-							if skill == mainSkill then
-								assumption.spending = { resource = buff.resource, amount = cost * window,
-									threshold = threshold, window = window, paidByShield = paidByShield }
+						local threshold, duration = stats[buff.threshold] or 0, (stats[buff.duration] or 0) / 1000
+						local perSecond, resource, reason = 0, buff.resource:lower(), "Enabled skill: " .. name .. ", supported by " .. buff.name .. "."
+						if skill == mainSkill then perSecond = (output[buff.resource .. "PerSecondCost"] or 0) * activity
+						elseif use.output and use.kind == "linked" then perSecond = use.output[buff.resource .. "PerSecondCost"] or 0
+						elseif use.rate > 0 then
+							local probe = ctx.probeSkill(skill)
+							perSecond = (probe and probe.player.output[buff.resource .. "Cost"] or 0) * use.rate
+						end
+						-- https://poedb.tw/us/Eldritch_Battery
+						if buff.resource == "Mana" and env.player.modDB:Flag(nil, "EnergyShieldProtectsMana") then
+							ctx.decline(buff.var, "Eldritch Battery pays with Energy Shield first", "PoB has no source that this counts as Mana spent.", reason)
+						elseif threshold > 0 and perSecond > 0 then
+							-- Spending adds up until it reaches the threshold, so you gain the buff
+							-- again every threshold / spending seconds.
+							-- https://poedb.tw/us/Arcane_Surge_Support  https://poedb.tw/us/Lifetap_Support
+							local share = m_min(1, duration * perSecond / threshold)
+							local data = { rate = perSecond, duration = duration, share = share * 100, limit = threshold }
+							reason = reason .. string.format("\n%s spends about %.0f %s per second. The buff needs %.0f and lasts %.0fs.", name, perSecond, resource, threshold, duration)
+							if share >= 0.5 then
+								local assumption = policy.Scenario("You keep using " .. name .. ".")
+								assumption.uptime = share
+								ctx.propose({ var = buff.var, reason = reason, label = buff.name .. " from using " .. name, assumption = assumption,
+									about = { on = "you spend enough " .. resource .. " on " .. name, share = share * 100, data = data } })
 							else
-								assumption.calculation = { resource = buff.resource, threshold = threshold, skill = name }
+								ctx.decline(buff.var, "you spend too little " .. resource .. " on " .. name,
+									string.format("You would have it about %.0f%% of the time.", share * 100), reason, { share = share * 100, data = data })
 							end
-							ctx.propose({ var = buff.var, reason = "Enabled skill: " .. name .. ", supported by " .. buff.name
-								.. ".\nRequires spending " .. threshold .. " " .. buff.resource:lower() .. " on that skill."
-								.. (sustain and "\nYour main skill reaches this in time." or "\nInclude only if you keep the buff up."), review = not sustain,
-								label = sustain and (buff.name .. " from using " .. name)
-									or ("Do you use " .. name .. " enough to maintain " .. buff.name .. "?"), assumption = assumption })
+						elseif skill ~= mainSkill then
+							ctx.decline(buff.var, "you don't use " .. name .. " all the time", "Only while you also use " .. name .. ".", reason, { only = name })
 						end
 					end
 				end
 			end
 			for _, effect in ipairs(skill.effectList) do
-				local question = support.skillQuestions[effect.grantedEffect.name]
 				if effect.grantedEffect.name == "Feeding Frenzy" and skill.minion then
 					-- https://poedb.tw/us/Feeding_Frenzy_Support
 					local stats, probe = calcLib.buildSkillInstanceStats(effect, effect.grantedEffect), ctx.probeSkill(skill)
@@ -1149,21 +1308,19 @@ local function proposeAuxiliarySkills(ctx)
 					local hits = probe and probe.minion and policy.RawHitRate(probe.minion.output) * m_max(1, probe.player.output.ActiveMinionLimit or 1) or 0
 					local assumption = policy.Refresh(ctx.settings, hits * chance / 100, (stats.puppet_master_base_duration_ms or 0) / 1000, ctx.seconds)
 					assumption.uptime = 1 - math.exp(-assumption.expected)
-					ctx.propose({ var = question.var, review = not assumption.automatic, label = "Feeding Frenzy from " .. name, assumption = assumption,
+					ctx.propose({ var = "feedingFrenzyFeedingFrenzyActive", review = not assumption.automatic, label = "Feeding Frenzy from " .. name, assumption = assumption,
 						reason = string.format("%s, supported by Feeding Frenzy.\n%.1f hits per second, %g%% chance per hit.\nActive about %.0f%% of the time.",
 							name, hits, chance, assumption.uptime * 100) })
-				elseif question and (not question.mapping or ctx.mapping) then
-					ctx.propose({ var = question.var, reason = "Enabled skill: " .. name .. ", supported by " .. effect.grantedEffect.name .. ".",
-						review = true,
-							label = question.question })
 				end
 				if effect.grantedEffect.name == "Elemental Army" and skill.minion then
 					local probe = ctx.probeSkill(skill)
 					local element = probe and probe.minion and exposureType(probe.minion.output)
 					if element then
+						-- Every hit applies it. https://poedb.tw/us/Elemental_Army_Support
+						local hits = policy.RawHitRate(probe.minion.output) * m_max(1, probe.player.output.ActiveMinionLimit or 1)
 						ctx.propose({ var = "elementalArmyExposureType", reason = "Enabled minion skill: " .. name
-							.. ", supported by Elemental Army. Its minion mostly deals " .. element:lower() .. " damage.", review = true,
-							label = "Use " .. element .. " Exposure from your Elemental Army minion?", value = element })
+							.. ", supported by Elemental Army. Its minion mostly deals " .. element:lower() .. " damage.",
+							label = element .. " Exposure from your Elemental Army minion", value = element, assumption = policy.Refresh(ctx.settings, hits, 4, ctx.seconds) })
 					end
 				end
 			end
@@ -1185,9 +1342,20 @@ local function proposeBurningTarget(ctx)
 			and (skill ~= ctx.mainSkill or ctx.activity > 0) then
 			local probe = ctx.probeSkill(skill)
 			if probe and (probe.player.output.FireDot or 0) > 0 then
-				ctx.propose({ var = "conditionEnemyBurning", review = true,
-					label = "Does " .. effect.name .. " keep this enemy burning?",
-					reason = "Enabled skill: " .. effect.name .. ". Confirm it keeps the enemy burning." })
+				local use = ctx.facts.Use(skill)
+				if use.kind == "main" or use.kind == "linked" then
+					ctx.propose({ var = "conditionEnemyBurning", label = effect.name .. " burns the enemy", reason = "Enabled skill: " .. effect.name .. ".",
+						assumption = policy.Scenario("You keep the enemy in " .. effect.name .. "."), about = { on = effect.name .. " burns it" } })
+				elseif effect.id:match("^RighteousFire") then
+					if advanced.Reaches(ctx, advanced.Radius(ctx, skill)) then
+						ctx.propose({ var = "conditionEnemyBurning", label = effect.name .. " burns the enemy", reason = "Enabled skill: " .. effect.name .. ".",
+							assumption = policy.Scenario("You fight close enough for " .. effect.name .. "."), about = { on = "the enemy is inside your " .. effect.name } })
+					else
+						ctx.decline("conditionEnemyBurning", "your enemy is outside your " .. effect.name)
+					end
+				else
+					ctx.decline("conditionEnemyBurning", "your main skill doesn't burn it", "Only while you also use " .. effect.name .. ".", nil, { only = effect.name })
+				end
 				return
 			end
 		end
@@ -1196,22 +1364,35 @@ end
 
 -- Stage 6: damaging ailments inflicted by the main skill's hits.
 local function proposeMainSkillAilments(ctx)
-	local mainSkill, output, hitRate = ctx.mainSkill, ctx.output, ctx.hitRate
 	for _, ailment in ipairs({ { "Bleed", "Bleeding" }, { "Poison", "Poisoned" }, { "Ignite", "Ignited" } }) do
-		local chance = output[ailment[1] .. "Chance"] or output[ailment[1] .. "ChancePerHit"] or 0
-		if mainSkill.skillFlags.hit and chance > 0
-			and (output[ailment[1] .. "DPS"] or 0) > 0 then
-			local assumption = policy.Refresh(ctx.settings, chance / 100 * hitRate, output[ailment[1] .. "Duration"] or 0, ctx.seconds)
-			local frequent = assumption.automatic
-			ctx.propose({ var = "conditionEnemy" .. ailment[2], reason = "Main skill: " .. mainSkill.activeEffect.grantedEffect.name
+		-- Your main skill, or the skill it works together with that does it most
+		local hitters = { { skill = ctx.mainSkill, output = ctx.output, hits = ctx.hitRate } }
+		for _, hitter in ipairs(grants.Hitters(ctx)) do if hitter.link then t_insert(hitters, hitter) end end
+		local mainSkill, assumption, hitRate, chance
+		for _, hitter in ipairs(hitters) do
+			local out = hitter.output
+			local each = out[ailment[1] .. "Chance"] or out[ailment[1] .. "ChancePerHit"] or 0
+			if hitter.skill.skillFlags.hit and each > 0 and (out[ailment[1] .. "DPS"] or 0) > 0 then
+				local result = policy[each >= 100 and "Kept" or "Refresh"](ctx.settings, each / 100 * hitter.hits, out[ailment[1] .. "Duration"] or 0, ctx.seconds, true)
+				if hitter.link then result.hitRate = hitter.hits end
+				if not assumption or result.automatic and not assumption.automatic
+					or result.automatic == assumption.automatic and result.expected > assumption.expected then
+					mainSkill, assumption, hitRate, chance = hitter.skill, result, hitter.hits, each
+				end
+			end
+		end
+		if mainSkill then
+			local frequent, own, name = assumption.automatic, mainSkill == ctx.mainSkill, mainSkill.activeEffect.grantedEffect.name
+			ctx.propose({ var = "conditionEnemy" .. ailment[2], reason = (own and "Main skill: " or "Skill: ") .. name
 				.. ". Has a " .. string.format("%.1f", chance) .. "% chance to inflict " .. ailment[1]
 				.. ".", review = not frequent,
-				label = frequent and ("Enemy " .. ailment[2]:lower() .. " from your main skill")
-					or ("Do you keep the enemy " .. ailment[2]:lower() .. " during the fight?"), assumption = assumption })
+				label = frequent and ("Enemy " .. ailment[2]:lower() .. " from " .. (own and "your main skill" or name))
+					or ("Do you keep the enemy " .. ailment[2]:lower() .. " during the fight?"), assumption = assumption,
+				about = frequent and not own and { on = name .. (ailment[1] == "Bleed" and " makes the enemy Bleed" or " " .. ailment[1] .. "s the enemy") } or nil })
 			if ctx.selfHit and ailment[1] ~= "Bleed" then
 				proposeRecent(ctx, "condition" .. ailment[2] .. "EnemyRecently", chance / 100 * hitRate,
-					"Main skill: " .. mainSkill.activeEffect.grantedEffect.name .. ". Can inflict " .. ailment[1]:lower() .. ".",
-					"Recently " .. ailment[2]:lower() .. " an enemy with your main skill")
+					(own and "Main skill: " or "Skill: ") .. name .. ". Can inflict " .. ailment[1]:lower() .. ".",
+					"Recently " .. ailment[2]:lower() .. " an enemy with " .. (own and "your main skill" or name))
 			end
 		end
 	end
@@ -1325,8 +1506,8 @@ local function resolveTriggerPolicies(ctx)
 			local matches = ctx.planned and ctx.planned[policyVar] ~= nil or rotationValue(input, policyVar) == value
 			if not isValidChoice(proposal.choices, value) or not matches then
 				local skill = choices.bypassSkills[policyVar]
-				local warning = skill and ("Choose whether to bypass the cooldown of " .. skill .. " in Advanced scan.")
-					or ("Choose a supported value for " .. StripEscapes(optionsByName[policyVar].label):gsub("[?:]$", "") .. " in Advanced scan.")
+				local warning = skill and ("Choose whether to bypass the cooldown of " .. skill .. ".")
+					or ("Choose a supported value for " .. StripEscapes(optionsByName[policyVar].label):gsub("[?:]$", "") .. ".")
 				holdForPolicy(ctx, policyVar, warning,
 					"\nThe saved cast mode is unsupported or changed: " .. policyVar .. ".")
 			end
@@ -1354,7 +1535,7 @@ local function buildReport(ctx)
 			local current = build.configTab.input[option.var]
 			t_insert(report, {
 				var = option.var, label = StripEscapes(option.label), section = sectionsByName[option.var],
-				unresolved = true, derived = true, selected = false, current = current, value = nil,
+				unresolved = true, derived = true, sources = ctx.derivedFrom[option.var], selected = false, current = current, value = nil,
 				status = "Calculated by PoB", assessment = assessment, settings = settings,
 				reason = derived[option.var] .. (current == true
 					and "\nThe checkbox is currently enabled but not needed; turn it off." or "\nNo checkbox is needed."),
@@ -1373,7 +1554,7 @@ local function buildReport(ctx)
 				numeric.current, numeric.useDefault = current, false
 				numeric.status = "Positive amount needs your input"
 				numeric.reason = numeric.reason .. (uncertain.sampleDerived[option.var]
-					and "\nEnter the observed amount or add a kill in Hit samples." or "\nEnter the amount you maintain.")
+					and "\nEnter the amount you saw." or "\nEnter the amount you maintain.")
 				t_insert(suggestions, numeric); t_insert(report, numeric)
 			else
 				local status = assessment.needsObservedValue and "Positive amount needs your input"
@@ -1477,7 +1658,7 @@ end
 -- ============================================================================
 -- Selection state: Preview, Toggle, Choose, Apply and the one-click setup
 -- ============================================================================
--- Entry flags. Detect sets the first group; Preview, Choose/ChooseNumber and
+-- Entry flags. Detect sets the first group; Preview, Choose and
 -- the guided editor (ConfigAutoRulesBuild.Guided) maintain the rest. Readers
 -- are the selection functions below, the setting checks and the popups.
 --   selected        Apply writes this entry. Toggle keeps the closure over
@@ -1488,7 +1669,7 @@ end
 --   derived         PoB applies the state itself; a manual checkbox is redundant.
 --   numeric         Guided numeric entry; needs a confirmed value before it counts.
 --   choices         Possible values {val, label}; the user must pick one.
---   choiceConfirmed A choice or number has been confirmed (Choose, ChooseNumber,
+--   choiceConfirmed A choice or number has been confirmed (Choose,
 --                   the one-click setup) and survives a Preview when still valid.
 --   useDefault      Apply clears the input (DEFAULT proposal) so PoB's native
 --                   default applies; the placeholder is cleared with it.
@@ -1657,7 +1838,6 @@ function M.Preview(suggestions)
 	for _, entry in ipairs(fresh) do t_insert(suggestions, byVar[entry.var]) end
 	for i, entry in ipairs(report) do if byVar[entry.var] then report[i] = byVar[entry.var] end end
 	state.report, state.signature, state.previewing = report, signature, false
-	if state.onChange then state.onChange(report) end
 	return M.Preview(suggestions) or report
 end
 
@@ -1802,17 +1982,13 @@ function M.Choose(suggestions, entry, value)
 	return false
 end
 
-function M.ChooseNumber(suggestions, entry, value, configTab)
-	if not entry.numeric or not guided.Set(entry, value, configTab) then return false end
-	M.Preview(suggestions)
-	return entry.choiceConfirmed == true and entry.selected == true
-end
-
 -- One-click setup: a generated fight starts from PoB's native defaults and
 -- adds the settings the scan can justify without asking.
 local savedQuest = { bandit = true, pantheonMajorGod = true, pantheonMinorGod = true }
 -- How PoB calculates, not something that happens in the fight
 local keptChoices = { resistancePenalty = true, DisableEHPGainOnBlock = true }
+-- Calculated with the scan itself, but still worth a card
+local shownStructural = { bloodSandStance = true, projectileDistance = true, meleeDistance = true }
 local partialEnemyLife = { "conditionEnemyLowLife", "conditionEnemyFullLife" }
 local setupOptions
 local function startingSetup(base, settings)
@@ -1906,15 +2082,13 @@ end
 local function markerEvidence(entry)
 	if (entry.unresolved and not entry.derived) or entry.numeric then return end
 	if entry.assumption and entry.assumption.rule == "incoming-chance" then return end
-	if entry.derived or entry.reason:match("^PoB derives the enemy") then
-		local source = entry.reason:match("\nSource: ([^\n]+)")
-		return source and ("This comes from " .. source .. ".")
+	if entry.derived then
+		return entry.sources and ("This comes from " .. entry.sources .. ".")
 			or entry.var:find("Enemy", 1, true) and "PoB already puts this on the enemy because of your build."
 			or "PoB already counts this because of your build."
 	end
+	if entry.about and entry.about.evidence then return entry.about.evidence end
 	local first = entry.reason:match("^[^\n]*")
-	local skill = first:match("^Main skill: (.-)%. Calculated")
-	if skill then return "Your main skill is " .. skill .. "." end
 	local damageSource, amount = entry.reason:match("Main damage source: (.-)%. PoB estimates ([%d%.]+%% %a+)")
 	if damageSource then return "From " .. damageSource .. " hits: about " .. amount .. " on this enemy." end
 	if entry.assumption and entry.assumption.chargeCount then
@@ -1924,7 +2098,6 @@ local function markerEvidence(entry)
 	return first
 end
 
-M.Evidence = markerEvidence
 
 local function withoutQuestions(text)
 	return (text:gsub("\n[^\n]*%?%f[\n%z]", ""):gsub("\nConfirm [^\n]*", ""))
@@ -1987,6 +2160,7 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 	config:BuildModList()
 	-- The question of the scan, when it fits on a card
 	local function asked(entry)
+		if entry.about and (entry.about.ask or entry.about.off) then return entry.about.ask end
 		local label = StripEscapes(entry.label or "")
 		return entry.review and label:match("%?$") and #label <= 60 and label or nil
 	end
@@ -2003,7 +2177,7 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 		local var = entry.var
 		local kept = profiles.KeepsSetting(var, settings) and (base.input[var] ~= nil or base.placeholder[var] ~= nil)
 		local changed = base.input[var] ~= draft.input[var] and base.input[var] ~= nil
-		-- Optional rotation choices and observed counts stay in Advanced scan.
+		-- Optional rotation choices and observed counts stay out of the summary.
 		-- Include a skipped setting when it changed, or has a concrete source.
 		local skipped = entry.review and not (entry.choices or entry.numeric or shrines.controlled[var] or entry.requires)
 		if kept or applied[var] or skipped or changed or entry.derived and (derivedConditions[var] or enemyConditions[var] or derivedEnemyConditions[var]) then
@@ -2029,11 +2203,11 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 					explanation = (evidence or entry.reason:match("^[^\n]*")) .. plainText.MeasuredReason(entry)
 				end
 			end
-			if var == "buffElusive" and not kept and (skipped or applied[var]) and not entry.policyWarning then
-				explanation = entry.reason
+			if applied[var] and entry.about and entry.about.onMore and not entry.policyWarning then
+				explanation = entry.reason .. "\n" .. entry.about.onMore
 			end
-			if not applied[var] and entry.assumption and entry.assumption.calculation and entry.assumption.calculation.monsterHits then
-				explanation = (evidence or "") .. "\n" .. entry.reason:match("[^\n]*$")
+			if not applied[var] and entry.about and entry.about.off then
+				explanation = (evidence and evidence .. "\n" or "") .. (entry.about.offMore or entry.about.off:gsub("^%l", string.upper) .. ".")
 			end
 			-- A question makes no sense once the effect counts
 			if applied[var] then explanation = withoutQuestions(explanation) end
@@ -2047,7 +2221,7 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 				and { expected = rate.expected, seconds = rate.window, threshold = rate.threshold }
 			t_insert(summary, { var = var, label = StripEscapes(option.label):gsub("[?:]$", ""),
 				value = M.SetupValueLabel(var, draft.input, draft.placeholder), status = status, reason = explanation,
-				assumed = rate and (rate.rule == "combat-scenario" or rate.rule == "skill-use"), answer = rate and rate.answer, question = asked(entry),
+				assumed = rate and (rate.rule == "combat-scenario" or rate.rule == "skill-use"), question = asked(entry), about = entry.about,
 				events = events, calculation = rate and (rate.calculation or rate.spending), ask = rate and settings.askAllAssumptions,
 				missing = entry.status == "No source detected" })
 		end
@@ -2056,8 +2230,8 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 		local option = optionsByName[var]
 		if (option.type == "check" or option.type == "count" or option.type == "countAllowZero"
 			or option.type == "list" and (entry.review or applied[var]) and not entry.choices) and not kept and not savedQuest[var]
-			and (uncertain.limited[var] or not structural[var]) then
-			local proposed, manual = entry.review and entry.value, base.input[var]
+			and (uncertain.limited[var] or not structural[var] or shownStructural[var]) then
+			local proposed, manual = (entry.review or applied[var] and option.type == "list") and entry.value, base.input[var]
 			if entry.numeric or entry.review and uncertain.limited[var] then
 				-- A number only you know: measure the one you had, or else the maximum
 				local _, maximum = guided.Bounds(entry, build)
@@ -2070,7 +2244,7 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 			if on == nil or on == false or on == 0 then on = option.type == "check" or 1 end
 			local missing = entry.status == "No source detected"
 			if applied[var] or entry.review and proposed and proposed ~= 0 or missing then
-				summary.checked[var] = { on = on, missing = missing, answer = entry.assumption and entry.assumption.answer, question = asked(entry), manual = manual and manual ~= 0, requires = entry.requires,
+				summary.checked[var] = { on = on, missing = missing, question = asked(entry), about = entry.about, manual = manual and manual ~= 0, requires = entry.requires,
 					choice = entry.choices ~= nil, reason = not missing and ((applied[var] or draft.input[var] == true) and withoutQuestions(entry.reason) or entry.reason) or nil }
 			end
 		end
@@ -2079,10 +2253,11 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 		local family = budget and budget.group:match("^shrine:(%a+)$")
 		if family and not kept then summary.checked[var] = { on = true, manual = base.input[var], reason = entry.reason, random = family } end
 	end
-	for var in pairs(near) do summary.checked[var] = { on = 1, reason = "The boss is the one enemy near you." } end
+	for var in pairs(near) do summary.checked[var] = { on = 1, reason = "The boss is the one enemy near you.", about = { on = "the boss is the one enemy near you" } } end
 	for _, var in ipairs(partialEnemyLife) do
 		-- Losing damage in that part of the fight is not something you miss
-		summary.checked[var] = { on = true, manual = base.input[var], choice = not base.input[var], reason = "Only true for part of the fight. Turn it on to see your damage at that moment." }
+		summary.checked[var] = { on = true, manual = base.input[var], choice = not base.input[var], reason = "Only true for part of the fight. Turn it on to see your damage at that moment.",
+			about = { off = "it is only true for part of the fight", offMore = "Turn it on to see your damage at that moment." } }
 	end
 	-- Never drop a setting of yours in silence. The scan skips those that do nothing
 	-- for your main skill, but they can still matter to another skill in Full DPS.
@@ -2103,7 +2278,7 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 				local before = plainText.ValueLabel(var, option, yours)
 				if yours ~= ours then summary.was[var] = before end
 				local entry = found[var] or { unresolved = true }
-				summary.checked[var] = summary.checked[var] or { on = yours or ours, manual = true, missing = entry.unresolved, requires = entry.requires,
+				summary.checked[var] = not shownStructural[var] and summary.checked[var] or { on = yours or ours, manual = true, missing = entry.unresolved, requires = entry.requires,
 					reason = not entry.unresolved and entry.reason or nil,
 					changed = option.type ~= "check" and { before = before, now = ours ~= nil and plainText.ValueLabel(var, option, ours) or nil,
 						amount = tonumber(ours) } or nil }
@@ -2131,7 +2306,9 @@ function M.CalculatedEffect(build, var)
 	local env = build.calcsTab.mainEnv
 	local actor = env and (derivedConditions[var] and env.player or env.enemy)
 	if condition and actor and actor.modDB:GetCondition(condition) then
-		local text = "PoB already counts this because of your build, even with its box off." .. conditionReason(actor, condition, build)
+		local text = "PoB already counts this because of your build, even with its box off."
+		local sources = conditionSources(actor, condition, build)
+		if sources then text = text .. "\nSource: " .. sources end
 		for _, source in ipairs(actor.modDB:Tabulate("FLAG", nil, "Condition:" .. condition)) do
 			for _, tag in ipairs(source.mod) do
 				if tag.type == "Condition" and tag.var == "KilledRecently" and not tag.neg then

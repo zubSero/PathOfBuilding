@@ -32,7 +32,7 @@ local prose = {
 	incomingChance = "Chance %.1f%%; needs %g%% and %g incoming hits.",
 	incomingScenario = "PoB assumes the enemy (%s) hits you %g times per second%s.",
 	calculationModes = {
-		condition = "Uses your Combat model profile.",
+		condition = "Uses your fight settings.",
 		explanation = "PoB uses the average here, not a peak or a lucky case.",
 	},
 	calculationOverrides = {
@@ -53,11 +53,11 @@ local prose = {
 	},
 	distance = {
 		condition = "Uses your %s distance profile.",
-		explanation = "PoB assumes this distance to the enemy. You can change it in the combat model of Advanced scan.",
+		explanation = "PoB assumes this distance to the enemy. You can change it in Fight settings.",
 	},
 	hoaOverkill = {
 		condition = "Needs Herald of Ash.",
-		explanation = "Zero without kills, or use Hit samples.",
+		explanation = "Zero without kills.",
 	},
 	multiplierHallowingFlameStacksRemovedByAlly = {
 		condition = "Solo with no allied attackers.",
@@ -80,7 +80,7 @@ local prose = {
 		zero = "No Cruelty skill can hit now.",
 	},
 	importedChoice = "Import your character for this choice.",
-	stunRecently = "Use Hit samples for your Stun chance.",
+	stunRecently = "PoB needs the Stun threshold of the enemy for this.",
 	blockRecently = "PoB needs at least %g%% %s block and about %g blocks in %g seconds. Average fights use %g%% attacks.",
 	suppressedRecently = "PoB needs at least %g%% spell suppression and about %g suppressed hits. Average fights use %g%% spells.",
 	charges = "How many charges do you keep?",
@@ -200,11 +200,12 @@ function Preferences.SaveNode(values)
 	for key, value in pairs(saved) do node.attrib[key] = tostring(value) end
 	return node
 end
+Preferences.normalRefresh = 3
 Preferences.presets = {
 	{ label = "Careful", values = { blockThreshold = 75, suppressionThreshold = 75, expectedEventThreshold = 5, incomingEventThreshold = 2,
 		effectRefreshThreshold = 5 } },
 	{ label = "Normal", values = { blockThreshold = 50, suppressionThreshold = 50, expectedEventThreshold = 3, incomingEventThreshold = 1,
-		effectRefreshThreshold = 3 } },
+		effectRefreshThreshold = Preferences.normalRefresh } },
 	{ label = "Optimistic", values = { blockThreshold = 25, suppressionThreshold = 25, expectedEventThreshold = 1, incomingEventThreshold = 0,
 		effectRefreshThreshold = 1 } },
 }
@@ -405,10 +406,12 @@ end
 
 -- Every monster in a pack is a new target, so an effect from your hits only helps the
 -- later hits on the same monster. Returns the share of those hits that benefit.
-function Policy.MonsterShare(pace, rate)
-	if not pace.volleyTime or pace.speed <= 0 then return 1 end
-	local hits = m_max(1, pace.volleyTime * pace.speed)
-	local chance = m_min(1, rate / pace.speed)
+-- `speed` is the hit rate of the skill that applies it, when that is not your main skill.
+function Policy.MonsterShare(pace, rate, speed)
+	speed = speed or pace.speed
+	if not pace.volleyTime or speed <= 0 then return 1 end
+	local hits = m_max(1, pace.volleyTime * speed)
+	local chance = m_min(1, rate / speed)
 	if chance <= 0 then return 0, hits end
 	return 1 - (1 - (1 - chance) ^ hits) / (chance * hits), hits
 end
@@ -508,9 +511,28 @@ function Policy.Intensity(rate, loss, cap, pace)
 	return average, lost
 end
 
+-- How much of the time an effect is up, from 0 to 1, when `rate` applications per
+-- second arrive at random moments. An effect that you cannot gain again while it is
+-- active, such as Elusive, starts over only after it ends: pass `once`.
+function Policy.Share(rate, duration, once)
+	if (rate or 0) <= 0 or (duration or 0) <= 0 then return 0 end
+	if duration == math.huge then return 1 end
+	if once then return duration / (duration + 1 / rate) end
+	return 1 - math.exp(-rate * duration)
+end
+
 function Policy.Refresh(settings, rate, duration, seconds)
 	local result = Policy.Rate(settings, rate, m_min(duration or 0, seconds or math.huge), settings.effectRefreshThreshold)
 	result.effectRefresh = true
+	return result
+end
+
+-- An effect that is up at least 80% of the time also counts, unless you asked for a
+-- careful estimate. With a 100% chance every hit renews it, so luck plays no part.
+function Policy.Kept(settings, rate, duration, seconds, certain)
+	local result = Policy.Refresh(settings, rate, duration, seconds)
+	result.uptime = certain and m_min(1, rate * duration) or Policy.Share(rate, duration)
+	result.automatic = result.automatic or result.uptime >= 0.8 and settings.effectRefreshThreshold <= Preferences.normalRefresh
 	return result
 end
 
@@ -735,13 +757,6 @@ end
 function M.OwnDamage(main)
 	return skillEnabled(main) and not main.minion and not main.skillFlags.totem and not main.skillFlags.trap and not main.skillFlags.mine
 end
--- Do you stand still while you attack? A travelling skill moves you, and with minions,
--- totems, traps or mines you are free to walk.
-function M.StandsStill(context)
-	local main, out = context.mainSkill, context.env.player.output
-	return M.IsDirect(main) and not main.minion and not main.skillTypes[SkillType.CreatesMinion] and not main.skillTypes[SkillType.Movement] and not main.skillTypes[SkillType.Travel]
-		and not main.skillTypes[SkillType.Instant] and not context.env.player.modDB:GetCondition("Moving") and (out.Time or 0) > 0
-end
 -- Flasks activated in the Items tab, in slot order. An equipped inactive flask
 -- is never activated by a scan.
 function M.ActiveFlasks(env, lifeOnly)
@@ -953,6 +968,67 @@ function M.Facts(context)
 	function facts.PersonalKills()
 		return Policy.KillRate(context, "player") > 0 and M.IsDirect(context.mainSkill) and Policy.MainKillActor(context.env) == "player"
 	end
+	-- How you use a skill next to your main skill, and how often per second.
+	--  main      the skill you attack with
+	--  linked    it triggers your main skill, or your main skill triggers it; `hits` is its hit rate
+	--  triggered another skill of yours triggers it; `only` is that skill when PoB knows it
+	--  aura      it reserves, so it is always on
+	--  support   buff, guard, curse, Mark, warcry, banner or offering: you keep using it.
+	--            Not a Vaal skill, because that needs Souls. https://poedb.tw/us/Vaal_Haste
+	--  movement  a travel skill; in maps you use it on the way to the next pack
+	--  other     only while you also use it; PoB can't know that
+	local supportTypes = { "Guard", "Warcry", "Banner", "Offering", "AppliesCurse", "Mark", "Buff" }
+	function facts.Use(skill)
+		cached.uses = cached.uses or { }
+		if cached.uses[skill] then return cached.uses[skill] end
+		local use = { kind = "other", rate = 0, only = skill.activeEffect.grantedEffect.name }
+		cached.uses[skill] = use
+		local env, main, types, pace = context.env, context.mainSkill, skill.skillTypes, context.pace
+		local function triggers(source, data) return data.triggerSourceUUID ~= nil and cacheSkillUUID(source, env) == data.triggerSourceUUID end
+		local function linked(link)
+			local probe = facts.Probe(skill)
+			local out = probe and probe.player.output
+			use.kind, use.only, use.link, use.output = "linked", nil, link, out
+			use.hits = out and Policy.RawHitRate(out) * Policy.Activity(context, context.env.player.output) or 0
+			use.rate = use.hits
+		end
+		if skill == main then
+			use.kind, use.only, use.output = "main", nil, env.player.output
+			use.rate, use.hits = M.UseRate(context, skill, use.output), Policy.HitRate(context, use.output)
+		elseif triggers(skill, main.skillData) then linked("It triggers your main skill.")
+		elseif M.IsTriggered(skill) then
+			local probe = facts.Probe(skill)
+			local data = probe and probe.player.mainSkill.skillData or { }
+			if triggers(main, data) then linked("Your main skill triggers it.")
+			else
+				use.kind, use.only = "triggered", nil
+				for _, source in ipairs(facts.Active()) do
+					if triggers(source, data) then use.only = source.activeEffect.grantedEffect.name break end
+				end
+			end
+		elseif types[SkillType.HasReservation] and not types[SkillType.Banner] and not skill.skillFlags.mine then use.kind, use.only = "aura", nil
+		elseif M.IsDirect(skill) and (types[SkillType.Movement] or types[SkillType.Travel] or types[SkillType.Blink]) then
+			use.kind = "movement"
+			local cycle = (pace.killTime or 0) + (pace.travel or 0)
+			if context.mapping and cycle > 0 then
+				if pace.mover and pace.mover.name == use.only then use.rate = math.ceil(pace.distance / pace.mover.range) / cycle
+				elseif pace.blink and pace.blink.name == use.only then use.rate = pace.blink.uses / cycle end
+			end
+		elseif M.IsDirect(skill) then
+			for _, name in ipairs(supportTypes) do
+				if types[SkillType[name]] and not types[SkillType.Vaal] then use.kind = "support" break end
+			end
+			if use.kind == "support" then
+				use.only = nil
+				local probe = facts.Probe(skill)
+				use.output = probe and probe.player.output
+				-- As often as it is ready, but no sooner than it runs out
+				local interval = use.output and m_max(use.output.Cooldown or 0, use.output.Duration or 0) or 0
+				if interval > 0 then use.interval, use.rate = interval, 1 / interval end
+			end
+		end
+		return use
+	end
 	function facts.Taunt()
 		if cached.taunt ~= nil then return cached.taunt or nil end
 		local out, rate, chanceTotal, reasons, review, warcry = facts.env.player.output, 0, 0, { }, false
@@ -985,6 +1061,26 @@ function M.Facts(context)
 		local out = facts.env.player.output
 		local rate = M.AilmentRate(facts.env, out, Policy.HitRate(context, out), name)
 		if rate > 0 then return { rate = rate, reason = "Your hits apply " .. name .. "." } end
+	end
+	-- Bleeding on yourself from the attacks that hit you: how often, how long and the source
+	-- PoeDb does not say whether a hit that you block counts. This assumes that it does.
+	-- https://poedb.tw/us/The_Red_Trail
+	function facts.SelfBleed()
+		if cached.selfBleed ~= nil then return cached.selfBleed or nil end
+		cached.selfBleed = false
+		local db, out = context.env.player.modDB, context.combatEnv.player.output
+		if db:Flag(nil, "BleedImmune") then return end
+		local chance, sources = 0, { }
+		for _, line in ipairs(facts.Lines()) do
+			local percent = tonumber(line.text:match("^([%d%.]+)%% chance to be inflicted with bleeding when hit by an attack$"))
+			if percent then chance = chance + percent; t_insert(sources, line.source) end
+		end
+		local rate = facts.Incoming().attack * m_min(100, chance) / 100 * (1 - m_min(100, out.BleedAvoidChance or 0) / 100)
+		if rate > 0 then
+			cached.selfBleed = { rate = rate, duration = data.misc.BleedDurationBase * calcLib.mod(db, nil, "SelfBleedDuration", "SelfAilmentDuration"),
+				reason = t_concat(sources, "\n") }
+		end
+		return cached.selfBleed or nil
 	end
 	function facts.Incoming()
 		if cached.incoming then return cached.incoming end
@@ -1050,19 +1146,24 @@ function M.Registry()
 		local facts = context.facts or M.Facts(context)
 		for _, definition in ipairs(registry.definitions) do
 			local result = definition.evaluate(facts)
-			if result then
+			local function suggest(var, reason, review, label, value, requires, assumption, choices, activation)
+				return context.suggest(var, reason, review, label, value, requires, assumption, choices, activation, result.about)
+			end
+			if result and result.off then
+				context.decline(definition.var, result.off, result.offMore, result.reason, result.about)
+			elseif result then
 				local review = definition.kind ~= "automatic" and not result.known or not not result.review
 				local label, value, assumption = result.label or StripEscapes(context.options[definition.var].label), result.value, result.assumption
 				if definition.model == "setting" then
-					context.suggest(definition.var, result.reason, review, label, result.value, result.requires, assumption)
+					suggest(definition.var, result.reason, review, label, result.value, result.requires, assumption)
 				elseif definition.model == "state" and type(result.value) == "boolean" then
-					context.suggest(definition.var, result.reason, review, label, result.value, result.requires, assumption, nil, result.activation)
+					suggest(definition.var, result.reason, review, label, result.value, result.requires, assumption, nil, result.activation)
 				elseif definition.model == "decision" or definition.model == "state" then
 					local choices = result.choices or { }
-					if #choices > 0 then context.suggest(definition.var, result.reason, true, "Choose " .. label:gsub(":$", ""), choices[1].val,
+					if #choices > 0 then suggest(definition.var, result.reason, true, "Choose " .. label:gsub(":$", ""), choices[1].val,
 						result.requires, result.assumption, choices) end
 				elseif definition.model == "default" then
-					context.suggest(definition.var, result.reason, review, label, context.defaultValue, result.requires, assumption)
+					suggest(definition.var, result.reason, review, label, context.defaultValue, result.requires, assumption)
 				elseif definition.model == "stack" or definition.model == "amount" then
 					local amount = definition.model == "stack" and M.StackCount(facts.seconds, result) or result.amount
 					if amount and amount >= 0 and amount < math.huge then
@@ -1072,7 +1173,7 @@ function M.Registry()
 							assumption = assumption or Policy.Scenario("Starts at zero; confirm the window.")
 							assumption.automatic = not review
 							local before = context.found and context.found[definition.var]
-							context.suggest(definition.var, result.reason, review, label:gsub(":$", "") .. ": " .. value, value, result.requires,
+							suggest(definition.var, result.reason, review, label:gsub(":$", "") .. ": " .. value, value, result.requires,
 								assumption, nil, result.activation)
 							-- A dependent proposal is retargeted only once this one is
 							-- actually accepted; a filtered or superseded suggestion
@@ -1100,7 +1201,7 @@ function M.Registry()
 								.. " Rounded down."
 						else review = review or not assumption.automatic end
 						assumption.automatic = not review
-						context.suggest(definition.var, result.reason, review, label, value, result.requires, assumption)
+						suggest(definition.var, result.reason, review, label, value, result.requires, assumption)
 					end
 				elseif definition.model == "elapsed" then
 					local elapsed, duration = result.elapsed or facts.seconds, result.duration or 0
@@ -1111,7 +1212,7 @@ function M.Registry()
 							label = label:gsub(":$", "") .. ": " .. value
 							assumption = result.assumption or Policy.Scenario("Confirm one uninterrupted window of " .. duration
 								.. "s.")
-							context.suggest(definition.var, result.reason, review, label, value, result.requires, assumption)
+							suggest(definition.var, result.reason, review, label, value, result.requires, assumption)
 						end
 					end
 				elseif definition.model == "choice" then
@@ -1119,11 +1220,11 @@ function M.Registry()
 					for _, option in ipairs(context.options[definition.var].list) do
 						if not result.allowed or result.allowed[option.val] then t_insert(choices, { val = option.val, label = option.label }) end
 					end
-					if #choices > 0 then context.suggest(definition.var, result.reason, true, "Choose " .. label:gsub(":$", ""), choices[1].val,
+					if #choices > 0 then suggest(definition.var, result.reason, true, "Choose " .. label:gsub(":$", ""), choices[1].val,
 						result.requires, assumption, choices) end
 				else
 					assert(value == nil or type(value) == "boolean", "Boolean auto-config rule returned a non-boolean: " .. definition.var)
-					context.suggest(definition.var, result.reason, review, label, value, result.requires, assumption)
+					suggest(definition.var, result.reason, review, label, value, result.requires, assumption)
 				end
 			end
 		end
@@ -1151,12 +1252,12 @@ function Profiles.KeepsSetting(var, settings)
 	return settings.calculationProfile == "KEEP"
 end
 function Profiles.GetStatus(var, settings)
-	if Profiles.KeepsSetting(var, settings) then return "Kept by combat model" end
-	if not Profiles.geometry[var] then return "Matches combat model" end
+	if Profiles.KeepsSetting(var, settings) then return "Kept by your fight settings" end
+	if not Profiles.geometry[var] then return "Matches your fight settings" end
 end
 local function define(var, mode, condition, text, evaluate)
 	Profiles.structural[var] = true
-	defineProfile(Profiles, var, mode, condition, "Confirm this combat model profile.", text, evaluate)
+	defineProfile(Profiles, var, mode, condition, "Check your fight settings.", text, evaluate)
 end
 local averages = { ailmentMode = "AVERAGE", physMode = "AVERAGE", lifeRegenMode = "AVERAGE", resourceGainMode = "AVERAGE",
 	EHPUnluckyWorstOf = 1, armourCalculationMode = "AVERAGE", warcryMode = "AVERAGE", pactMode = "AVERAGE",
@@ -1233,7 +1334,8 @@ for _, entry in ipairs({ { "meleeDistance", "meleeDistanceMetres", "melee" }, { 
 		if math.abs(units - math.floor(units + 0.5)) > 1e-7 then return end
 		return { amount = units, allowZero = true, label = StripEscapes(facts.context.options[var].label) .. " (" .. distance .. " metres)",
 			reason = "PoB assumes a distance of " .. distance .. " metres for your main " .. kind .. " skill.",
-				assumption = { automatic = false, description = "Uses your positioning profile." } }
+				assumption = { automatic = false, description = "Uses your positioning profile." },
+				about = { on = string.format("PoB assumes you are %g metres away", distance), onMore = "You can change it in Fight settings." } }
 	end)
 end
 
@@ -1305,7 +1407,8 @@ define("heraldOfAgonyVirulenceStack", prose.heraldOfAgonyVirulenceStack.conditio
 	local cap = facts.env.player.modDB:Sum("BASE", nil, "Multiplier:VirulenceStacksMax")
 	if not poison and unknown and cap > 0 then
 		return { amount = 1, review = true, reason = string.format("%s can Poison, but PoB can't tell how often it is triggered.",
-			unknown.activeEffect.grantedEffect.name) }
+			unknown.activeEffect.grantedEffect.name), about = { ask = "How much Virulence do you see in game?",
+				offMore = "PoB has no source for how often " .. unknown.activeEffect.grantedEffect.name .. " is triggered. Click to enter your own number." } }
 	end
 	if not poison or cap <= 0 then return end
 	local slower = 1

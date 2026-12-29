@@ -1,13 +1,12 @@
 -- Path of Building
 --
 -- One-click build setup backed by ordinary, independently saved PoB config sets.
--- This module owns the setup lifecycle and actions, the inline scan
--- markers beside its options, the Details, scan, preference and Other settings
--- popups, and the lifecycle of generated config sets: creation, regeneration
--- when the build changes, and the override layer for values the player edits
--- in a generated set. Depends on
--- ConfigAutoScan, ConfigAutoInventory, ConfigAutoModel, ConfigAutoRulesBuild,
--- ConfigAutoRulesCombat and ConfigOptions; no other ConfigAuto module requires it.
+-- This module owns the setup lifecycle and actions, the check marks beside the
+-- options, the Setup details and Fight settings popups, and the lifecycle of
+-- generated config sets: creation, regeneration when the build changes, and the
+-- override layer for values the player edits in a generated set. Depends on
+-- ConfigAutoScan, ConfigAutoInventory, ConfigAutoModel and ConfigAutoRulesBuild;
+-- no other ConfigAuto module requires it.
 --
 -- Fields this module keeps on the ConfigTab (config):
 --   autoSetupCache     weak-keyed: generated set -> { stamp, hash, baseline, summary, generated, failed }
@@ -26,7 +25,7 @@
 --
 -- Settings on main: showAutoConfigureUI (Options) turns the whole feature off: no
 -- overview, no markers and no work per frame; showAutoConfigureMarkers ("Show
--- scan indicators" in All settings) hides only the markers and stops their automatic check.
+-- check marks" in All settings) hides only the markers and stops their automatic check.
 local t_insert = table.insert
 local t_concat = table.concat
 local m_min = math.min
@@ -35,13 +34,10 @@ local M = { }
 local scanner = require("Modules.ConfigAutoScan")
 local support = require("Modules.ConfigAutoInventory").Support
 local model = require("Modules.ConfigAutoModel")
-local preferences, plainText, policy = model.Preferences, model.Text, model.Policy
+local preferences, plainText = model.Preferences, model.Text
 local optionsByName = model.optionsByName
-local guided = require("Modules.ConfigAutoRulesBuild").Guided
+local effectTooltip = require("Modules.ConfigEffectTooltip")
 local bypassSkills = require("Modules.ConfigAutoRulesBuild").Choices.bypassSkills
-local windows = require("Modules.ConfigAutoRulesCombat").Windows
-local stuns = require("Modules.ConfigAutoRulesCombat").Stuns
-local options = require("Modules.ConfigOptions")
 
 -- Debounce: the active setup regenerates, and a stale marker record is checked
 -- again, once the build has gone this many milliseconds without a rebuild, so a
@@ -63,11 +59,6 @@ function M.Enabled()
 end
 local function markersShown()
 	return M.Enabled() and main.showAutoConfigureMarkers ~= false
-end
-
--- Reason shown for a set value whose requirements the build no longer meets
-function M.InvalidSettingReason(config, varData)
-	return scanner.GetInvalidSettingReason(config, varData)
 end
 
 -- ============================================================================
@@ -99,9 +90,9 @@ end
 -- Markers
 -- ============================================================================
 
--- Adds the inline scan indicator beside a Configuration control: a green check for
--- a value the scan applied, a red cross for a known problem, or an orange question
--- mark (click for details) when the value needs the player's confirmation.
+-- Adds the mark beside a Configuration control: a green check for a value that fits
+-- the build, a red cross for a known problem, or an orange question mark when PoB
+-- can't be sure. The tooltip says why.
 -- Options the scanner does not cover get no indicator. isNativeInvalid is the
 -- ConfigTab check for a set value whose requirements the build no longer meets.
 function M.AddMarker(config, control, varData, isNativeInvalid)
@@ -109,7 +100,7 @@ function M.AddMarker(config, control, varData, isNativeInvalid)
 	local var = varData.var
 	local marker = new("TooltipLabelControl"):TooltipLabelControl({ "LEFT", control, "RIGHT" }, { 4, 0, 12, 12 }, "")
 	-- The plain status is asked for several times while drawing one frame
-	-- (shown, icon, click); ConfigTab:Draw provides markerStatusFrame so it is
+	-- (shown, icon); ConfigTab:Draw provides markerStatusFrame so it is
 	-- computed once per draw pass.
 	marker.GetStatus = function(_, details)
 		if details then return scanner.GetSettingCheck(config, var, isNativeInvalid(), true) end
@@ -140,12 +131,6 @@ function M.AddMarker(config, control, varData, isNativeInvalid)
 		tooltip:AddLine(14, "^7" .. title)
 		tooltip:AddSeparator(5)
 		M.AddWrappedTooltip(tooltip, plainText.Plain(reason), 14, 520)
-		if status == "review" then tooltip:AddLine(14, colorCodes.WARNING .. "Click to review") end
-	end
-	marker.canClick = function() return marker:GetStatus() == "review" end
-	marker.onClick = function()
-		local _, title, reason = marker:GetStatus(true)
-		main:OpenMessagePopup(title, t_concat(M.WrapParagraphs(plainText.Plain(reason), 16, 450), "\n"))
 	end
 	-- Most options are unset and have no status, so that cheap check runs before
 	-- the native control's visibility. IsShown skips the generic anchor check,
@@ -413,6 +398,20 @@ local function scanSetup(config, base, set, activity, settings, reset)
 	return draft, summary, report, applied, set and set.autoOverrides or { }
 end
 
+-- Settings that only you can fill in have no card. Setup details lists them, so
+-- nothing is left out in silence.
+local function openChoices(summary, report)
+	local listed, open = { }, { }
+	for _, row in ipairs(summary) do listed[row.var] = true end
+	for _, entry in ipairs(report or { }) do
+		if entry.review and (entry.choices or entry.numeric) and not listed[entry.var] and support.IsInScope(entry.var) then
+			t_insert(open, { var = entry.var, label = StripEscapes(optionsByName[entry.var].label):gsub("[?:]$", ""), status = "Left out", open = true,
+				reason = plainText.Reason(entry, entry.assessment, optionsByName[entry.var], preferences.Get(main), false), about = entry.about })
+		end
+	end
+	return open
+end
+
 -- Scans the build for the setup and writes it into set (created when nil).
 -- Returns the set and whether its values changed.
 local function regenerate(config, base, set, activity, stamp, reset)
@@ -459,7 +458,7 @@ local function regenerate(config, base, set, activity, stamp, reset)
 		set.input, set.placeholder, set.customModsList = draft.input, draft.placeholder, draft.customModsList
 	end
 	scanner.RecordSettingChecks(config, set, report, applied, settings)
-	cache[set] = { stamp = stamp, summary = summary, baseline = baseline, inspected = setupValues(set) }
+	cache[set] = { stamp = stamp, summary = summary, open = openChoices(summary, report), baseline = baseline, inspected = setupValues(set) }
 	return set, changed
 end
 
@@ -562,9 +561,7 @@ end
 -- one for an active generated set without a record, or with a stale one, once the
 -- build has settled and the Configuration tab has shown the indicators for the same
 -- delay, so loading a build or passing through the tab never scans. A manual set is
--- never scanned here: it costs a build that does not use the feature nothing, its
--- record comes from a scan the player asked for (Advanced scan), and its markers ask
--- for a new one once the build has changed.
+-- never scanned here: it costs a build that does not use the feature nothing.
 -- Detect runs isolated from the real tab, so nothing here changes inputs,
 -- placeholders or the undo history. The scan is spread over frames (scanBudget
 -- milliseconds each); the markers keep the previous record until it finishes, and
@@ -660,11 +657,6 @@ end
 -- Details popup
 -- ============================================================================
 
--- A focused ListControl consumes key events before the dialog sees Escape.
-local function closeListOnEscape(_, key)
-	if key == "ESCAPE" then main:ClosePopup() end
-end
-
 -- A saved setup has no summary. Edits to the enemy or custom modifiers can
 -- also invalidate a previous explanation without changing the build's gear.
 local function inspectSetup(config, set)
@@ -672,14 +664,14 @@ local function inspectSetup(config, set)
 	local values = setupValues(set)
 	if state and state.summary and state.inspected == values then return state end
 	local base = baseFor(config, set)
-	local ok, draft, summary = pcall(scanSetup, config, base, set, set.autoActivity, preferences.ForSetup(config, set))
+	local ok, draft, summary, report = pcall(scanSetup, config, base, set, set.autoActivity, preferences.ForSetup(config, set))
 	if not ok then
 		ConPrintf("Auto-configure could not check this setup: %s", tostring(draft))
 		return
 	end
 	state = state or { baseline = savedBaseline(set) }
 	applyOverrides(draft.input, set.autoOverrides or { })
-	state.summary, state.outdated, state.inspected = summary, not scanner.SameSetupValues(set, draft), values
+	state.summary, state.open, state.outdated, state.inspected = summary, openChoices(summary, report), not scanner.SameSetupValues(set, draft), values
 	if state.outdated then
 		-- A removed item can make a previously generated option disappear
 		-- from the scan entirely. Show what Update would remove as well.
@@ -700,7 +692,7 @@ local function inspectSetup(config, set)
 	return state
 end
 
--- Shows how the scan turned the build into kills, enemy hits and charges.
+-- Shows how the build turns into kills, enemy hits and charges.
 local function paceChart(config, set, summary, y)
 	local pace, charges = require("Modules.ConfigAutoSources").Fight(config, summary), { }
 	for _, row in ipairs(summary) do
@@ -713,53 +705,44 @@ local function paceChart(config, set, summary, y)
 		scanner.SetupValueLabel("enemyIsBoss", set.input, set.placeholder)), width, height
 end
 
--- The same charts in their own window, for screens without room beside the settings.
-function M.OpenPace(config, set, summary)
-	local controls, width, height = { }
-	controls.chart, width, height = paceChart(config, set, summary, 24)
-	controls.close = new("ButtonControl"):ButtonControl({ "TOPLEFT", nil, "TOPLEFT" }, { width - 80, height + 38, 100, 22 }, "Close", function() main:ClosePopup() end)
-	main:OpenPopup(width + 40, height + 74, (set.autoActivity == "maps" and "Mapping" or "Boss fight") .. " calculation", controls, nil, nil, "close")
-end
-
--- Use the name and the short reason from the overview when the effect has a
--- card there.
-local function describeRow(config, row)
-	-- For a skipped setting, the open question says more than its source.
-	local question = row.status == "Left out" and (row.reason .. "\n"):match("([^\n]*%?)\n")
-	row.note = question or row.reason and row.reason:match("^[^\n]*"):gsub("^No source found for this setting%.$", row.label and row.label:find("Charges") and "Nothing in your build gives you these." or "Nothing in your build does this.") or ""
-	row.note = plainText.Plain(row.note)
-	if question then row.note = "PoB can't tell: " .. row.note:gsub("^%u%l", string.lower) end
+-- The name and the short reason of a setting, the same as on its card.
+local function describeRow(config, set, row)
+	local out = row.status == "Left out"
+	row.name = require("Modules.ConfigAutoSources").SettingName(row.label)
 	for _, effect in ipairs(config.setupView.controls.effects.list) do
 		if effect.var == row.var or effect.amountVar == row.var then
 			row.name = effect.title
-			if row.status == "Left out" and not effect.active then
+			if out and not effect.active then
 				row.note = StripEscapes(effect.brief .. " " .. (effect.second or ""))
-			elseif row.status ~= "Left out" and effect.active then
+				return
+			elseif not out and effect.active then
 				row.note = StripEscapes(effect.first)
+				return
 			end
-			return
 		end
 	end
-	-- The name of a source does not say why the setting is left out
-	if row.status == "Left out" and not question and row.reason then
-		if row.reason:find("A monster only takes", 1, true) then
-			row.note = "Monsters die before it helps. " .. row.note
-		elseif row.reason:find("PoB needs", 1, true) then
-			row.note = "It happens too rarely to count on. " .. row.note
-		elseif row.reason:match("^%a[%a ]*%d*: ") then
-			row.note = "PoB can't tell if this is true in your fights. " .. row.note
-		end
+	local option = optionsByName[row.var]
+	if row.open or out and option and option.type == "list" then
+		row.note = "Only you can choose this. You find it in All settings."
+	elseif out then
+		row.note = effectTooltip.Brief(row, option, row.name, set)
+	else
+		row.note = plainText.Plain(row.about and row.about.evidence or row.reason and row.reason:match("^[^\n]*") or "")
 	end
-	row.name = require("Modules.ConfigAutoSources").SettingName(row.label)
 end
 
 function M.OpenDetails(config)
 	local anchor, controls = { "TOPLEFT", nil, "TOPLEFT" }, { }
 	local set = M.Active(config)
+	if not set then return end
 	local base = baseFor(config, set)
-	local state = set and inspectSetup(config, set)
+	local state = inspectSetup(config, set)
 	local rows = state and state.summary and copyTable(state.summary) or { }
-	local overrides = set and M.CaptureOverrides(config, set) or { }
+	for _, row in ipairs(state and state.open or { }) do
+		t_insert(rows, copyTable(row))
+		rows[#rows].value = scanner.SetupValueLabel(row.var, set.input, set.placeholder)
+	end
+	local overrides = M.CaptureOverrides(config, set)
 	local listed = { }
 	for _, row in ipairs(rows) do listed[row.var] = true end
 	for var in pairs(overrides) do
@@ -798,7 +781,7 @@ function M.OpenDetails(config)
 	end
 	-- A scan only reports the settings it looked at. List every other difference
 	-- too, so the same two setups always give the same list.
-	for var, option in pairs(set and optionsByName or { }) do
+	for var, option in pairs(optionsByName) do
 		if not listed[var] and overrides[var] == nil and support.IsInScope(var) and (base.input[var] ~= nil or set.input[var] ~= nil) then
 			local value = scanner.SetupValueLabel(var, set.input, set.placeholder)
 			if value ~= scanner.SetupValueLabel(var, base.input, base.placeholder) then
@@ -807,7 +790,7 @@ function M.OpenDetails(config)
 			end
 		end
 	end
-	if set and hasCustomModsOverride(set) then
+	if hasCustomModsOverride(set) then
 		t_insert(rows, { var = "customModsList", label = "Custom modifiers", status = "Edited", value = "Local",
 			reason = "Update setup keeps the modifier groups you edited in this setup." })
 	end
@@ -822,7 +805,7 @@ function M.OpenDetails(config)
 			row.unused = row.status == "Left out" and control and control.meetsRequirements and not control.meetsRequirements()
 		end
 		if row.var == "enemyIsBoss" and set.input.enemyIsBoss == "None" then row.value = "Regular enemy" end
-		describeRow(config, row)
+		describeRow(config, set, row)
 	end
 	local order = { Outdated = 1, Edited = 2, Activity = 3, Estimated = 5, Calculated = 6, ["Left out"] = 8 }
 	table.sort(rows, function(a, b)
@@ -844,10 +827,12 @@ function M.OpenDetails(config)
 	end
 	local listWidth = wide and m_min(620, screenW - 784) or m_min(700, screenW - 56)
 	local width = listWidth + (wide and chartWidth + 68 or 40)
-	controls.title = new("LabelControl"):LabelControl(anchor, { 20, 24, 0, 24 }, not set and "^7No setup yet"
-		or "^7" .. (count == 0 and "Auto-configure changed nothing" or "Auto-configure changed " .. count .. (count == 1 and " setting" or " settings")))
-	controls.intro = new("LabelControl"):LabelControl(anchor, { 20, 52, 0, 14 }, not set and "Choose Mapping or Boss fight first. Your own settings stay as they are."
-		or not summary and colorCodes.WARNING .. "Scan failed. Your saved setup is unchanged. Try Update setup."
+	-- A small screen shows either the settings or the calculation.
+	local showChart = false
+	local function listShown() return wide or not showChart end
+	controls.title = new("LabelControl"):LabelControl(anchor, { 20, 24, 0, 24 }, "^7" .. (count == 0 and "Auto-configure changed nothing" or "Auto-configure changed " .. count .. (count == 1 and " setting" or " settings")))
+	controls.title.shown = listShown
+	controls.intro = new("LabelControl"):LabelControl(anchor, { 20, 52, 0, 14 }, not summary and colorCodes.WARNING .. "PoB couldn't check your build. Your saved setup is unchanged. Try Update setup."
 		or state.outdated and colorCodes.WARNING .. "Your build changed since this was made. Click Update setup in the Configuration tab. Your edits stay."
 		or #rows > 0 and "^xB3BABFLeft is your own value from before, right is the value used now. Your own setup is kept."
 		or "Your build needs no other settings than PoB's own.")
@@ -859,8 +844,9 @@ function M.OpenDetails(config)
 		tooltip:AddSeparator(6)
 		M.AddWrappedTooltip(tooltip, plainText.Plain(row.reason), 14, 480)
 	end)
+	controls.intro.shown = listShown
 	controls.scrollBar = controls.list.scrollBar
-	controls.list.shown = #rows > 0
+	controls.list.shown = function() return #rows > 0 and listShown() end
 	local bodyHeight = #rows > 0 and controls.list.contentHeight + 58 or 40
 	if wide then
 		controls.chart, chart.x = chart, listWidth + 48
@@ -875,623 +861,189 @@ function M.OpenDetails(config)
 	bodyHeight = m_min(bodyHeight, math.max(120, screenH - (width < 700 and 140 or 110)))
 	controls.list:SetHeight(bodyHeight - 58)
 	if wide then controls.divider.height = bodyHeight - 4 end
+	local popup
 	local footerY = bodyHeight + 38
 	local lastY = width < 700 and footerY + 30 or footerY
-	controls.advanced = new("ButtonControl"):ButtonControl(anchor, { 20, footerY, 130, 22 }, "Advanced scan...", function()
+	controls.settings = new("ButtonControl"):ButtonControl(anchor, { 20, footerY, 130, 22 }, "Fight settings...", function()
 		main:ClosePopup()
-		M.OpenPopup(config)
+		M.OpenSettings(config)
 	end)
-	controls.pace = new("ButtonControl"):ButtonControl(anchor, { 160, footerY, 140, 22 }, "Show calculation...", function()
-		M.OpenPace(config, set, summary)
-	end)
-	controls.pace.shown = not wide and summary ~= nil and summary.pace ~= nil
+	controls.settings.tooltipText = "How big packs are, how often enemies hit you, and how careful PoB is."
+	if not wide and summary and summary.pace then
+		local chart, _, height = paceChart(config, set, summary, 24)
+		controls.chart, chart.shown = chart, function() return showChart end
+		controls.pace = new("ButtonControl"):ButtonControl(anchor, { 160, footerY, 140, 22 }, function() return showChart and "Show settings" or "Show calculation" end, function()
+			showChart = not showChart
+			-- The calculation can need more room than the list
+			local extra = showChart and math.max(0, m_min(height - bodyHeight, screenH - lastY - 60)) or 0
+			for _, name in ipairs({ "settings", "pace", "retry", "close" }) do
+				local control = controls[name]
+				control.restY = control.restY or control.y
+				control.y = control.restY + extra
+			end
+			popup.height = lastY + 36 + extra
+		end)
+	end
 	controls.retry = new("ButtonControl"):ButtonControl(anchor, { width - 228, lastY, 100, 22 }, "Reset edits", function()
 		local name = set.autoActivity == "maps" and "Mapping" or "Boss fight"
-		local popup = main:OpenConfirmPopup("Reset " .. name .. " edits?",
+		local confirm = main:OpenConfirmPopup("Reset " .. name .. " edits?",
 			"This removes everything you changed in this setup, also custom modifiers.\nPoB then decides again from your build. Your own setup stays as it is.",
 			"Reset edits", function()
 				main:ClosePopup()
 				M.Select(config, set.autoActivity, true)
 			end)
 		-- An accidental Enter must not discard edits.
-		popup.enterControl = nil
+		confirm.enterControl = nil
 	end)
 	controls.retry.tooltipText = "Forget what you changed in this setup and let PoB decide again."
-	controls.retry.shown = set ~= nil and (next(overrides) ~= nil or hasCustomModsOverride(set))
+	controls.retry.shown = next(overrides) ~= nil or hasCustomModsOverride(set)
 	controls.close = new("ButtonControl"):ButtonControl(anchor, { width - 120, lastY, 100, 22 }, "Done", function() main:ClosePopup() end)
 	-- An empty scroll function lets the popup pass the mouse wheel to the list.
-	main:OpenPopup(width, lastY + 36, "Setup details", controls, nil, nil, "close", function() end)
+	popup = main:OpenPopup(width, lastY + 36, "Setup details", controls, nil, nil, "close", function() end)
 end
 
 -- ============================================================================
--- Scan popups: Auto-configure, Full configuration scan and the choice dialog
+-- Fight settings: how your fights go, for every estimate at once
 -- ============================================================================
 
-function M.OpenChoice(suggestions, entry)
-	if entry.numeric then
-		local state = scanner.ScanState(suggestions)
-		if not state then return end
-		return M.EditGuided(suggestions, entry, state.build.configTab, function() scanner.Preview(suggestions) end)
+-- The few numbers that matter most. The rest is behind Advanced.
+local commonFields = { "mappingPackSize", "mappingMonstersPerHit", "mappingHitRate", "bossHitsPerSecond" }
+
+-- Save for every build, or only for this build when it keeps settings of its own.
+local function saveSettings(config, values)
+	if config.autoSavedSettings then
+		config.autoSavedSettings = values
+		for _, set in pairs(config.configSets) do if set.autoSettings then set.autoSettings = values end end
+	else
+		main.autoConfigureSettings = values
+		main:SaveSettings()
 	end
-	local controls, anchor = { }, { "TOPLEFT", nil, "TOPLEFT" }
-	controls.intro = new("LabelControl"):LabelControl(anchor, { 12, 16, 0, 16 }, "^7Choose the window or value to model:")
-	controls.value = new("DropDownControl"):DropDownControl(anchor, { 12, 46, 476, 20 }, entry.choices)
-	if entry.choiceConfirmed then controls.value:SelByValue(entry.value, "val") end
-	controls.value.tooltipText = plainText.Reason(entry, entry.assessment or support.GetAssessment(entry.var), optionsByName[entry.var],
-		entry.settings or preferences.Get(main))
-	controls.save = new("ButtonControl"):ButtonControl(anchor, { 268, 94, 100, 22 }, "Use choice", function()
-		scanner.Choose(suggestions, entry, controls.value.list[controls.value.selIndex].val)
-		main:ClosePopup()
-	end)
-	controls.skip = new("ButtonControl"):ButtonControl(anchor, { 12, 94, 100, 22 }, "Skip setting", function()
-		if entry.selected then scanner.Toggle(suggestions, entry) end
-		main:ClosePopup()
-	end)
-	controls.close = new("ButtonControl"):ButtonControl(anchor, { 388, 94, 100, 22 }, "Cancel", function() main:ClosePopup() end)
-	main:OpenPopup(500, 132, StripEscapes(optionsByName[entry.var].label), controls, nil, nil, "close")
 end
 
-local function addReasonTooltip(self, tooltip, index, value)
-	tooltip:Clear()
-	local option = optionsByName[value.var]
-	if option then
-		tooltip:AddLine(14, "^7" .. (value.section or "Configuration") .. ": " .. StripEscapes(option.label))
-		tooltip:AddSeparator(6)
-	end
-	local text = value.var and plainText.Reason(value, value.assessment or support.GetAssessment(value.var), option, value.settings or preferences.Get(main))
-		or value.reason
-	-- Name what PoB found before asking anything
-	local evidence = value.var and value.reason and value.status ~= "No source detected" and scanner.Evidence(value)
-	if evidence and evidence ~= "" and not text:find(evidence, 1, true) then text = "PoB found: " .. plainText.Plain(evidence) .. "\n" .. text end
-	if value.assumption then tooltip:AddLine(14, colorCodes.SHAPER .. "Estimated for your chosen fight.") end
-	M.AddWrappedTooltip(tooltip, plainText.Plain(text), 14, math.max(320, m_min(660, (main.screenW or 720) - 60)))
-end
-
--- The dialog is centred in the whole window. Leave room for its title and
--- remove whole list rows on short screens so the footer stays reachable.
-local function scanPopupSize(height)
-	local width = math.max(600, m_min(760, (main.screenW or 776) - 16))
-	local trim = math.max(0, math.ceil((height + 24 - (main.screenH or 600)) / 22))
-	return width, math.max(400, height - 22 * trim)
-end
-
-function M.OpenReport(report)
-	local width, height = scanPopupSize(560)
-	local controls = { }
-	local anchor = { "TOPLEFT", nil, "TOPLEFT" }
-	local counts = { }
-	for _, entry in ipairs(report) do counts[entry.section] = (counts[entry.section] or 0) + 1 end
-	local sections = { { label = "All sections (" .. #report .. ")" } }
-	for _, option in ipairs(options) do
-		if option.section and counts[option.section] then
-			t_insert(sections, { label = option.section .. " (" .. counts[option.section] .. ")", section = option.section })
-		end
-	end
-	local function filter()
-		local section = sections[controls.section.selIndex].section
-		controls.list.list = { }
-		controls.list.selIndex, controls.list.selValue = nil, nil
-		controls.list.controls.scrollBarV:SetOffset(0)
-		for _, entry in ipairs(report) do
-			if not section or entry.section == section then t_insert(controls.list.list, entry) end
-		end
-		controls.list:SelectIndex(1)
-	end
-	controls.intro = new("LabelControl"):LabelControl(anchor, { 12, 16, 0, 16 },
-		"^7Every setting PoB looked at, and what it decided.")
-	controls.sectionLabel = new("LabelControl"):LabelControl(anchor, { 12, 46, 0, 16 }, "^7Section:")
-	controls.section = new("DropDownControl"):DropDownControl(anchor, { 90, 44, 420, 20 }, sections, filter)
-	controls.list = new("ListControl"):ListControl(anchor, { 12, 80, width - 24, height - 160 }, 22, "VERTICAL", false, { })
-	controls.list.showRowSeparators = true
-	controls.list.OnAnyKeyDown = closeListOnEscape
-	controls.list.GetRowValue = function(self, column, index, value)
-		local status = value.numeric and not value.choiceConfirmed and colorCodes.WARNING .. "[Type a number] "
-			or value.unresolved and "^8[Not found] "
-			or value.review and colorCodes.WARNING .. "[Your choice] "
-			or value.assumption and colorCodes.SHAPER .. "[Estimated] "
-			or "^2[Found in your build] "
-		local section = controls.section.selIndex == 1 and (value.section .. ": ") or ""
-		return status .. "^7" .. section .. value.label
-	end
-	controls.list.AddValueTooltip = addReasonTooltip
-	controls.help = new("LabelControl"):LabelControl(anchor, { 12, height - 70, 0, 14 },
-		"^7Hover a row to see what PoB found.")
-	controls.close = new("ButtonControl"):ButtonControl(anchor, { width - 112, height - 40, 100, 22 }, "Back", function() main:ClosePopup() end)
-	filter()
-	main:OpenPopup(width, height, "Full configuration scan", controls, nil, nil, "close")
-end
-
-function M.OpenPopup(configTab)
-	local active = M.Active(configTab)
-	if active and configTab.autoAskSettings then
-		askSettings(configTab, function() M.OpenPopup(configTab) end)
+function M.OpenSettings(config)
+	if config.autoAskSettings then
+		askSettings(config, function() M.OpenSettings(config) end)
 		return
 	end
-	-- Editing the saved assumptions for an advanced scan must not overwrite
-	-- the player's global preferences.
-	local owner = active and configTab.autoSavedSettings
-		and { autoConfigureSettings = preferences.ForSetup(configTab, active) } or main
-	local controls = { }
-	local manualDirty = false
-	local anchor = { "TOPLEFT", nil, "TOPLEFT" }
-	local suggestions
-	local report
-	local pages, page = { ready = { }, review = { } }, "ready"
-	local width, height = scanPopupSize(446)
-	local narrow = width < 700
-	local timeX = width - (narrow and 306 or 402)
-	local columns = { ready = { { width = width - 260 }, { width = 216 } }, review = { { } } }
-	local samples, sampleInputs = { }, { }
-	local function scanSettings()
-		local settings = preferences.Get(owner)
-		for key, value in pairs(samples) do settings[key] = value end
-		return settings
+	local set = M.Active(config)
+	local settings, own = preferences.ForSetup(config, set), config.autoSavedSettings ~= nil
+	local controls, anchor, fields = { }, { "TOPLEFT", nil, "TOPLEFT" }, { }
+	local advanced, popup = false, nil
+	local rowHeight, footerY = 25, 208
+	local function simple() return not advanced end
+	local function expert() return advanced end
+	local function label(key, y, text, shown)
+		controls[key .. "Label"] = new("LabelControl"):LabelControl(anchor, { 16, y + 3, 0, 14 }, "^7" .. text)
+		controls[key .. "Label"].shown = shown
 	end
-	local function changesSetting(entry)
-		if configTab.input[entry.var] ~= entry.value then return true end
-		local opposite = entry.value == true and windows.exclusive[entry.var]
-		if opposite and (configTab.input[opposite] ~= false or configTab.placeholder[opposite] ~= nil) then return true end
-		local placeholder = configTab.placeholder[entry.var]
-		if entry.restorePlaceholder ~= nil then return placeholder ~= entry.restorePlaceholder end
-		return placeholder ~= nil and (entry.value == 0 or entry.useDefault or entry.clearPlaceholder)
-	end
-	local function pendingCount()
-		local count = 0
-		for _, suggestion in ipairs(suggestions) do
-			if suggestion.selected and not suggestion.unresolved and changesSetting(suggestion) then count = count + 1 end
-		end
-		return count
-	end
-	local function showPage(nextPage, keepSelection)
-		local list = controls.list
-		local selected = keepSelection and list.selValue
-		page = nextPage
-		list.list = pages[page]
-		list.colList = columns[page]
-		list.selIndex, list.selValue = nil, nil
-		list.controls.scrollBarV:SetOffset(0)
-		if selected then
-			for index, entry in ipairs(list.list) do
-				if entry == selected then list:SelectIndex(index); return end
-			end
-		end
-		list:SelectIndex(1)
-	end
-	local function populate(initial)
-		pages.ready, pages.review = { }, { }
-		sampleInputs = { }
-		local mainSkill = configTab.build.calcsTab.mainEnv.player.mainSkill
-		local melee = stuns.CanSample(mainSkill)
-		for _, entry in ipairs(report) do
-			if melee and (entry.var == "conditionStunnedEnemyRecently" or entry.var == "conditionEnemyStunned") then
-				sampleInputs.stunSampleThreshold = true
-			elseif entry.var == "hoaOverkill" and controls.scenario.selIndex == 2 then
-				sampleInputs.overkillHitDamage, sampleInputs.overkillLifeBeforeHit = true, true
-			end
-		end
-		local chargeRows = { }
-		for _, suggestion in ipairs(suggestions) do
-			local count = suggestion.assumption and suggestion.assumption.chargeCount
-			if count and suggestion.var == "use" .. count.kind .. "Charges" then
-				chargeRows["override" .. count.kind .. "Charges"] = suggestion
-			end
-		end
-		for _, suggestion in ipairs(suggestions) do
-			-- The charge question already names the amount and selects both
-			-- settings. Keep the two underlying entries for Apply and Full scan.
-			local parent = chargeRows[suggestion.var]
-			if suggestion.review and not (parent and parent.review)
-				and (suggestion.choices or suggestion.numeric or changesSetting(suggestion) or suggestion.assumption and suggestion.assumption.chargeCount) then
-				t_insert(pages.review, suggestion)
-			elseif not suggestion.review and changesSetting(suggestion) then
-				t_insert(pages.ready, suggestion)
-			end
-		end
-		if initial and #pages.ready == 0 and #pages.review > 0 then page = "review" end
-		showPage(page, not initial)
-	end
-	local firstScan, scanFailed = true, false
-	local function refresh()
-		local ok, entries, rows = pcall(scanner.Detect, configTab.build, controls.scenario.selIndex == 2, controls.duration.buf, nil, scanSettings())
-		scanFailed = not ok
-		if not ok then
-			ConPrintf("Auto-configure scan failed: %s", tostring(entries))
-			main:OpenMessagePopup("Scan failed", "No settings were changed. Try scanning again.")
-			return
-		end
-		suggestions, report = entries, rows
-		local set = configTab.configSets[configTab.activeConfigSetId]
-		local state = scanner.ScanState(suggestions)
-		if not set.autoActivity then scanner.RecordSettingChecks(configTab, set, report, nil, state.settings) end
-		manualDirty = false
-		controls.duration.scanned = controls.duration.buf
-		-- Keep the callback alive with the popup, not with the global scan cache.
-		-- Otherwise it closes over suggestions and defeats the cache's weak key.
-		controls.list.onScanChange = function(updated) report = updated; populate() end
-		local callback = setmetatable({ controls.list.onScanChange }, { __mode = "v" })
-		state.onChange = function(updated) local update = callback[1]; if update then update(updated) end end
-		populate(firstScan)
-		firstScan = false
-	end
-	controls.sensitivity = new("ButtonControl"):ButtonControl(anchor, { width - 152, 42, 140, 22 }, "Sensitivity...", function()
-		M.OpenSensitivity(owner, refresh)
-	end)
-	controls.sensitivity.tooltipText = "Your own thresholds and combat pace."
-	controls.scenarioLabel = new("LabelControl"):LabelControl(anchor, { 12, 16, 0, 16 }, "^7Combat:")
-	controls.scenario = new("DropDownControl"):DropDownControl(anchor, { 90, 14, timeX - 108, 20 }, { "Boss fight (no kills)", "Mapping (regular kills)" }, refresh)
-	local active = M.Active(configTab)
-	if active and active.autoActivity == "maps" then controls.scenario.selIndex = 2 end
-	controls.scenario.tooltipText = "Which on-kill effects to detect."
-	controls.durationLabel = new("LabelControl"):LabelControl(anchor, { timeX, 16, 0, 16 }, narrow and "^7Time (s):" or "^7Fight time:")
-	controls.duration = new("EditControl"):EditControl(anchor, { timeX + 84, 14, 72, 20 }, "4", nil, "%D", 3)
-	controls.duration.tooltipText = "Fight time for stacks (1-300 s)."
-	controls.durationUnits = new("LabelControl"):LabelControl(anchor, { timeX + 164, 16, 0, 16 }, "^7seconds")
-	controls.durationUnits.shown = not narrow
-	controls.scan = new("ButtonControl"):ButtonControl(anchor, { width - 112, 14, 100, 20 }, "Scan again", refresh)
-	controls.scan.enabled = function() local value = tonumber(controls.duration.buf) return value and value >= 1 and value <= 300 end
-	controls.ready = new("ButtonControl"):ButtonControl(anchor, { 12, 42, 120, 22 }, function() return "Ready (" .. #pages.ready .. ")" end, function()
-		showPage("ready")
-	end)
-	controls.ready.locked = function() return page == "ready" end
-	controls.ready.tooltipText = "Changes PoB suggests from your build. Ticked ones are applied."
-	controls.review = new("ButtonControl"):ButtonControl(anchor, { 140, 42, 120, 22 }, function() return "Review (" .. #pages.review .. ")" end, function()
-		showPage("review")
-	end)
-	controls.review.locked = function() return page == "review" end
-	controls.review.tooltipText = "Things your build can do, but PoB can't tell if you do them."
-	controls.list = new("ListControl"):ListControl(anchor, { 12, 72, width - 24, height - 156 }, 22, "VERTICAL", false, { })
-	controls.list.showRowSeparators = true
-	controls.list.OnAnyKeyDown = closeListOnEscape
-	controls.list.GetRowValue = function(self, column, index, value)
-		local option = optionsByName[value.var]
-		if column == 2 then
-			local current = configTab.input[value.var]
-			if current == nil or current == 0 and option.type == "count" then
-				current = configTab.placeholder[value.var]
-				if current == nil then current = configTab.defaultState[value.var] end
-			end
-			if current == nil and option.type == "check" then current = false end
-			local before = plainText.ValueLabel(value.var, option, current)
-			local after = plainText.ValueLabel(value.var, option, value.value)
-			return "^8" .. before .. "  >  ^7" .. after
-		end
-		local status = value.unresolved and "^8[Not found] "
-			or value.numeric and not value.choiceConfirmed and colorCodes.WARNING .. "[Type a number] "
-			or value.choices and not value.choiceConfirmed and colorCodes.WARNING .. "[Your choice] "
-			or value.selected and "^2[x] " or "^7[ ] "
-		if page == "ready" and value.assumption then status = status .. colorCodes.SHAPER .. "[Estimated] " end
-		local label = page == "ready" and option and StripEscapes(option.label):gsub(":$", "") or value.label
-		if value.choices and not value.choiceConfirmed then label = label:gsub("^Choose ", "") end
-		return status .. "^7" .. label
-	end
-	controls.list.AddValueTooltip = addReasonTooltip
-	controls.list.OnSelClick = function(self, index, value)
-		if value.choices or value.numeric then M.OpenChoice(suggestions, value) else scanner.Toggle(suggestions, value) end
-	end
-	controls.list.OnSelKeyDown = function(self, index, value, key)
-		if key == "SPACE" then self:OnSelClick(index, value) end
-	end
-	controls.empty = new("LabelControl"):LabelControl(anchor, { 24, 84, 0, 14 }, function()
-		return page == "ready" and "^7No automatic changes for this build." or "^7No settings need your input."
-	end)
-	controls.empty.shown = function() return #controls.list.list == 0 end
-	controls.list.shown = function() return #controls.list.list > 0 end
-	controls.help = new("LabelControl"):LabelControl(anchor, { 12, height - 70, 0, 14 }, function()
-		if scanFailed then return colorCodes.WARNING .. "Previous results. Scan again before applying." end
-		if manualDirty then return colorCodes.WARNING .. "Settings changed. Scan again." end
-		local state = scanner.ScanState(suggestions)
-		if state and state.previewError then return colorCodes.WARNING .. "Preview failed. Scan again before applying." end
-		if not scanner.ScanIsCurrent(state) then return colorCodes.WARNING .. "Your build changed. Scan again." end
-		local problem = scanner.SelectionError(configTab, suggestions)
-		return problem and (colorCodes.WARNING .. problem)
-			or controls.duration.buf ~= controls.duration.scanned and colorCodes.WARNING .. "Fight time changed. Scan again."
-			or "^7Click to select, hover for details."
-	end)
-	local footerY = height - 38
-	local closeWidth, saveWidth = narrow and 78 or 100, narrow and 136 or 168
-	local saveX = width - 20 - closeWidth - saveWidth
-	local buttonWidth = math.floor((saveX - 60) / 3)
-	controls.save = new("ButtonControl"):ButtonControl(anchor, { saveX, footerY, saveWidth, 22 }, function()
-		return "Apply " .. pendingCount() .. " settings"
-	end, function()
-		scanner.Apply(configTab, suggestions)
-		main:ClosePopup()
-	end)
-	controls.save.enabled = function()
-		local state = scanner.ScanState(suggestions)
-		return not scanFailed and not manualDirty and pendingCount() > 0 and controls.duration.buf == controls.duration.scanned
-		and not state.previewError and scanner.ScanIsCurrent(state)
-		and preferences.Key(state.settings) == preferences.Key(scanSettings()) and not scanner.SelectionError(configTab, suggestions) end
-	controls.details = new("ButtonControl"):ButtonControl(anchor, { 12, footerY, buttonWidth, 22 }, "Full scan...", function() M.OpenReport(report) end)
-	controls.other = new("ButtonControl"):ButtonControl(anchor, { 20 + buttonWidth, footerY, buttonWidth + 24, 22 }, "Other settings...", function()
-		M.OpenGuided(configTab, support.GetInventory(), scanner.Apply, function() manualDirty = true end)
-	end)
-	controls.samples = new("ButtonControl"):ButtonControl(anchor, { 52 + 2 * buttonWidth, footerY, buttonWidth, 22 }, "Hit samples...", function()
-		M.OpenHitSamples(samples, sampleInputs, function(values)
-			samples, page = values, "review"
-			refresh()
-		end)
-	end)
-	controls.samples.shown = function() return next(sampleInputs) ~= nil end
-	controls.samples.tooltipText = "Known numbers for Stun or overkill."
-	controls.close = new("ButtonControl"):ButtonControl(anchor, { width - 12 - closeWidth, footerY, closeWidth, 22 }, "Cancel", function() main:ClosePopup() end)
-	refresh()
-	if scanFailed then return end
-	main:OpenPopup(width, height, "Auto-configure", controls, nil, nil, "close")
-end
-
--- ============================================================================
--- Preference popups (sensitivity, combat model, hit samples) and the Other
--- settings popup for Guided choices. The logic modules own their data.
--- ============================================================================
-
--- Shared "validate, persist on the owner, close, notify" save button.
-local function saveButton(controls, anchor, rect, label, read, owner, onSaved)
-	controls.save = new("ButtonControl"):ButtonControl(anchor, rect, label, function()
-		local values = read()
-		if not values then return end
-		owner.autoConfigureSettings = values
-		if owner.SaveSettings then owner:SaveSettings() end
-		main:ClosePopup()
-		if onSaved then onSaved(values) end
-	end)
-	controls.save.enabled = function() return read() ~= nil end
-end
-function M.OpenSensitivity(owner, onSaved)
-	owner = owner or main
-	local settings, controls, anchor = preferences.Get(owner), { }, { "TOPLEFT", nil, "TOPLEFT" }
-	local page, fieldPages = "confidence", { }
-	local function confidenceShown() return page == "confidence" end
-	controls.confidence = new("ButtonControl"):ButtonControl(anchor, { 12, 14, 124, 22 }, "Confidence", function() page = "confidence" end)
-	controls.confidence.locked = confidenceShown
-	controls.pace = new("ButtonControl"):ButtonControl(anchor, { 144, 14, 136, 22 }, "Combat pace", function() page = "pace" end)
-	controls.pace.locked = function() return page == "pace" end
-	controls.presetLabel = new("LabelControl"):LabelControl(anchor, { 12, 54, 0, 16 }, "Preset:")
-	controls.presetLabel.shown = confidenceShown
-	local presetList = { preferences.presets[1].label, preferences.presets[2].label, preferences.presets[3].label, "Custom" }
-	local function updatePreset()
-		controls.preset.selIndex = 4
-		for index, preset in ipairs(preferences.presets) do
-			local matches = true
-			for key, value in pairs(preset.values) do if not controls[key] or tonumber(controls[key].buf) ~= value then matches = false end end
-			if matches then controls.preset.selIndex = index end
-		end
-	end
-	controls.preset = new("DropDownControl"):DropDownControl(anchor, { 295, 52, 160, 20 }, presetList, function(index)
-		if not controls.blockThreshold or not preferences.presets[index] then return end
-		for key, value in pairs(preferences.presets[index].values) do controls[key]:SetText(tostring(value)) end
-		updatePreset()
-	end)
-	controls.preset.shown = confidenceShown
-	controls.preset.tooltipText = "Changes thresholds only."
-	local nextY = { confidence = 84, pace = 44 }
-	for _, field in ipairs(preferences.fields) do
-		local group = field.group or "confidence"
-		fieldPages[field.key] = group
-		local function shown() return page == group end
-		local y = nextY[group]
-		nextY[group] = y + 27
-		controls[field.key .. "Label"] = new("LabelControl"):LabelControl(anchor, { 12, y + 2, 0, 14 }, field.label)
-		controls[field.key] = new("EditControl"):EditControl(anchor, { 295, y, 72, 20 }, tostring(settings[field.key]), nil, "^%d%.%-", 7, updatePreset)
-		controls[field.key].tooltipText = field.help .. "\nAllowed range: " .. field.min .. " to " .. field.max .. "."
-		controls[field.key].borderFunc = function()
-			local value = tonumber(controls[field.key].buf)
+	local updatePreset
+	local function number(field, y, shown)
+		label(field.key, y, field.label, shown)
+		local edit = new("EditControl"):EditControl(anchor, { 316, y, 72, 20 }, tostring(settings[field.key]), nil, "^%d%.%-", 8, function() updatePreset() end)
+		edit.tooltipText = (field.help and field.help .. "\n" or "") .. "From " .. field.min .. " to " .. field.max .. "."
+		edit.borderFunc = function()
+			local value = tonumber(edit.buf)
 			if not value or value < field.min or value > field.max then return 1, 0.4, 0.2 end
 			return 0.5, 0.5, 0.5
 		end
-		controls[field.key .. "Unit"] = new("LabelControl"):LabelControl(anchor, { 377, y + 2, 0, 14 }, field.unit)
-		controls[field.key .. "Label"].shown = shown
-		controls[field.key].shown = shown
-		controls[field.key .. "Unit"].shown = shown
+		edit.shown = shown
+		local unit = new("LabelControl"):LabelControl(anchor, { 396, y + 3, 0, 14 }, "^8" .. field.unit)
+		unit.shown = shown
+		controls[field.key], controls[field.key .. "Unit"] = edit, unit
+		t_insert(fields, field)
+	end
+	controls.intro = new("LabelControl"):LabelControl(anchor, { 16, 18, 0, 14 },
+		own and "^7How your fights go. PoB uses this for this build only." or "^7How your fights go. PoB uses this for all your builds.")
+
+	-- One choice for how careful PoB is, instead of five separate limits
+	label("preset", 44, "How sure must PoB be before it counts something?", simple)
+	controls.preset = new("DropDownControl"):DropDownControl(anchor, { 316, 44, 148, 20 }, { }, function(index)
+		local preset = preferences.presets[index]
+		for key, value in pairs(preset and preset.values or { }) do controls[key]:SetText(tostring(value)) end
+	end)
+	for _, preset in ipairs(preferences.presets) do t_insert(controls.preset.list, preset.label) end
+	t_insert(controls.preset.list, "My own numbers")
+	controls.preset.shown = simple
+	controls.preset.tooltipText = "Careful counts fewer effects, Optimistic counts more."
+	updatePreset = function()
+		controls.preset.selIndex = #controls.preset.list
+		for index, preset in ipairs(preferences.presets) do
+			local matches = true
+			for key, value in pairs(preset.values) do matches = matches and controls[key] and tonumber(controls[key].buf) == value end
+			if matches then controls.preset.selIndex = index end
+		end
+	end
+	local common = { }
+	for _, field in ipairs(preferences.fields) do common[field.key] = field end
+	for index, key in ipairs(commonFields) do
+		number(common[key], 48 + index * rowHeight, simple)
+		common[key] = nil
+	end
+
+	local y = 44
+	local function nextRow()
+		y = y + rowHeight
+		return y - rowHeight
+	end
+	for _, field in ipairs(preferences.fields) do
+		if common[field.key] then number(field, nextRow(), expert) end
+	end
+	for _, field in ipairs(preferences.modelChoices) do
+		local top = nextRow()
+		label(field.key, top, field.label, expert)
+		controls[field.key] = new("DropDownControl"):DropDownControl(anchor, { 236, top, 228, 20 }, field.list)
+		controls[field.key]:SelByValue(settings[field.key], "val")
+		controls[field.key].shown = expert
+	end
+	for _, field in ipairs(preferences.modelFields) do number(field, nextRow(), expert) end
+	local checks = { { key = "assumeSolo", label = "I fight alone, so nobody removes my Hallowing Flames" },
+		{ key = "askAllAssumptions", label = "Leave estimates off until I turn them on" },
+		{ key = "showDetails", label = "Show the full calculation in Setup details" } }
+	for _, check in ipairs(checks) do
+		controls[check.key] = new("CheckBoxControl"):CheckBoxControl(anchor, { 16, nextRow(), 16 }, check.label, nil, nil, settings[check.key])
+		controls[check.key].labelRight = true
+		controls[check.key].shown = expert
 	end
 	updatePreset()
-	controls.askAllAssumptions = new("CheckBoxControl"):CheckBoxControl(anchor, { 12, 226, 16 }, "Ask before using combat assumptions", nil,
-		"Leaves estimates unchecked for you.", settings.askAllAssumptions)
-	controls.askAllAssumptions.labelRight = true
-	controls.askAllAssumptions.shown = confidenceShown
-	controls.showDetails = new("CheckBoxControl"):CheckBoxControl(anchor, { 12, 252, 16 }, "Show calculation details", nil,
-		"Show calculation rules in tooltips.", settings.showDetails)
-	controls.showDetails.labelRight = true
-	controls.showDetails.shown = confidenceShown
-	local function read()
-		local values = preferences.Get(owner)
-		values.askAllAssumptions, values.showDetails = controls.askAllAssumptions.state, controls.showDetails.state
-		for _, field in ipairs(preferences.fields) do values[field.key] = controls[field.key].buf end
-		return preferences.Validate(values)
-	end
-	controls.help = new("LabelControl"):LabelControl(anchor, { 12, 282, 0, 14 }, function()
-		local _, err, invalidField = read()
-		if err then
-			local tab = fieldPages[invalidField] == "pace" and "Combat pace" or "Confidence"
-			return colorCodes.WARNING .. "Check the highlighted fields in " .. tab .. "."
-		end
-		return owner == main and "^7These settings apply to all builds." or "^7Changes apply to this scan only."
-	end)
-	saveButton(controls, anchor, { 203, 312, 140, 22 }, "Save settings", read, owner, onSaved)
-	controls.close = new("ButtonControl"):ButtonControl(anchor, { 355, 312, 100, 22 }, "Cancel", function() main:ClosePopup() end)
-	controls.model = new("ButtonControl"):ButtonControl(anchor, { 12, 312, 172, 22 }, "Combat model...", function() M.OpenCombatModel(owner, onSaved) end)
-	main:OpenPopup(470, 350, "Auto-configure sensitivity", controls, nil, nil, "close")
-end
-function M.OpenCombatModel(owner, onSaved)
-	owner = owner or main
-	local settings, controls, anchor = preferences.Get(owner), { }, { "TOPLEFT", nil, "TOPLEFT" }
-	controls.intro = new("LabelControl"):LabelControl(anchor, { 12, 16, 0, 14 }, "^7Modelling choices for the scan.")
-	for index, field in ipairs(preferences.modelChoices) do
-		local y = 52 + (index - 1) * 38
-		controls[field.key .. "Label"] = new("LabelControl"):LabelControl(anchor, { 12, y + 2, 0, 14 }, field.label)
-		controls[field.key] = new("DropDownControl"):DropDownControl(anchor, { 220, y, 288, 20 }, field.list)
-		controls[field.key]:SelByValue(settings[field.key], "val")
-	end
-	for index, field in ipairs(preferences.modelFields) do
-		local y = 178 + (index - 1) * 38
-		controls[field.key .. "Label"] = new("LabelControl"):LabelControl(anchor, { 12, y + 2, 0, 14 }, field.label)
-		controls[field.key] = new("EditControl"):EditControl(anchor, { 320, y, 72, 20 }, tostring(settings[field.key]), nil, "^%d%.%-", 8)
-		controls[field.key .. "Unit"] = new("LabelControl"):LabelControl(anchor, { 404, y + 2, 0, 14 }, field.unit)
-		controls[field.key].tooltipText = "Distance in metres, for example 1.5."
-	end
-	controls.solo = new("CheckBoxControl"):CheckBoxControl(anchor, { 12, 264, 16 }, "Solo fight: no other players removing your Hallowing Flames",
-		nil, nil, settings.assumeSolo)
-	controls.solo.labelRight = true
-	local function read()
-		local values = preferences.Get(owner)
-		values.assumeSolo = controls.solo.state
-		for _, field in ipairs(preferences.modelChoices) do values[field.key] = controls[field.key].list[controls[field.key].selIndex].val end
-		for _, field in ipairs(preferences.modelFields) do
-			values[field.key] = controls[field.key].buf
-			local number = tonumber(values[field.key])
-			if not number or math.abs(number * 10 - math.floor(number * 10 + 0.5)) > 1e-7 then return nil end
-		end
-		return preferences.Validate(values)
-	end
-	controls.help = new("LabelControl"):LabelControl(anchor, { 12, 302, 0, 14 }, function() return read()
-		and "^7Bandit and Pantheon come from your character import." or colorCodes.WARNING .. "Enter a valid distance (0.1 m steps)." end)
-	saveButton(controls, anchor, { 244, 342, 140, 22 }, "Save model", read, owner, onSaved)
-	controls.close = new("ButtonControl"):ButtonControl(anchor, { 408, 342, 100, 22 }, "Cancel", function() main:ClosePopup() end)
-	main:OpenPopup(520, 380, "Auto-configure combat model", controls, nil, nil, "close")
-end
 
-function M.OpenHitSamples(current, relevant, onConfirm)
-	local controls, anchor = { }, { "TOPLEFT", nil, "TOPLEFT" }
-	local rowY = 44
-	controls.intro = new("LabelControl"):LabelControl(anchor, { 12, 16, 0, 14 }, "^7Optional numbers; blank if unknown.")
-	for _, field in ipairs(preferences.sampleFields) do
-		if relevant[field.key] then
-			local value = current[field.key] or 0
-			controls[field.key .. "Label"] = new("LabelControl"):LabelControl(anchor, { 12, rowY + 2, 0, 14 }, field.label)
-			controls[field.key] = new("EditControl"):EditControl(anchor, { 306, rowY, 172, 20 }, value > 0 and tostring(value) or "", nil, "%D", 13)
-			controls[field.key].tooltipText = field.help
-			rowY = rowY + 28
-		end
-	end
 	local function read()
-		local values = copyTable(current)
-		for _, field in ipairs(preferences.sampleFields) do
-			local input = controls[field.key]
-			if input then
-				local value = input.buf == "" and 0 or tonumber(input.buf)
-				if not value or value ~= value or value < 0 or value > field.max then return nil, "Enter a number from 0 to "
-					.. string.format("%.0f", field.max) .. "." end
-				values[field.key] = value
-			end
+		local values = copyTable(settings)
+		for _, field in ipairs(fields) do values[field.key] = controls[field.key].buf end
+		for _, field in ipairs(preferences.modelChoices) do values[field.key] = controls[field.key].list[controls[field.key].selIndex].val end
+		for _, check in ipairs(checks) do values[check.key] = controls[check.key].state end
+		for _, field in ipairs(preferences.modelFields) do
+			-- PoB stores a distance in tenths of a metre
+			local value = tonumber(values[field.key])
+			if value and math.abs(value * 10 - round(value * 10)) > 1e-7 then return nil, field.label .. ": use tenths of a metre, such as 1.5." end
 		end
-		local hit, life = values.overkillHitDamage or 0, values.overkillLifeBeforeHit or 0
-		if hit > 0 or life > 0 then
-			if hit <= 0 or life <= 0 then return nil, "Enter both numbers from the same kill." end
-			if hit < life then return nil, "Hit must be at least the Life left." end
-		end
-		return values
+		return preferences.Validate(values)
 	end
-	controls.help = new("LabelControl"):LabelControl(anchor, { 12, rowY + 8, 0, 14 }, function()
+	controls.help = new("LabelControl"):LabelControl(anchor, { 16, 0, 0, 14 }, function()
 		local _, err = read()
-		return err and colorCodes.WARNING .. err or "^7You can review the estimates first."
+		return err and colorCodes.WARNING .. err or ""
 	end)
-	controls.save = new("ButtonControl"):ButtonControl(anchor, { 224, rowY + 36, 140, 22 }, "Rescan", function()
+	controls.more = new("ButtonControl"):ButtonControl(anchor, { 16, 0, 110, 22 }, function() return advanced and "< Back" or "Advanced..." end)
+	controls.save = new("ButtonControl"):ButtonControl(anchor, { 256, 0, 100, 22 }, "Save", function()
 		local values = read()
-		if values then
-			main:ClosePopup()
-			onConfirm(values)
-		end
+		if not values then return end
+		main:ClosePopup()
+		saveSettings(config, values)
+		if set and M.Active(config) == set then M.Select(config, set.autoActivity, false, true) end
 	end)
 	controls.save.enabled = function() return read() ~= nil end
-	controls.close = new("ButtonControl"):ButtonControl(anchor, { 378, rowY + 36, 100, 22 }, "Cancel", function() main:ClosePopup() end)
-	main:OpenPopup(490, rowY + 72, "Hit samples", controls, nil, nil, "close")
-end
-function M.EditGuided(entries, entry, configTab, onConfirmed)
-	if not entry.available then return end
-	local controls, anchor = { }, { "TOPLEFT", nil, "TOPLEFT" }
-	local lines = { }
-	for paragraph in (entry.reason .. "\n"):gmatch("(.-)\n") do
-		if paragraph == "" then t_insert(lines, "")
-		else for _, line in ipairs(main:WrapString(paragraph, 14, 476)) do t_insert(lines, line) end end
+	controls.close = new("ButtonControl"):ButtonControl(anchor, { 364, 0, 100, 22 }, "Cancel", function() main:ClosePopup() end)
+	local function place()
+		local footer = advanced and y + 30 or footerY
+		controls.help.y = footer - 24
+		for _, name in ipairs({ "more", "save", "close" }) do controls[name].y = footer end
+		if popup then popup.height = footer + 36 end
 	end
-	for index, line in ipairs(lines) do
-		controls["explain" .. index] = new("LabelControl"):LabelControl(anchor, { 12, 12 + (index - 1) * 18, 0, 14 }, "^7" .. line)
+	controls.more.onClick = function()
+		advanced = not advanced
+		place()
 	end
-	local y = 28 + #lines * 18
-	if entry.choices then
-		controls.value = new("DropDownControl"):DropDownControl(anchor, { 12, y, 476, 20 }, entry.choices)
-		local current = entry.current; if entry.choiceConfirmed then current = entry.value end
-		if current ~= nil then controls.value:SelByValue(current, "val") end
-	else
-		local _, _, scale = guided.Bounds(entry, entry.valueBuild or configTab.build)
-		local current = entry.current; if entry.choiceConfirmed then current = entry.value end
-		if current == nil then
-			if entry.useDefault then current = entry.restorePlaceholder else current = configTab.placeholder[entry.var] end
-		end
-		controls.value = new("EditControl"):EditControl(anchor, { 12, y, 160, 20 }, current ~= nil and tostring(current / scale) or "", nil, "^%d%.%-", 14)
-		controls.range = new("LabelControl"):LabelControl(anchor, { 184, y + 2, 0, 14 }, scale == 10 and "metres (1 metre = 10 PoB units)"
-			or "Enter the amount you actually use")
-	end
-	controls.help = new("LabelControl"):LabelControl(anchor, { 12, y + 34, 0, 14 }, function()
-		if entry.choices then return "^7Nothing changes until you click Use value and then Apply." end
-		local _, err = guided.Number(entry, entry.valueBuild or configTab.build, controls.value.buf)
-		return err and (colorCodes.WARNING .. err) or "^7Nothing changes until you click Use value and then Apply."
-	end)
-	controls.save = new("ButtonControl"):ButtonControl(anchor, { 268, y + 70, 100, 22 }, "Use value", function()
-		local value = controls.value.buf
-		if entry.choices then value = controls.value.list[controls.value.selIndex].val end
-		if guided.Set(entry, value, configTab) then main:ClosePopup(); if onConfirmed then onConfirmed() end end
-	end)
-	controls.save.enabled = function() return entry.choices ~= nil or guided.Number(entry, entry.valueBuild or configTab.build, controls.value.buf) ~= nil end
-	controls.default = new("ButtonControl"):ButtonControl(anchor, { 12, y + 70, 172, 22 }, "Use PoB default", function()
-		guided.Default(entry, configTab)
-		main:ClosePopup()
-	end)
-	controls.default.shown = not entry.numeric
-	controls.close = new("ButtonControl"):ButtonControl(anchor, { 388, y + 70, 100, 22 }, "Cancel", function() main:ClosePopup() end)
-	main:OpenPopup(500, y + 108, entry.baseLabel, controls, nil, nil, "close")
-end
-function M.OpenGuided(configTab, inventory, apply, onApplied)
-	local width, height = scanPopupSize(532)
-	local entries, retired = guided.Entries(configTab, inventory)
-	local controls, anchor = { }, { "TOPLEFT", nil, "TOPLEFT" }
-	local function filter()
-		controls.list.list = { }
-		for _, entry in ipairs(entries) do if entry.available or controls.showAll.state then t_insert(controls.list.list, entry) end end
-		controls.list:SelectIndex(1)
-	end
-	controls.intro = new("LabelControl"):LabelControl(anchor, { 12, 16, 0, 14 },
-		"^7PoB can't find these in your build. Tick one to set it yourself.")
-	controls.showAll = new("CheckBoxControl"):CheckBoxControl(anchor, { 12, 48, 16 }, "Also show settings not used by this build", filter, nil, false)
-	controls.showAll.labelRight = true
-	controls.list = new("ListControl"):ListControl(anchor, { 12, 80, width - 24, height - 198 }, 22, "VERTICAL", false, { })
-	controls.list.showRowSeparators = true
-	controls.list.OnAnyKeyDown = closeListOnEscape
-	controls.list.GetRowValue = function(_, _, _, entry)
-		return (not entry.available and "^8[Not used] " or entry.selected and "^2[Chosen] " or colorCodes.WARNING .. "[Choose] ") .. "^7" .. entry.section .. ": "
-			.. entry.label
-	end
-	controls.list.OnSelClick = function(_, _, entry)
-		if entry.selected then entry.selected = false else M.EditGuided(entries, entry, configTab) end
-	end
-	controls.list.OnSelKeyDown = function(self, index, entry, key)
-		if key == "SPACE" then self:OnSelClick(index, entry) end
-	end
-	controls.list.AddValueTooltip = function(_, tooltip, _, entry)
-		tooltip:Clear()
-		for _, line in ipairs(main:WrapString(entry.reason, 14, 600)) do tooltip:AddLine(14, "^7" .. line) end
-		if not entry.available then tooltip:AddLine(14, "^8Not used by this build; left alone.") end
-	end
-	controls.help = new("LabelControl"):LabelControl(anchor, { 12, height - 102, 0, 14 }, "^7No maximums are filled in for you.")
-	controls.legacy = new("LabelControl"):LabelControl(anchor, { 12, height - 80, 0, 14 }, "^7" .. retired
-		.. " settings for old game versions are not shown.")
-	local function pending()
-		local count = 0
-		for _, entry in ipairs(entries) do
-			if entry.selected and (entry.current ~= entry.value or entry.useDefault or entry.clearPlaceholder and configTab.placeholder[entry.var] ~= nil) then
-				count = count + 1
-			end
-		end
-		return count
-	end
-	controls.save = new("ButtonControl"):ButtonControl(anchor, { width - 292, height - 40, 168, 22 }, function() return "Apply " .. pending() .. " settings" end, function()
-		if apply(configTab, entries) then main:ClosePopup(); if onApplied then onApplied() end end
-	end)
-	controls.save.enabled = function() return pending() > 0 end
-	controls.close = new("ButtonControl"):ButtonControl(anchor, { width - 112, height - 40, 100, 22 }, "Cancel", function() main:ClosePopup() end)
-	filter()
-	main:OpenPopup(width, height, "Other settings: your choices", controls, nil, nil, "close")
-	return entries
+	place()
+	popup = main:OpenPopup(480, footerY + 36, "Fight settings", controls, nil, nil, "close")
 end
 
 return M
