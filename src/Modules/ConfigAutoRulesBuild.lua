@@ -207,6 +207,15 @@ capability("sigilOfPowerStages", "assisted", text.sigilOfPowerStages.method)
 capability("conditionSacrificeMinion conditionBleeding conditionPoisoned multiplierPoisonOnSelf", "assisted", "Needs the exact source; confirm use.")
 
 
+-- Does an area around you reach the enemy, at the distance PoB calculates with?
+function Advanced.Reaches(context, radius)
+	local var = context.mainSkill.skillFlags.melee and "meleeDistance" or "projectileDistance"
+	return radius >= (context.env.configInput[var] or context.env.configPlaceholder[var] or 0)
+end
+function Advanced.Radius(context, skill)
+	local probe = context.probeSkill(skill)
+	return probe and probe.player.output.AreaOfEffectRadius or 0
+end
 function Advanced.Detect(context)
 	local env, emit = context.env, context.suggest
 	local actor = env.minion or env.player
@@ -329,6 +338,19 @@ function Advanced.Detect(context)
 			policy.Scenario("Keep using your Poison skill."))
 	end
 
+	-- https://poedb.tw/us/Petrified_Blood
+	local db = env.player.modDB
+	if db:GetCondition("AffectedByPetrifiedBlood") and not db:GetCondition("LowLife") then
+		local drinks = false
+		for index = 1, 5 do
+			local slot = context.build.itemsTab.slots["Flask " .. index]
+			local item = slot and slot.active and context.build.itemsTab.items[slot.selItemId]
+			if item and (item.base.subType == "Life" or item.base.subType == "Hybrid") then drinks = true end
+		end
+		emit("conditionLowLife", "Enabled source: Petrified Blood.\n" .. (drinks and "Does your Life Flask keep you above half Life?" or "Only a Life Flask can raise your Life above half."), drinks, "Low Life from Petrified Blood",
+			nil, nil, policy.Scenario("You save your Life Flask for emergencies."))
+	end
+
 	local enabled, otherMinion = { }, false
 	for _, active in ipairs(env.player.activeSkillList) do
 		if skillEnabled(active) then
@@ -347,7 +369,15 @@ function Advanced.Detect(context)
 				for _, candidate in ipairs(rule.skills) do
 					if applied[candidate] or sourceName:sub(1, #candidate + 4) == candidate .. " of " then matched = true end
 				end
-				if matched and (not rule.minion or active.minion)
+				-- https://poedb.tw/us/Pride
+				local dies = matched and rule.var == "prideEffect" and (context.pace.tier and policy.BossTime(context.pace, env) or context.pace.killTime)
+				if dies and dies >= 8 and context.pace.tier and Advanced.Reaches(context, Advanced.Radius(context, active)) then
+					emit(rule.var, "Enabled source: " .. sourceName .. ".", false, "Pride at full strength", rule.value, nil,
+						policy.Scenario("The boss stays in your Pride aura."))
+				elseif dies and dies < 8 then
+					emit(rule.var, "Enabled source: " .. sourceName .. ".\n" .. string.format("%s in about %.1fs, before Pride is at full strength.",
+						context.pace.tier and "The boss dies" or "Monsters die", dies), true, rule.question, rule.value)
+				elseif matched and (not rule.minion or active.minion)
 					and (not rule.needsMinion or otherMinion)
 					and (not rule.projectile or context.mainSkill.skillTypes[SkillType.Projectile])
 					and (not rule.other or enabled[rule.other])
@@ -865,17 +895,25 @@ function Ground.Detect(context)
 		end
 	end
 	-- Flask source text is inspected only when that actual slot is active.
+	local reaching
 	for index = 1, 5 do
 		local slot = context.build.itemsTab.slots["Flask " .. index]
 		local item = slot and context.build.itemsTab.items[slot.selItemId]
 		if item and slot.active and item.flaskData then
-			local creates = item.baseName == "Sulphur Flask"
+			-- https://poedb.tw/us/Bottled_Faith
+			local creates, radius = item.baseName == "Sulphur Flask", 18
 			for _, line in ipairs(item.explicitModLines or { }) do
 				if not line.disabled and item:CheckModLineVariant(line) and StripEscapes(line.line):lower() == "creates consecrated ground on use" then
 					creates = true
+				elseif not line.disabled and item:CheckModLineVariant(line) and StripEscapes(line.line):lower() == "consecrated ground created by this flask has tripled radius" then
+					radius = radius * 3
 				end
 			end
-			if creates then t_insert(consecrated, "Equipped and active flask: " .. item.name .. ". Use it to create Consecrated Ground.") end
+			if creates then
+				t_insert(consecrated, "Equipped and active flask: " .. item.name .. ". Use it to create Consecrated Ground.")
+				-- You move on from it in a map, but not in a boss fight
+				if context.pace.tier and Advanced.Reaches(context, radius) then reaching = consecrated[#consecrated] end
+			end
 		end
 	end
 	local replaceProfane, replaceFungal = false, false
@@ -901,7 +939,10 @@ function Ground.Detect(context)
 		end
 		if not replaceProfane and not replaceFungal then
 			-- A skill-specific replacement does not convert other generators.
-			if #remaining > 0 then
+			if reaching then
+				emit("conditionOnConsecratedGround", reaching, false, nil, nil, nil, policy.Scenario("You stay on your Consecrated Ground."))
+				emit("conditionEnemyOnConsecratedGround", reaching, false, nil, nil, nil, policy.Scenario("The boss stays on your Consecrated Ground."))
+			elseif #remaining > 0 then
 				ask("conditionOnConsecratedGround", table.concat(remaining, "\n"),
 					"Keep you and minions on the ground.")
 				ask("conditionEnemyOnConsecratedGround", table.concat(remaining, "\n"),

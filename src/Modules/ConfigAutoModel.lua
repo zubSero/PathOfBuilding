@@ -734,6 +734,29 @@ function M.ActiveFlasks(env, lifeOnly)
 	end)
 	return result
 end
+-- The seconds of a boss fight that a flask covers when you use it whenever you can.
+-- You start with full charges, and a boss gives none for kills.
+-- https://poedb.tw/us/Flasks  https://poedb.tw/us/Enkindling_Orb
+function Policy.FlaskTime(flask, pace)
+	local total = pace.bossTime + pace.phases * pace.phaseTime
+	if flask.constant or flask.used <= 0 then return total, total end
+	-- You only crit and get hit while you fight
+	local gain = flask.gain + flask.fightGain * pace.bossTime / total
+	local time, charges, covered = 0, flask.max, 0
+	for _ = 1, 1000 do
+		if time >= total or flask.duration <= 0 then break end
+		if charges < flask.used then
+			if gain <= 0 then break end
+			time, charges = time + (flask.used - charges) / gain, flask.used
+		else
+			charges = m_min(flask.max, charges - flask.used + (flask.pauses and 0 or gain * flask.duration))
+			covered = covered + m_max(0, m_min(flask.duration, total - time))
+			time = time + flask.duration
+		end
+	end
+	-- After that many uses the rest of the fight looks the same
+	return m_min(total, time < total and time > 0 and gain > 0 and covered / time * total or covered), total
+end
 -- Expected counts are rounded down. Fewer than one expected event offers one
 -- only with confirmation. Returns amount, review, belowOne.
 function M.Count(expected, review)
@@ -1380,6 +1403,13 @@ Text.questions = {
 -- Where a player finds an item or gem, without knowing PoB's slot names.
 local slotNames = { ["Weapon 1"] = "your main hand", ["Weapon 2"] = "your off hand", ["Weapon 1 Swap"] = "the main hand of your second weapon set",
 	["Weapon 2 Swap"] = "the off hand of your second weapon set" }
+function Text.Seconds(seconds)
+	return seconds >= 120 and string.format("%.0f min", seconds / 60) or string.format("%.0f s", seconds)
+end
+function Text.FlaskTime(flask, total)
+	if flask.share >= 0.995 then return "Active for the whole fight" end
+	return "Active for about " .. Text.Seconds(flask.time) .. " of this " .. Text.Seconds(total) .. " fight"
+end
 function Text.SlotName(slot)
 	if slot:match("^Jewel") then return "a jewel in your passive tree" end
 	if slot:match("^Flask") or slot == "Tincture" then return "one of your flasks" end

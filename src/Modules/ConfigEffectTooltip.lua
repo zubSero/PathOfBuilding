@@ -70,6 +70,15 @@ local function omission(row, set)
 		and (row.reason or info and info.reason or ""):find("These hits are not your own", 1, true) then
 		return "your " .. row.hitter .. " hit, and PoB can't tell if that counts", "This works when you hit yourself. PoB can't confirm that these hits count too."
 	end
+	local resonance = not row.configured and (row.reason or ""):match("every hit is mostly (%a+), so")
+	if resonance then
+		return "every hit is mostly " .. resonance .. " damage", fmt("A hit gives Resonance of the other elements, so you gain no %s Resonance and your lowest stays at 0.", resonance)
+	end
+	if not row.configured and ((row.reason or "") .. (row.info and row.info.reason or "")):find("Autoexertion stops your Warcries", 1, true) then
+		return "Autoexertion stops your Warcries from giving you Charges", "Warcries that Autoexertion triggers don't give Buffs or Charges. Use the Warcry yourself to get them."
+	end
+	local who, life, what = (row.reason or ""):match("(%a+ ?%a* dies?) in about ([%d.]+)s, before (.-)%.")
+	if who and not row.configured then return who:gsub("^%u", string.lower) .. " before " .. what, fmt("%s in about %ss.", who, life) end
 	if row.other and not row.configured and not rare then
 		if row.reason and row.reason:match("^A hit removes %d+ ES [af]") then return "enemy hits take part of your Energy Shield", row.reason end
 		if row.reason and row.reason:match("^Only true for part of the fight") then return "it is only true for part of the fight", row.reason end
@@ -141,6 +150,8 @@ local assumptions = {
 	{ "Stay still", "PoB assumes you stand still." }, { "The source keeps applying", "PoB assumes you keep using it." },
 	{ "You cast these spells", "PoB assumes you keep casting." }, { "You use this skill window", "PoB assumes you use it regularly." },
 	{ "Keep using the supported skill", "PoB assumes you keep using it." },
+	{ "save your Life Flask", "Only a Life Flask can raise your Life above half." }, { "You stay on your Consecrated", "It lasts as long as your flask, and PoB assumes you stay on it." },
+	{ "The boss stays on your Consecrated", "It lasts as long as your flask, and PoB assumes the boss stays on it." }, { "The boss stays in your Pride", "PoB assumes the boss stays near you." },
 }
 
 -- Why a setting that the scan filled in stays on, in the fewest words that prove it.
@@ -172,7 +183,8 @@ end
 local origins = { conditionBeenHitRecently = "enemies keep hitting you", conditionBeenHitByAttackRecently = "enemies keep attacking you",
 	multiplierBeenHitRecently = "enemies keep hitting you", conditionBlockedRecently = "you block often enough",
 	conditionSuppressedRecently = "you suppress spells often enough", conditionKilledRecently = "you keep killing monsters",
-	multiplierNearbyCorpse = "you keep killing monsters" }
+	multiplierNearbyCorpse = "you keep killing monsters", multiplierNearbyRareOrUniqueEnemies = "the boss is Unique",
+	multiplierNearbyEnemies = "the boss is near you" }
 
 -- What a source does, as in "Conductivity curses the enemy".
 local verbs = { Shocked = "Shock", Chilled = "Chill", Ignited = "Ignite", Frozen = "Freeze", Poisoned = "Poison", Scorched = "Scorch", Sapped = "Sap",
@@ -329,7 +341,25 @@ local function matchScan(row, info)
 	end
 end
 
+-- How much of a boss fight your flasks cover. PoB counts a flask you turned on as
+-- always active, but a boss gives no charges for kills. https://poedb.tw/us/Flasks
+local function describeFlasks(row)
+	local parts, short = { }, row.flasks[1].share < 0.995
+	for index, flask in ipairs(row.flasks) do
+		if index > 3 then
+			table.insert(parts, fmt("%d more", #row.flasks - 3))
+			break
+		end
+		table.insert(parts, flask.name .. (flask.share >= 0.995 and " all of it" or " about " .. plainText.Seconds(flask.time)))
+	end
+	row.first = short and "Your stats count these flasks as always active." or "On because your flasks last the whole fight."
+	row.second = short and fmt("In this %s fight they last: %s.", plainText.Seconds(row.total), table.concat(parts, ", ")) or ""
+	row.linkLine, row.badge = short and 2 or 1, "Estimated"
+	row.brief, row.omission = row.first, "PoB assumes you use each flask as soon as it has enough charges. A boss gives you none for kills."
+end
+
 function M.Describe(row, set, summary)
+	if row.flasks then return describeFlasks(row) end
 	local info = summary[row.var] or summary[row.amountVar]
 	-- Champion's Intimidate has a setting of its own for the same effect
 	if row.var == "conditionEnemyIntimidated" and not row.active and (not info or info.missing) then
@@ -444,6 +474,11 @@ end
 
 local function explainResult(row, line)
 	local first = row.sources[1]
+	if row.flasks then
+		line(row.omission)
+		if row.average and row.average < 0.995 then line(fmt("Averaged over the whole fight, you do about %.0f%% of the damage shown.", row.average * 100)) end
+		return
+	end
 	if row.exposure then
 		if row.configExposure and row.baseExposure and row.baseExposure < row.configExposure then
 			line(fmt("The strongest Exposure wins. The configured %g%% does not stack with %g%%.", row.configExposure, row.baseExposure))
@@ -543,7 +578,7 @@ function M.Fill(tooltip, row, width, action)
 		return
 	end
 	local basis = not row.active and "Not counted in your stats" or (row.edited or row.manual and row.configured) and "Set by you" or row.saved and "Saved"
-		or row.estimated and "Estimated" or row.configured and "Set by Auto-configure" or "Known from your build"
+		or (row.estimated or row.flasks) and "Estimated" or row.configured and "Set by Auto-configure" or "Known from your build"
 	line(row.title .. "   " .. (row.active and teal or muted) .. row.value .. "    " .. muted .. basis, gold)
 	line(StripEscapes(row.first))
 	if row.second and row.second ~= "" then line(StripEscapes(row.second)) end
@@ -553,7 +588,7 @@ function M.Fill(tooltip, row, width, action)
 	if row.gain and not row.active then
 		line(M.Missed(row) .. ".", gold)
 	elseif row.gain then
-		line(row.gain .. " compared with this build without it.", teal)
+		line(row.gain .. " compared with this build without " .. (row.flasks and "them." or "it."), teal)
 		line("Effects strengthen each other, so these numbers do not add up.", muted)
 	elseif row.active and row.small then
 		line("Changes your damage and Effective Hit Pool by less than 0.5%.", muted)
@@ -566,7 +601,7 @@ function M.Fill(tooltip, row, width, action)
 		tooltip:AddSeparator(7)
 		line(row.bonus and "Gets stronger from this" or "Where it is in your build", muted)
 		for i, source in ipairs(row.sources) do
-			if i > 3 then
+			if i > (row.flasks and 5 or 3) then
 				line(fmt("Click to see all %d sources.", #row.sources), muted)
 				break
 			end

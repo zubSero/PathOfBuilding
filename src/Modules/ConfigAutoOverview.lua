@@ -235,12 +235,20 @@ local function setRows(view, config)
 			table.insert(list.list, best)
 		end
 	end
+	local flasks = current and sources.Flasks(config, current)
+	view.average = nil
+	if flasks then
+		local result = results.flasks or { }
+		flasks.gain, flasks.small, flasks.average = result.text, result.small, result.average
+		view.average = flasks
+		table.insert(list.list, flasks)
+	end
 	sources.Sort(list.list, view.impact.set == set and view.impact.damage)
 	for index, row in ipairs(list.list) do
 		row.saved = set.autoActivity and not current
 		-- PoB can only leave out what a setting turns on
 		local result = results[row.var]
-		if row.active and not row.gain and not row.small and (result or not row.configured) then
+		if row.active and not row.flasks and not row.gain and not row.small and (result or not row.configured) then
 			row.unmeasured = result and result.none == false and "This only changes another skill in your Full DPS."
 				or "PoB can't show how much this adds, because your build also has it without this setting."
 		end
@@ -272,7 +280,7 @@ local function checkImpact(view, config)
 		end
 		for _, row in ipairs(view.controls.effects.list) do
 			local option = model.optionsByName[row.var]
-			if not row.other and option and (row.configured and (row.active or row.noImpact)
+			if row.flasks or not row.other and option and (row.configured and (row.active or row.noImpact)
 				or not row.configured and not row.active and (option.type == "check" or row.on)) then queue(row) end
 		end
 		for _, row in ipairs(view.others) do queue(row) end
@@ -280,7 +288,14 @@ local function checkImpact(view, config)
 	local row = table.remove(impact.queue, 1)
 	if not row then return end
 	local previous = impact.results[row.var]
-	local result = sources.Impact(config, row, view.summary and view.summary.damageGroup) or { }
+	if row.flasks then
+		local result = sources.FlaskImpact(config, row, view.summary)
+		-- One flask per frame
+		if not result then table.insert(impact.queue, 1, row) return end
+		impact.results[row.var], row.gain, view.revision = result, result.text, nil
+		if #impact.queue > 0 then return end
+	end
+	local result = row.flasks and impact.results[row.var] or sources.Impact(config, row, view.summary and view.summary.damageGroup) or { }
 	if not row.other and row.configured and (result.none or false) ~= (previous and previous.none or false) then view.revision = nil end
 	impact.results[row.var] = result
 	row.gain = result.text
@@ -484,7 +499,13 @@ function M.New(config, ui)
 			controls.tier.list = boss == "None" and regular or bosses
 			controls.tier:SelByValue(boss, "val")
 		end
-		list.y = barY + (short and 30 or 42)
+		local env = config.build.calcsTab.mainEnv
+		local skill = env and env.player.mainSkill
+		local damage = skill and not skill.skillData.showAverage and sources.Damage(env.player.output) or 0
+		if self.summary and self.summary.damageSkill then damage = config.build.calcsTab.mainOutput.FullDPS or 0 end
+		-- Your flasks can run out before the boss dies
+		local average = damage > 0 and self.average and (self.average.average or 1) < 0.995 and self.average
+		list.y = barY + (short and 30 or 42) + (average and (short and 16 or 8) or 0)
 		list.shown = #list.list > 0
 		list:Layout(width, math.max(48, vp.y + vp.height - y - list.y - 10))
 		self:ProcessControlsInput(events, vp)
@@ -492,16 +513,18 @@ function M.New(config, ui)
 
 		caption(x, y, 24, gold .. "Auto-configure")
 		caption(x, y + 32, 16, self:Status(), width)
-		local env = config.build.calcsTab.mainEnv
-		local skill = env and env.player.mainSkill
 		local title = skill and skill.activeEffect.grantedEffect.name or "Effects"
 		local space = width - right - (controls.tier:IsShown() and controls.tier.width + 12 or 0)
-		local damage = skill and not skill.skillData.showAverage and sources.Damage(env.player.output) or 0
-		if self.summary and self.summary.damageSkill then
-			title, damage = "your Full DPS skills", config.build.calcsTab.mainOutput.FullDPS or 0
+		if self.summary and self.summary.damageSkill then title = "your Full DPS skills" end
+		local function amountOf(value) return value >= 1e6 and string.format("%.1f million", value / 1e6) or formatNumSep(string.format("%.0f", value)) end
+		if average then
+			local seconds = "of this " .. model.Text.Seconds(average.total) .. " fight"
+			local text = "About " .. amountOf(damage * average.average) .. " on average, because your flasks cover only part " .. seconds .. "."
+			if DrawStringWidth(16, "VAR", text) > width then text = "About " .. amountOf(damage * average.average) .. " on average with flask downtime." end
+			caption(x, y + barY + 24, 16, muted .. text, width)
 		end
 		if damage > 0 and space > 130 then
-			local amount = "^7" .. (damage >= 1e6 and string.format("%.1f million", damage / 1e6) or formatNumSep(string.format("%.0f", damage)))
+			local amount = "^7" .. amountOf(damage)
 			caption(x, y + barY - 3, 26, amount, space)
 			local used = DrawStringWidth(26, "VAR", amount) + 10
 			local label = "damage per second with " .. title

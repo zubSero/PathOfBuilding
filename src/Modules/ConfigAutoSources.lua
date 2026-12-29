@@ -9,6 +9,7 @@ local scan = require("Modules.ConfigAutoScan")
 local grants = require("Modules.ConfigAutoGrants")
 local rules = require("Modules.ConfigAutoRulesBuild")
 local ailments, guided = rules.Advanced.ailments, rules.Guided
+local plainText = model.Text
 local t_insert = table.insert
 local M = { }
 
@@ -534,6 +535,90 @@ function M.Impact(config, row, group)
 	build.buildFlag = buildFlag
 	if not ok then ConPrintf("Could not check the impact of %s: %s", row.name, tostring(result)) end
 	return ok and result or nil
+end
+
+-- The boss fight of a setup with its current damage, including the boss time.
+function M.Fight(config, summary)
+	local pace = copyTable(summary.pace)
+	if pace.tier and summary.damageSkill then
+		pace.dps = (config.build.calcsTab.mainOutput.FullDPS or 0) * pace.activity
+		pace.bossTime = pace.dps > 0 and pace.life / pace.dps or nil
+	elseif pace.tier then pace.bossTime, pace.dps = model.Policy.BossTime(pace, config.build.calcsTab.mainEnv) end
+	return pace
+end
+
+-- One card for the flasks you use in a boss fight, the one that covers least first.
+function M.Flasks(config, summary)
+	local pace = #(summary.flasks or { }) > 0 and M.Fight(config, summary)
+	if not pace or not pace.bossTime then return end
+	local row = { var = "flasks", name = "Flasks", title = "Flasks", value = "On", active = true, flasks = { }, sources = { } }
+	for _, flask in ipairs(summary.flasks) do
+		-- You can delete a flask before the next scan
+		if config.build.itemsTab.items[flask.id] then
+			local time, total = model.Policy.FlaskTime(flask, pace)
+			t_insert(row.flasks, { name = flask.name, id = flask.id, time = time, share = time / total })
+			row.total = total
+		end
+	end
+	if not row.total then return end
+	table.sort(row.flasks, function(a, b)
+		if a.share ~= b.share then return a.share < b.share end
+		return a.id < b.id
+	end)
+	for _, flask in ipairs(row.flasks) do
+		local source = { name = flask.name, itemId = flask.id }
+		identify(config.build, source, { }, { })
+		source.trigger = plainText.FlaskTime(flask, row.total)
+		t_insert(row.sources, source)
+	end
+	return row
+end
+
+-- Calculates one step of what your flasks add, and returns the result after the last
+-- one. You use them together, so the flask that covers least runs out first. Every
+-- step turns off one more, with the settings that only that flask provides.
+function M.FlaskImpact(config, row, summary)
+	local build, input, slots = config.build, config.input, config.build.itemsTab.slots
+	local calcFunc, calcBase = build.calcsTab:GetMiscCalculator()
+	local function damage(output) return summary.damageSkill and (output.FullDPS or 0) or M.Damage(output) end
+	local with = damage(calcBase)
+	row.step = (row.step or 0) + 1
+	row.sum = row.sum or with * row.flasks[1].share
+	local buildFlag, saved, active = build.buildFlag, { }, { }
+	for index = 1, row.step do
+		local item = build.itemsTab.items[row.flasks[index].id]
+		for slot, control in pairs(slots) do
+			if control.selItemId == item.id and slot:match("^Flask") then active[control], control.active = control.active or false, false end
+		end
+		for _, entry in ipairs(summary) do
+			local source = (entry.reason or ""):match("[Aa]ctive flask: ([^\n]+)")
+			if source and source:sub(1, #item.name) == item.name and input[entry.var] and saved[entry.var] == nil then
+				saved[entry.var], input[entry.var] = input[entry.var], nil
+			end
+		end
+	end
+	local ok, output = pcall(function()
+		config:BuildModList()
+		return calcFunc(nil, summary.damageSkill ~= nil)
+	end)
+	for control, value in pairs(active) do control.active = value end
+	for var, value in pairs(saved) do input[var] = value end
+	config:BuildModList()
+	build.buildFlag = buildFlag
+	if not ok then
+		ConPrintf("Could not check the flasks: %s", tostring(output))
+		return { }
+	end
+	local following = row.flasks[row.step + 1]
+	row.sum = row.sum + damage(output) * ((following and following.share or 1) - row.flasks[row.step].share)
+	if following then return end
+	local text, change = gain(calcBase, output)
+	if summary.damageSkill then
+		local without = damage(output)
+		change = without > 0 and (with / without - 1) * 100 or 0
+		text = math.abs(change) >= 0.5 and string.format("%+.0f%% Full DPS", change) or nil
+	end
+	return { text = text, damage = change, change = change, small = not text, average = with > 0 and row.sum / with or nil }
 end
 
 -- Effects in use first. Both groups start with the largest damage gain, after

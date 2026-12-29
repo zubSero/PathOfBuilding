@@ -428,6 +428,52 @@ function M.FlaskLines(env)
 	table.sort(lines, function(a, b) return a.source == b.source and a.order < b.order or a.source < b.source end)
 	return lines
 end
+-- The utility flasks you turned on, with the charges they get in a boss fight.
+local function flaskSupply(ctx)
+	local env, result = ctx.combatEnv, { }
+	local db, out, slots = env.player.modDB, env.player.output, ctx.originalBuild.itemsTab
+	local crits = ctx.selfHit and policy.HitRate(ctx, out) * m_min(100, out.CritChance or 0) / 100 or 0
+	local shared, empty = 0, 0
+	for _, entry in ipairs(db:Tabulate("BASE", nil, "FlaskChargeOnCritChance")) do
+		local item = slots.items[tonumber(tostring(entry.mod.source):match("^Item:(%d+)"))]
+		if not (item and item.flaskData) then shared = shared + entry.value end
+	end
+	for index = 1, 5 do
+		if slots.slots["Flask " .. index].selItemId == 0 then empty = empty + 1 end
+	end
+	for _, item in ipairs(model.ActiveFlasks(env)) do
+		if not item.base.flask.life and not item.base.flask.mana then
+			local stats, lines, slot = item.flaskData, { }
+			for index = 1, 5 do
+				local control = slots.slots["Flask " .. index]
+				if control.selItemId == item.id then slot = control end
+			end
+			local critChance, perHit, pauses = shared, 0, false
+			itemLines(lines, "Flask", item)
+			for _, line in ipairs(lines) do
+				-- A flask with one of these only fills itself. https://poedb.tw/us/Stormblood
+				local text = model.NormalizeLine(line.text)
+				critChance = critChance + (tonumber(text:match("^([%d%.]+)%% chance to gain a flask charge when you deal a critical strike$"))
+					or text:match("^recharges 1 charge when you deal a critical strike$") and 100 or 0)
+				perHit = perHit + (tonumber(text:match("^gain (%d+) charges? when you are hit by an enemy$")) or 0)
+				pauses = pauses or text:match("^gains no charges during effect") ~= nil
+			end
+			local mod = stats.gainMod * (1 + db:Sum("INC", nil, "FlaskChargesGained") / 100)
+			local gain = db:Sum("BASE", nil, "FlaskChargesGenerated") + db:Sum("BASE", nil, "UtilityFlaskChargesGenerated")
+				+ db:Sum("BASE", nil, "FlaskChargesGeneratedPerEmptyFlask") * empty
+			t_insert(result, {
+				id = item.id, name = item.title or item.baseName, max = stats.chargesMax, pauses = pauses,
+				duration = stats.duration * calcLib.mod(db, nil, "FlaskDuration"),
+				used = stats.chargesUsed * calcLib.mod(db, nil, "FlaskChargesUsed") * (1 - m_min(100, db:Sum("BASE", nil, "FlaskChanceNotConsumeCharges")) / 100),
+				gain = gain * mod, fightGain = (crits * m_min(100, critChance) / 100 + perHit * ctx.facts.Incoming().rate) * mod,
+				-- Mageblood keeps these on without using them. https://poedb.tw/us/Mageblood
+				constant = not (slot and slot.active) or item.rarity == "MAGIC"
+					and db:Sum("BASE", nil, "LeftActiveMagicUtilityFlasks") + db:Sum("BASE", nil, "RightActiveMagicUtilityFlasks") > 0,
+			})
+		end
+	end
+	return result
+end
 function M.SourceLines(env)
 	local lines = { }
 	for slot, item in pairs(env.player.itemList) do
@@ -1383,7 +1429,7 @@ local function detect(build, mapping, seconds, planned, settings)
 	scans[suggestions] = { build = build, mapping = mapping, seconds = ctx.seconds, pace = ctx.pace, report = report, signature = "",
 		damageSkill = ctx.originalBuild ~= build and ctx.mainSkill.activeEffect.grantedEffect.name or nil,
 		damageGroup = ctx.originalBuild ~= build and ctx.originalBuild.mainSocketGroup or nil, noDamage = noDamage(ctx.env),
-		settings = settings, outputRevision = build.outputRevision, source = sourceStamp(build) }
+		flasks = ctx.pace.tier and flaskSupply(ctx) or { }, settings = settings, outputRevision = build.outputRevision, source = sourceStamp(build) }
 	return suggestions, report
 end
 -- Returns suggestions (proposals the user can select) and the full report.
@@ -1902,6 +1948,11 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 		if not support.IsInScope(var) or structural[var] then draft.input[var] = editedSet.input[var] end
 		if not editedSet.input[var] then rejected[var] = true end
 	end
+	-- The boss is Unique and the one enemy near you
+	local near = { }
+	for _, var in ipairs(mapping and { } or { "multiplierNearbyRareOrUniqueEnemies", "multiplierNearbyEnemies" }) do
+		if draft.input[var] == nil and edits[var] == nil then draft.input[var], near[var] = 1, true end
+	end
 	local config = setmetatable({ input = draft.input, placeholder = draft.placeholder, activeConfigSetId = draft.id,
 		configSets = { [draft.id] = draft }, autoRejected = rejected }, { __index = build.configTab })
 	local isolated = setmetatable({ configTab = config }, { __index = build })
@@ -1939,7 +1990,7 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 		reason = mapping and "Mapping uses regular enemies and allows effects from kills."
 			or "Boss fights assume no kills. They start with the boss of your manual setup, or a Pinnacle boss. Change it on the overview.",
 	} }
-	summary.pace = scans[entries].pace
+	summary.pace, summary.flasks = scans[entries].pace, scans[entries].flasks
 	summary.damageSkill, summary.damageGroup, summary.noDamage = scans[entries].damageSkill, scans[entries].damageGroup, scans[entries].noDamage
 	summary.checked = { }
 	for _, entry in ipairs(report) do
@@ -1997,7 +2048,7 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 		-- left out with a source, a manual value or a bonus in your build that asks for it.
 		local option = optionsByName[var]
 		if (option.type == "check" or option.type == "count" or option.type == "countAllowZero"
-			or option.type == "list" and entry.review and not entry.choices) and not kept and not savedQuest[var]
+			or option.type == "list" and (entry.review or applied[var]) and not entry.choices) and not kept and not savedQuest[var]
 			and (uncertain.limited[var] or not structural[var]) then
 			local proposed, manual = entry.review and entry.value, base.input[var]
 			if entry.numeric or entry.review and uncertain.limited[var] then
@@ -2021,8 +2072,10 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 		local family = budget and budget.group:match("^shrine:(%a+)$")
 		if family and not kept then summary.checked[var] = { on = true, manual = base.input[var], reason = entry.reason, random = family } end
 	end
+	for var in pairs(near) do summary.checked[var] = { on = 1, reason = "The boss is the one enemy near you." } end
 	for _, var in ipairs(partialEnemyLife) do
-		summary.checked[var] = { on = true, manual = base.input[var], reason = "Only true for part of the fight. Turn it on to see your damage at that moment." }
+		-- Losing damage in that part of the fight is not something you miss
+		summary.checked[var] = { on = true, manual = base.input[var], choice = not base.input[var], reason = "Only true for part of the fight. Turn it on to see your damage at that moment." }
 	end
 	-- Never drop a setting of yours in silence. The scan skips those that do nothing
 	-- for your main skill, but they can still matter to another skill in Full DPS.

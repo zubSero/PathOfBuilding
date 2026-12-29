@@ -161,6 +161,7 @@ local function parse(text)
 			break
 		end
 	end
+	if grant.event == "warcry" then rest = rest:gsub(" chance to grant ", " chance to gain ") end
 	local target = rest:match("^(against [%a ]-) have ")
 	if target then t_insert(clauses, target); rest = rest:sub(#target + 2) end
 	rest = rest:gsub("^always ", ""):gsub("^have an? ", ""):gsub("^have ", ""):gsub("^you and nearby allies ", ""):gsub("^you ", ""):gsub("^have ", "")
@@ -222,6 +223,8 @@ local function parse(text)
 		-- Whom it hits is part of the effect, up to the trigger
 		rest = rest:gsub("^ on enemies", ""):gsub("^ nearby", ""):gsub("^ enemies", ""):gsub("^ them", ""):gsub("^ within [%d%.]+ metres?", "")
 	end
+	-- https://poedb.tw/us/Mob_Mentality
+	rest = rest:gsub("^ per power$", function() grant.perPower = true return "" end)
 	local duration = take("for ([%d%.]+) seconds?") or take("lasting ([%d%.]+) seconds?")
 	grant.duration = tonumber(duration) or grant.duration
 	table.insert(clauses, rest)
@@ -336,12 +339,15 @@ function Grants.Rate(context, grant)
 	elseif event == "time" then rate = 1 / grant.interval
 	elseif event == "warcry" then
 		rate = 0
+		local silent
 		for _, skill in ipairs(model.ActiveSkills(env)) do
+			silent = silent or skill.skillData.triggeredByAutoexertion
 			local probe = skill.skillTypes[SkillType.Warcry] and model.IsDirect(skill) and (skill == main and env or context.probeSkill(skill))
 			local cooldown = probe and probe.player.output.Cooldown or 0
 			if cooldown > 0 then rate = m_max(rate, 1 / cooldown) end
 		end
-		if rate == 0 then return end
+		-- https://poedb.tw/us/Autoexertion
+		if rate == 0 then return nil, silent and grant.charges and "Autoexertion stops your Warcries from giving you Charges." or nil end
 	elseif event == "mana" or event == "life" then
 		rate = (out[event == "mana" and "ManaPerSecondCost" or "LifePerSecondCost"] or 0) * policy.Activity(context, out) / grant.spent
 	elseif event == "ailment" then
@@ -355,8 +361,14 @@ function Grants.Rate(context, grant)
 		elseif met == nil then ask = "PoB can't check \"" .. grant.clause .. "\"." end
 	end
 	if not rate then ask = ask or "PoB can't tell how often this happens." end
+	local chance = grant.chance
+	if grant.perPower then
+		-- A boss has 20 Power and a normal monster 1
+		local power = (out.WarcryPower or 0) > 0 and out.WarcryPower or context.pace.packSize or 0
+		chance = m_min(100, chance * power)
+	end
 	-- A timer or Warcry comes back at a fixed moment instead of at random
-	return rate and rate * grant.chance / 100, ask, event == "time" or event == "warcry"
+	return rate and rate * chance / 100, ask, event == "time" or event == "warcry"
 end
 
 -- The game does not tell how much Fortification a hit gives, so every source is a question.

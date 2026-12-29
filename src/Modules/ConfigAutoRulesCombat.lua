@@ -2541,12 +2541,16 @@ local function mixedResonance(facts, skill, out, allowed)
 	end
 	-- The type that is highest most often gains the least.
 	local gains = rate * (total - (shares[top] or 0))
+	if gains <= 0 and (shares[top] or 0) > 0 then
+		return { amount = 0, allowZero = true, reason = string.format("%s: every hit is mostly %s, so you gain no %s Resonance.",
+			skill.activeEffect.grantedEffect.name, top, top) }
+	end
 	local gaining = 1 - math.exp(-2 * gains)
 	if gains <= 0 or 25 * gaining <= 5 * (1 - gaining) then return end
 	local average = math.floor(math.max(0, 50 - 5 * math.exp(-2 * gains) / gains))
 	if average < 1 then return end
 	return {
-		amount = average, cap = 50, allowZero = true, review = average < 40, assumption = policy.Scenario("You keep hitting."),
+		amount = average, cap = 50, allowZero = true, assumption = policy.Scenario("You keep hitting."),
 		reason = string.format("%s: %.0f%% of hits are mostly %s and %.0f%% mostly %s, at %.1f hits per second.\nYour lowest count stays around %d.",
 			skill.activeEffect.grantedEffect.name, 100 * shares[top], top, 100 * shares[second], second, rate, average)
 	}

@@ -39,6 +39,7 @@ local subjects = {
 	{ "Killed", "HiredKiller2" }, { "BeenHit", "AntiStunNotable" }, { "LowLife", "LifeRegenerationLowlifeBonusNotable" },
 	{ "Focused", "CombatFocusNotable" }, { "Corpse", "CorpsesNotable" }, { "Warcr", "IncreasedWarcryNotable" }, { "Banner", "BannersNotable" },
 	{ "Taunt", "Champion/AnETaunt" }, { "Intimidate", "Champion/AnETaunt" }, { "Wither", "Occultist/WitheringPresence" }, { "Brand", "BrandDmgNotable" },
+	{ "flask", "FlaskNotableFlasksLastLonger" },
 	{ "Mine", "MineAreaOfEffectNotable" }, { "Golem", "GolemsNotable" }, { "Totem", "RangedTotemOffensive" }, { "[mM]inion", "Necromancer/GenericMinionNotable" },
 	{ "Mana", "ManaNotable" }, { "Movement", "MovementSpeedandEvasionPassive" }, { "Shocked", "Elementalist/ShockSpecialisation" },
 	{ "Chill", "ChillThemedNotable" }, { "Ignite", "IgniteAshNotable" }, { "Poison", "AttackPoisonNotable" }, { "Impale", "TwoHandedweaponImpalesNotable" },
