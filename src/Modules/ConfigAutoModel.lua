@@ -739,7 +739,7 @@ end
 -- totems, traps or mines you are free to walk.
 function M.StandsStill(context)
 	local main, out = context.mainSkill, context.env.player.output
-	return M.IsDirect(main) and not main.minion and not main.skillTypes[SkillType.Movement] and not main.skillTypes[SkillType.Travel]
+	return M.IsDirect(main) and not main.minion and not main.skillTypes[SkillType.CreatesMinion] and not main.skillTypes[SkillType.Movement] and not main.skillTypes[SkillType.Travel]
 		and not main.skillTypes[SkillType.Instant] and not context.env.player.modDB:GetCondition("Moving") and (out.Time or 0) > 0
 end
 -- Flasks activated in the Items tab, in slot order. An equipped inactive flask

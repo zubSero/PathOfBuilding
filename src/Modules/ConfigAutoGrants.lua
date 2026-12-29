@@ -408,8 +408,12 @@ local function fortifyChance(context, text)
 end
 -- The game does not tell how much Fortification a hit gives. But every hit adds its own
 -- amount, at most once per 0.1 seconds, and keeps it for the full duration. So PoB can
--- tell how much each hit needs to give, and assumes that a hit gives at least 1.
--- https://poedb.tw/us/Fortify  https://www.poewiki.net/wiki/Fortification
+-- tell how much each hit needs to give, and assumes that a hit on a boss gives at least 1.
+-- The amount depends on the share of the enemy's life that you deal. A hit that kills a
+-- monster gives a lot more, so in maps the hits only have to come often enough: 3 of
+-- them, or as many more as a monster needs hits, still last when you reach the next pack.
+-- https://poedb.tw/us/Fortify  https://poedb.tw/us/Version_3.16.0
+-- https://www.poewiki.net/wiki/Fortification
 local function fortification(context, lines)
 	local env, main, db = context.env, context.mainSkill, context.env.player.modDB
 	if context.derived.buffFortification or not context.selfHit or not main.skillTypes[SkillType.Melee] then return end
@@ -434,19 +438,33 @@ local function fortification(context, lines)
 		context.suggest("buffFortification", table.concat(reasons, "\n"), true, question)
 		return true
 	end
-	local hits = policy.HitRate(context, env.player.output) * context.pace.fighting * m_min(100, chance) / 100
+	local pace = context.pace
+	local hits = m_min(10, policy.HitRate(context, env.player.output) * m_min(100, chance) / 100)
 	if hits <= 0 then return end
 	local mods, cfg = main.skillModList, main.skillCfg
 	local cap = db:Override(nil, "MaximumFortification") or mods:Sum("BASE", cfg, "MaximumFortification")
 	local duration = (mods:Override(nil, "FortifyDuration") or data.misc.FortifyBaseDuration) * (1 + mods:Sum("INC", nil, "FortifyDuration") / 100)
-	local gains = m_min(10, hits) * duration
-	local needed = cap / gains
-	local assumption = policy.Scenario("Each hit gives at least 1 Fortification.")
-	if needed > 1 then
-		assumption.answer = string.format("each hit has to give about %.0f to stay at %g", math.ceil(needed), cap)
+	local gains, enough = hits * duration * pace.fighting
+	local assumption
+	if context.mapping and pace.killTime then
+		local fighting, left = 0, duration
+		while left > pace.travel do
+			fighting, left = fighting + m_min(left - pace.travel, pace.killTime), left - pace.travel - pace.killTime
+		end
+		gains = hits * fighting
+		enough = gains >= m_min(cap, 3 * m_max(1, pace.volleyTime * pace.speed))
+		assumption = policy.Scenario("Hits on normal monsters give a lot of Fortification.")
+	else
+		enough = gains >= cap
+		assumption = policy.Scenario("Each hit gives at least 1 Fortification.")
 	end
-	context.suggest("buffFortification", string.format("%s\nAbout %.1f hits that Fortify in %gs, for a maximum of %g.", table.concat(reasons, "\n"), gains,
-		duration, cap), needed > 1, question, nil, nil, assumption)
+	if not enough and context.mapping then
+		assumption.answer = string.format("only %.1f hits give it before you reach the next pack", gains)
+	elseif not enough then
+		assumption.answer = string.format("each hit has to give about %.0f to stay at %g", math.ceil(cap / gains), cap)
+	end
+	context.suggest("buffFortification", string.format("%s\nAbout %.1f hits that Fortify still last out of %gs, for a maximum of %g.", table.concat(reasons, "\n"), gains,
+		duration, cap), not enough, question, nil, nil, assumption)
 	return true
 end
 

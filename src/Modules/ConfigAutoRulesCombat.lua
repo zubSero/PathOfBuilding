@@ -256,6 +256,7 @@ function Events.Detect(context)
 		if skill.minion and skill ~= main then hasOtherMinion = true end
 		local fraction = skill == main and activity or 1
 		local name, id = skill.activeEffect.grantedEffect.name, skill.activeEffect.grantedEffect.id
+		-- A Warcry of Autoexertion counts as "Warcried Recently": https://www.poewiki.net/wiki/Autoexertion
 		if skill.skillTypes[SkillType.Warcry] and not warcryIds[id] and fraction > 0 and (isDirect(skill) or skill.skillData.triggeredByAutoexertion) then
 			warcryIds[id] = true
 			local out = probeOutput(context, skill)
@@ -590,7 +591,7 @@ function Mechanics.ChargeGeneration(context)
 	for _, skill in ipairs(model.ActiveSkills(context.env)) do
 		local per = isDirect(skill) and skillStats(skill).endurance_charge_granted_per_X_monster_power_during_endurance_warcry
 		local probe = per and per > 0 and probeOutput(context, skill)
-		local amount = probe and math.floor(power / per) or 0
+		local amount = probe and math.min(out.EnduranceChargesMax or 0, math.floor(power / per)) or 0
 		if amount > 0 and (probe.Cooldown or 0) > 0 then
 			local name = skill.activeEffect.grantedEffect.name
 			local fraction = skill == main and policy.Activity(context, out) or 1
@@ -767,6 +768,9 @@ function Mechanics.Detect(context)
 				description = string.format("%.1f uses per second spend about %.1f charges and gain %.1f. About %.1f charges left on average.", uses,
 					uses * spend, rate, average) }
 			consumes = losses[charge]
+		elseif burst and burst.assumption.automatic and burst.assumption.cooldown <= duration then
+			-- Every use comes before the charges of the last one run out, so they add up
+			generated = math.max(0, retainedCap - minimum)
 		elseif burst then
 			generated = generated + (model.StackCount(seconds, { rate = burst.rate, perEvent = burst.perEvent, first = burst.first, duration = duration,
 				refresh = true, cap = math.max(0, retainedCap - minimum) }) or 0)
@@ -1194,6 +1198,7 @@ function Buildup.Detect(context)
 	local infusionReasons, galeReasons, spiritReasons = { }, { }, { }
 	local galeLoss, fragileGain, fragileDecay, fragileCap, fragileHitGain, fragileHitLoss = false, 0, 0, nil, false, false
 	local fragileReasons, warcryValour, valourReasons = { }, 0, { }
+	local valourGain, valourAlways = 1, false
 	for _, line in ipairs(lines) do
 		local text = line.text
 		local interval = tonumber(text:match("^gain spirit infusion every ([%d%.]+) seconds? while channelling a spell$"))
@@ -1226,6 +1231,8 @@ function Buildup.Detect(context)
 		if text == "gain up to maximum fragile regrowth when hit" then fragileHitGain = true; t_insert(fragileReasons, line.source) end
 		local valour = tonumber(text:match("^gain (%d+) valour when you warcry, if able$")) or 0
 		if valour > 0 then warcryValour = warcryValour + valour; t_insert(valourReasons, line.source) end
+		valourGain = valourGain + (tonumber(text:match("^(%d+)%% increased valour gained$")) or 0) / 100
+		valourAlways = valourAlways or text == "having a placed banner does not prevent you gaining valour"
 	end
 	local activity = policy.Activity(context, out)
 	if infusionInterval and activity > 0 and db:Flag(nil, "Condition:CanGainSpiritInfusion") and isDirect(main) and main.skillTypes[SkillType.Channel]
@@ -1310,19 +1317,20 @@ function Buildup.Detect(context)
 			local hits = context.selfHit and env.enemy.modDB:GetCondition("RareOrUnique") and policy.HitRate(context, out) or 0
 			baseRate = math.min(2, math.max(hits, killRate))
 		end
-		local extra, extraAmount, warcryIds = 0, 0, { }
+		baseRate = baseRate * valourGain
+		local extra, warcryIds = 0, { }
 		if warcryValour > 0 then
 			for _, skill in ipairs(active) do
 				local id = skill.activeEffect.grantedEffect.id
-				if isDirect(skill) and skill.skillTypes[SkillType.Warcry] and not warcryIds[id] then
+				-- Autoexertion counts too: https://www.poewiki.net/wiki/Autoexertion
+				if skill.skillTypes[SkillType.Warcry] and not warcryIds[id] and (isDirect(skill) or skill.skillData.triggeredByAutoexertion) then
 					warcryIds[id] = true
 					local result = probeOutput(context, skill)
 					if result and (result.Cooldown or 0) > 0 and policy.Activity(context, result) > 0 then
 						local usesPerSecond = policy.Activity(context, result) / result.Cooldown
-						extra = extra + warcryValour * usesPerSecond
-						local uses = math.max(1, math.floor(seconds * usesPerSecond + 1e-8))
-						extraAmount = extraAmount + uses * warcryValour
-						t_insert(valourReasons, skill.activeEffect.grantedEffect.name .. ": " .. uses .. " use(s), " .. warcryValour .. " Valour each.")
+						extra = extra + warcryValour * valourGain * usesPerSecond
+						t_insert(valourReasons, string.format("%s: every %.1fs, %g Valour each.", skill.activeEffect.grantedEffect.name, 1 / usesPerSecond,
+							warcryValour * valourGain))
 					end
 				end
 			end
@@ -1337,16 +1345,18 @@ function Buildup.Detect(context)
 			buildup, planted = math.min(buildup, context.pace.killTime), math.min(planted, context.pace.killTime)
 		end
 		local maximum = db:Sum("BASE", nil, "MaximumValour")
-		local expected = math.min(maximum, baseRate * buildup + extraAmount * buildup / seconds)
+		-- Some builds also gain it while the Banner is placed, so they can plant the next one at once
+		if valourAlways then buildup = 0 end
+		local expected = math.min(maximum, (baseRate + extra) * (valourAlways and planted or buildup))
 		if expected > 0 then
 			local assumption = policy.Scenario("You plant your Banner and fight inside it.")
 			assumption.valourGeneration = { rate = baseRate, maximum = maximum }
 			local perValour = (skillStats(banner)["banner_buff_effect_+%_final_per_resource"] or 0) / 100
 			local average = perValour > 0 and (planted / (planted + buildup) * (1 + perValour * expected) - 1) / perValour or 0
 			emit("bannerPlanted", "Enabled source: " .. bannerName .. ".", false, "Banner planted", nil, nil, assumption)
-			number("bannerValour", math.max(1, average), string.format("Banner: %.2f Valour/s from melee, %.2f/s from Warcries; "
+			if average >= 1 then number("bannerValour", average, string.format("Banner: %.2f Valour/s from melee, %.2f/s from Warcries; "
 				.. "%.1fs buildup, then %.1fs planted, maximum %g.", baseRate, extra, buildup, planted, maximum)
-				.. (extra > 0 and ("\n" .. table.concat(valourReasons, "\n")) or ""), false, { "bannerPlanted" }, assumption)
+				.. (extra > 0 and ("\n" .. table.concat(valourReasons, "\n")) or ""), false, { "bannerPlanted" }, assumption) end
 		else
 			local assumption = policy.Scenario("You plant your Banner and fight inside it.")
 			assumption.answer = "it needs Valour, which only your own melee hits and kills give"
@@ -2035,6 +2045,15 @@ define(History, "multiplierWarcryPower", "amount", "automatic", function(facts)
 	end
 end)
 define(History, "multiplierAffectedByWarcryBuffDuration", "elapsed", "assisted", function(facts)
+	-- One Warcry whose buff lasts until you can use it again keeps you affected
+	for _, skill in ipairs(facts.Active()) do
+		local probe = personal(skill) and skill.skillTypes[SkillType.Warcry] and facts.Probe(skill)
+		local out = probe and probe.player.mainSkill.buffSkill and probe.player.output
+		if out and (out.Cooldown or 0) > 0 and (out.Duration or 0) >= out.Cooldown then
+			return { known = true, upkeep = true, duration = out.Duration, assumption = policy.Warcry(out.Cooldown),
+				reason = string.format("%s: its buff lasts %gs, and you can use it every %.1fs.", skill.activeEffect.grantedEffect.name, out.Duration, out.Cooldown) }
+		end
+	end
 	local selected = durationWindow(facts, function(skill)
 		if not personal(skill) or not skill.skillTypes[SkillType.Warcry] then return false end
 		local probe = facts.Probe(skill)

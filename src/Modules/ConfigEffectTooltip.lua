@@ -175,6 +175,7 @@ local assumptions = {
 	{ "Buildup from your source", "It builds up during the fight." }, { "You keep hitting", "PoB assumes you keep hitting." },
 	{ "Keep channelling", "PoB assumes you keep channelling." }, { "enemy your Brand marks", "PoB assumes you hit the Branded enemy." },
 	{ "You stand still while", "PoB assumes you stand still while you attack." }, { "You fight next to", "PoB assumes you fight next to the enemy." },
+	{ "Hits on normal monsters give", "PoB assumes hits on normal monsters give a lot of it." },
 	{ "Each hit gives at least 1 Fort", "PoB assumes each hit gives at least 1. Very weak hits can give none." },
 	{ "You use your Warcries next", "PoB assumes you use them next to a pack." },
 	{ "You plant your Banner", "PoB assumes you plant it when you have Valour, and fight inside it." }, { "The source keeps applying", "PoB assumes you keep using it." },
@@ -215,7 +216,7 @@ local origins = { conditionBeenHitRecently = "enemies keep hitting you", conditi
 	conditionSuppressedRecently = "you suppress spells often enough", conditionKilledRecently = "you keep killing monsters",
 	multiplierNearbyCorpse = "you keep killing monsters", multiplierNearbyRareOrUniqueEnemies = "the boss is Unique",
 	multiplierNearbyEnemies = "the boss is near you", bannerValour = "your melee hits and kills give you Valour",
-	multiplierWarcryPower = "each normal monster in a pack gives 1 Power" }
+	conditionAtCloseRange = "your main skill is a melee attack", multiplierWarcryPower = "each normal monster in a pack gives 1 Power" }
 
 -- What a source does, as in "Conductivity curses the enemy".
 local verbs = { Shocked = "Shock", Chilled = "Chill", Ignited = "Ignite", Frozen = "Freeze", Poisoned = "Poison", Scorched = "Scorch", Sapped = "Sap",
@@ -335,6 +336,10 @@ local function sentences(row, omitted)
 		end
 		if row.was == "Off" then return "On because " .. (first and relation(row, first) or "PoB assumes it") .. ".", "It was off before Auto-configure.", first and 1 end
 		if ally then return "On because your " .. (row.reason:match("friendly (%a)") == "s" and "Spectre, " or "Minion, ") .. nameColour .. ally .. plainColour .. (row.title:find("buffs") and ", gives you its buffs." or ", provides it."), "" end
+		if row.var == "bannerValour" and row.reason then
+			local melee, cries = row.reason:match("([%d.]+) Valour/s from melee, ([%d.]+)/s from Warcries")
+			if cries and tonumber(cries) > tonumber(melee) then return "On because your Warcries give you Valour.", basis(row) end
+		end
 		if not first then return "On because " .. (origins[row.var] or "your build provides it") .. ".", basis(row) end
 		local how = row.configured and basis(row) or ""
 		if how == "" and first.condition then how = first.condition == "KilledRecently" and "PoB assumes you keep killing." or "PoB counts that as always true." end
