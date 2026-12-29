@@ -256,12 +256,12 @@ function Advanced.Detect(context)
 				local usesEstimate = estimate > guaranteed
 				local assumption = usesEstimate and policy.Refresh(context.settings, frequency, output[ailment .. "Duration"] or 0, seconds) or nil
 				local frequent = not usesEstimate or (not critOnly and assumption.automatic)
-				local reason = guaranteed > 0 and ("PoB derives an independent " .. ailment .. " source of " .. guaranteed .. "%.") or ""
+				local reason = guaranteed > 0 and ("Your build applies " .. ailment .. " of at least " .. guaranteed .. "% to the enemy.") or ""
 				local travelName, travelUse
 				if not usesEstimate then travelName, travelUse = travelSource(ailment, guaranteed) end
 				if travelName then
 					assumption, frequent = travelUse, travelUse.automatic
-					reason = reason .. " Its source is the travel skill " .. travelName .. ", reused before its area expires."
+					reason = reason .. " It comes from " .. travelName .. ", which you use again before its area is gone."
 				end
 				if usesEstimate then
 					-- The combined estimate uses the best hand. Read its hit and

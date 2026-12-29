@@ -507,7 +507,7 @@ describe("TestConfigAuto", function()
 			assert.is_falsy(config.input.buffFortification)
 			local effect = effects().buffFortification
 			assert.is_false(effect.active)
-			assert.are.equal("From Leap Slam", effect.source)
+			assert.is_truthy(StripEscapes(effect.second):find("Leap Slam (gem in your Skills tab) has Fortify Support", 1, true))
 			local tooltip = config.setupView.controls.effects.tooltip
 			require("Modules.ConfigEffectTooltip").Fill(tooltip, effect, 380)
 			local lines = { }
@@ -558,8 +558,8 @@ describe("TestConfigAuto", function()
 			assert.are.equal("On", rows.buffFortification.manual)
 			assert.are.equal("Off", rows.buffFortification.value)
 			local reason = rows.buffFortification.reason
-			assert.is_truthy(reason:find("enabled in the manual set", 1, true))
-			assert.is_truthy(reason:find("disabled in the generated set", 1, true))
+			assert.is_truthy(reason:find("You had this on before", 1, true))
+			assert.is_truthy(reason:find("This setup leaves it off", 1, true))
 		end)
 
 		it("describes the actual saved checkbox when a fresh setup would turn it off", function()
@@ -574,7 +574,7 @@ describe("TestConfigAuto", function()
 			build.configTab.setupView.controls.details:Click()
 			local rows = detailRows()
 			assert.are.equal("Outdated", rows.buffFortification.status)
-			assert.is_falsy(rows.buffFortification.reason:find("disabled in the generated set", 1, true))
+			assert.is_falsy(rows.buffFortification.reason:find("This setup leaves it off", 1, true))
 		end)
 
 		it("asks once before regenerating saved setups with different local preferences", function()
@@ -981,10 +981,10 @@ describe("TestConfigAuto", function()
 			assert.are.equal("Outdated", rows.conditionKilledRecently.status)
 			-- Hovers name the build source, not only the generic question
 			assert.is_truthy(rows.buffArcaneSurge.reason:find("Fireball", 1, true))
-			assert.is_truthy(popup.controls.intro:GetProperty("label"):find("fresh scan", 1, true))
+			assert.is_truthy(popup.controls.intro:GetProperty("label"):find("Your build changed", 1, true))
 			assert.is_nil(config.input.conditionKilledRecently)
 			main:ClosePopup()
-			assert.is_truthy(view:Status():find("out of date", 1, true))
+			assert.is_truthy(view:Status():find("Your build changed", 1, true))
 			local id = config.activeConfigSetId
 			assert.are.equal("Update setup", config.setupView.controls.update:GetProperty("label"))
 			config.setupView.controls.update:Click()
@@ -1002,7 +1002,7 @@ describe("TestConfigAuto", function()
 			assert.is_true(current.buffOnslaught.active)
 			assert.is_falsy(config.input.buffOnslaught)
 			assert.is_false(current.useFrenzyCharges.active)
-			assert.is_truthy(current.useFrenzyCharges.source:find("Setup Test", 1, true))
+			assert.is_truthy(current.useFrenzyCharges.second:find("Setup Test", 1, true))
 			assert.is_nil(current.conditionEnemyShocked)
 			build.viewMode = "CONFIG"
 			local selectEffect = config.setupView.controls.effects.onSelect

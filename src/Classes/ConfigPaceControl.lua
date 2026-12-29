@@ -61,7 +61,7 @@ function PaceControl:DrawCycle(x, y, w)
 	end
 	part(x, fight, fightColour, pace.killTime, "Killing: " .. seconds(pace.killTime),
 		fmt("%s monsters, %s hit at a time%s.", count(pace.packSize), count(pace.perHit), pace.count > 1 and fmt(" by each of your %d attackers", pace.count) or ""),
-		fmt("%s rounds x %s each.", count(pace.volleys), seconds(pace.volleyTime)))
+		fmt("%s times %s to hit the whole pack.", count(pace.volleys), seconds(pace.volleyTime)))
 	part(x + fight + 2, m_max(0, w - fight - 2), travelColour, pace.travel, "Travelling: " .. seconds(pace.travel),
 		"From your last attack on one pack to the first on the next.")
 	text(x, barY + 30, 14, muted .. "0s")
@@ -85,7 +85,7 @@ function PaceControl:DrawTravel(x, y, w)
 	local pace, mover, blink = self.pace, self.pace.mover, self.pace.blink
 	text(x, y, 16, title .. fmt("Reaching the next pack, %s metres away", count(pace.distance)))
 	local bars = { { name = "Walking", value = pace.walkTime, fmt("Walking: %.1f metres per second", pace.walkSpeed),
-		"Base movement speed with your modifiers." } }
+		"How fast you run, with your boots, passives and buffs." } }
 	if mover then
 		t_insert(bars, { name = mover.name, value = pace.moveTime, fmt("%s: %.1f metres per second", mover.name, mover.range / mover.time),
 			fmt("%.1f metres every %s.", mover.range, seconds(mover.time)) })
@@ -106,8 +106,8 @@ function PaceControl:DrawLimit(x, y, w)
 	self:DrawBars(x, y + 26, w, {
 		{ name = "Time between your hits", value = action, colour = action >= damage and fightColour, "Time between your hits: " .. fmt("%.3fs", action),
 			fmt("%.2f hits per second, after your chance to hit.", pace.speed) },
-		{ name = "Dealing one monster's life", value = damage, colour = damage > action and fightColour, "Dealing one monster's life: " .. fmt("%.3fs", damage),
-			fmt("%s life / %s damage per second.", count(pace.life), count(pace.dps)) },
+		{ name = "Time to deal one monster's life", value = damage, colour = damage > action and fightColour, "Time to deal one monster's life: " .. fmt("%.3fs", damage),
+			fmt("A monster has %s life. You deal %s damage per second, before extra buffs.", count(pace.life), count(pace.dps)) },
 	})
 	text(x, y + 112, 14, muted .. (action >= damage and "Your hits kill at once. Hitting more often kills faster."
 		or "Monsters survive a hit. More damage kills faster."))
@@ -125,7 +125,7 @@ function PaceControl:DrawCharges(x, y, w, h)
 	for index, charge in ipairs(self.charges) do
 		local sx = x + (index - 1) * slot
 		local calc, shares = charge.calculation, charge.calculation.shares
-		text(sx, y + 22, 14, fmt("^7%s: %.1f on average, counts as %d", charge.name, calc.average, calc.retained))
+		text(sx, y + 22, 14, fmt("^7%s: PoB counts %d, your average is %.1f", charge.name, calc.retained, calc.average))
 		box(grid, sx, bottom, slot - 14, 1)
 		local step = (slot - 14) / #shares
 		for n, share in ipairs(shares) do
@@ -135,7 +135,7 @@ function PaceControl:DrawCharges(x, y, w, h)
 			text(cx, bottom + 3, 14, (amount == calc.retained and "^7" or muted) .. amount, "CENTER_X")
 			self:Zone(m_floor(cx - step / 2), top, step, bottom - top + 18, fmt("%d %s: %.0f%% of the time", amount, charge.name, share * 100),
 				fmt("%s Charges last %gs.", calc.rate > 1 and fmt("%.1f gains per second.", calc.rate) or fmt("One gain every %s.", seconds(1 / calc.rate)), calc.duration),
-				fmt("Auto-configure uses the average, rounded to %d.", calc.retained))
+				fmt("You have a different number at each moment. PoB needs one, so it uses the average: %d.", calc.retained))
 		end
 	end
 end
@@ -147,17 +147,17 @@ function PaceControl:DrawNumbers(x, y, w)
 	if pace.tier then
 		rows = {
 			{ "Average boss life (level " .. pace.enemyLevel .. ")", count(pace.life), "Assumed" },
-			{ "Your damage per second", count(pace.dps), "PoB" },
-			{ "Waiting during phases", pace.phases .. " x " .. pace.phaseTime .. "s", "Assumed" },
+			{ "Your damage per second", count(pace.dps), "Your build" },
+			{ "Time you can't hit the boss", pace.phases .. " x " .. pace.phaseTime .. "s", "Assumed" },
 			{ "Enemy hits at you", fmt("%.1f/s", pace.incoming), "Assumed" },
-			{ "Cannot be blocked", fmt("%.0f%%", pace.unblockable * 100), "Boss skills" },
+			{ "Boss hits you can't block", fmt("%.0f%%", pace.unblockable * 100), pace.tier == "Boss" and "Assumed" or "Boss skills" },
 		}
 	elseif pace.killTime then
 		rows = {
 			{ "Monster life (level " .. pace.enemyLevel .. ")", count(pace.life), "Game data" },
-			{ "Your damage before effects", count(pace.dps), "PoB" },
-			{ "Hits per second before effects", fmt("%.2f", pace.speed), "PoB" },
-			{ "Your movement speed", fmt("%.1f m/s", pace.walkSpeed), "PoB" },
+			{ "Damage before extra buffs", count(pace.dps), "Your build" },
+			{ "Hits per second before them", fmt("%.2f", pace.speed), "Your build" },
+			{ "Your movement speed", fmt("%.1f m/s", pace.walkSpeed), "Your build" },
 			{ "Monsters in a pack", count(pace.packSize), "Assumed" },
 			{ "Monsters hit by each attack", count(pace.perHit), "Assumed" },
 			{ "Enemy hits at you", fmt("%.1f/s", pace.incoming), "Assumed" },
@@ -173,8 +173,10 @@ function PaceControl:DrawNumbers(x, y, w)
 		self:Zone(x, y + 6 + 7 * 18, w, 18, fmt("%.1f enemy hits per second on average", pace.incoming),
 			"Enemies attack while you fight and during the last half of each trip.")
 	elseif pace.tier then
-		self:Zone(x, y + 6 + 18, w, 18, "Average life of a few bosses of this type", "PoB already includes the 70% less damage taken of Uber bosses in your damage.")
-		self:Zone(x, y + 6 + 5 * 18, w, 18, "Hits you cannot block or suppress", "Share among PoB's boss skills, by how often each is used.")
+		self:Zone(x, y + 6 + 18, w, 18, "Average life of a few bosses of this type",
+			pace.tier == "Uber" and "Your damage already counts that Uber bosses take less damage." or nil)
+		self:Zone(x, y + 6 + 5 * 18, w, 18, "Hits you can't block or suppress",
+			pace.tier == "Boss" and "PoB has no skill list for map bosses." or "Counted from the skills of these bosses, by how often they use each.")
 	end
 end
 
@@ -193,7 +195,7 @@ function PaceControl:Draw(viewPort)
 		y = y + 312
 	elseif not pace.tier then
 		text(x, y, 24, "^7No kills assumed")
-		text(x, y + 28, 14, muted .. (not pace.packSize and "This setup uses a regular enemy instead of a boss."
+		text(x, y + 28, 14, muted .. (not pace.packSize and "This setup uses a regular enemy instead of a boss, so effects that need a kill are off."
 			or pace.packSize == 0 and "Combat pace has no monsters in a pack." or "This setup deals no damage."))
 		y = y + 58
 	else

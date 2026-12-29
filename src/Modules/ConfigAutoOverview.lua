@@ -92,14 +92,14 @@ local function status(config, ui)
 	local set = ui.Active(config)
 	if config.autoSetupPending then return "Updating..." end
 	local state = set and config.autoSetupCache[set]
-	if state and state.outdated then return colorCodes.WARNING .. "Setup is out of date. Update to refresh it." end
+	if state and state.outdated then return colorCodes.WARNING .. "Your build changed since this was made. Click Update setup." end
 	if set and not (state and state.summary) then return amber .. (narrow and "Saved setup. Click to update." or "Saved setup. Update it to check your current build.") end
 	local env = config.build.calcsTab.mainEnv
 	local skill = env and env.player.mainSkill
 	if skill and not model.SkillEnabled(skill) then
-		return colorCodes.WARNING .. "Main skill disabled. Check Skills and Items."
+		return colorCodes.WARNING .. "Your main skill is turned off, so PoB can't calculate it. Check the Skills tab."
 	elseif skill and skill.activeEffect.grantedEffect.id == "Melee" then
-		return config.build.skillsTab.socketGroupList[1] and "Using Default Attack. Check your main skill." or "Add your main skill in Skills to get started."
+		return config.build.skillsTab.socketGroupList[1] and "PoB is calculating your basic attack, not a skill. Pick your skill under Main Skill, top left." or "Add your main skill in Skills to get started."
 	end
 	if not set then return narrow and "Choose what you want to check." or "Choose Mapping or Boss fight. PoB fills in the settings from your gear, passives and skills." end
 	local target = ({ None = "regular monster", Boss = "map boss", Pinnacle = "Pinnacle boss", Uber = "Uber Pinnacle boss" })[set.input.enemyIsBoss]
@@ -225,7 +225,6 @@ local function setRows(view, config)
 		row.trigger = first and first.trigger
 		actions(row, set, edited)
 		effectTooltip.Describe(row, set, summary)
-		row.source, row.more = effectTooltip.Source(row)
 		if selection == row.var then list.selIndex = index end
 	end
 	if view.set ~= set then list.scrollBar:SetOffset(0) end
@@ -306,11 +305,11 @@ function M.New(config, ui)
 		ui.UseManual(config)
 	end)
 	controls.manual.shown = function() return ui.Enabled() and view.settings and ui.Active(config) ~= nil end
-	controls.manual.tooltipText = "Set everything yourself, without Auto-configure.\nMapping and Boss fight keep their own setup."
+	controls.manual.tooltipText = "Turn Auto-configure off and set everything yourself.\nMapping and Boss fight keep their own setup."
 	controls.markers = new("CheckBoxControl"):CheckBoxControl(nil, { 0, 0, 16 }, "Show scan indicators", function(state)
 		main.showAutoConfigureMarkers = state
 		main:SaveSettings()
-	end, "Show what the scan found beside each setting.", main.showAutoConfigureMarkers ~= false)
+	end, "Green check: fits your build. Red x: does not fit. Orange ?: PoB can't be sure.", main.showAutoConfigureMarkers ~= false)
 	controls.markers.labelRight = true
 	controls.markers.shown = controls.back.shown
 	controls.settings = new("ButtonControl"):ButtonControl(anchor, { 0, 0, 130, 24 }, "All settings", function()
@@ -359,8 +358,8 @@ function M.New(config, ui)
 		button.Draw, button.short, button.description = drawChoice, short, description
 		return button
 	end
-	controls.maps = activity("maps", "Mapping", "memoryicon", "On-kill effects count", "Packs of regular monsters. On-kill effects count.")
-	controls.boss = activity("boss", "Boss fight", "exarchicon", "No on-kill effects", "One boss. On-kill effects don't count.")
+	controls.maps = activity("maps", "Mapping", "memoryicon", "Bonuses from kills count", "Many monsters. Bonuses you get from kills count.")
+	controls.boss = activity("boss", "Boss fight", "exarchicon", "No bonuses from kills", "One boss, no kills. Bonuses from kills don't count.")
 	controls.update = new("ButtonControl"):ButtonControl(anchor, { 0, 70, 134, 22 }, "Update setup", function()
 		selectActivity(ui.Active(config).autoActivity)
 	end)
@@ -373,7 +372,7 @@ function M.New(config, ui)
 	end
 	controls.update.tooltipText = "Check your build again and keep your edits."
 	controls.details = new("ButtonControl"):ButtonControl(anchor, { 0, 70, 90, 22 }, "Details...", function() ui.OpenDetails(config) end)
-	controls.details.tooltipText = "See every setting that differs from your manual setup, and how your fights are estimated."
+	controls.details.tooltipText = "See every setting Auto-configure changed, and how PoB estimates your fights."
 	-- The window keeps its rows, so wait until the setup matches the build.
 	controls.details.enabled = function() return not config.build.buildFlag and not config.autoSetupPending end
 	-- The same boss types as in All settings. The choice stays with this setup.
@@ -402,7 +401,7 @@ function M.New(config, ui)
 		local set = ui.Active(config)
 		return set ~= nil and set.autoActivity == "boss"
 	end
-	controls.tier.tooltipText = "Check your build against this type of boss."
+	controls.tier.tooltipText = "PoB calculates your damage and defences against this type of boss."
 	local list = new("ConfigEffectListControl"):ConfigEffectListControl(anchor, function(row, action)
 		if not config.build.buildFlag and not config.autoSetupPending then M.OpenEffect(config, ui, row, action) end
 	end)
@@ -433,7 +432,7 @@ function M.New(config, ui)
 			end
 		end
 
-		local width = math.min(1020, vp.width - (vp.width < 820 and 24 or 64))
+		local width = math.min(1240, vp.width - (vp.width < 820 and 24 or 64))
 		local short = vp.height < 800
 		local x = vp.x + math.floor((vp.width - width) / 2)
 		local y = vp.y + (short and 12 or 28)
@@ -546,10 +545,11 @@ function M.OpenEffect(config, ui, row, action)
 	local amount, var = row.amountVar, row.var
 	local minimum = row.minimum or 0
 	local checked = not not (row.killToggle and row.killed or row.configured)
-	if row.omission and not row.killToggle then
-		label(row.omission, muted)
-		y = y + 8
-	end
+	-- Say why the effect counts or not before asking for a change
+	label(StripEscapes(row.first))
+	if row.second and row.second ~= "" then label(StripEscapes(row.second), muted) end
+	if row.omission and not row.killToggle then label(row.omission, muted) end
+	y = y + 8
 	-- An unchecked option can still have an old count in the full form.
 	local original = row.configured and set.input[amount] or row.amount
 	local function number()
@@ -574,9 +574,9 @@ function M.OpenEffect(config, ui, row, action)
 		main:ClosePopup()
 	end
 	if canEdit and amount then
-		if original ~= row.amount then label("Configured as " .. original .. ". PoB uses " .. row.value .. ".", amber) end
+		if original ~= row.amount then label("You entered " .. original .. (row.overCap and ", but your build can only have " .. row.maximum .. "." or ". PoB counts " .. row.amount .. "."), amber) end
 		local range = row.maximum and (minimum .. " to " .. row.maximum) or (minimum .. " or more")
-		local suffix = row.percent and "% effect" or row.title
+		local suffix = row.percent and "% effect in your fights" or row.title .. " in your fights"
 		controls.value = new("EditControl"):EditControl(anchor, { 18, y, 76, 22 }, tostring(original), nil, row.percent and "^%d%." or "%D", 10)
 		controls.value.enterFunc = function() controls.apply:Click() end
 		local onKey = controls.value.OnKeyDown
@@ -595,10 +595,13 @@ function M.OpenEffect(config, ui, row, action)
 		controls.value.labelRight = true
 		if row.killToggle then
 			y = y + 24
-			label("Applies to all on-kill effects in this setup.", muted)
+			label("This counts for every bonus in this setup that needs a kill.", muted)
 			y = y + 12
 		else
-			y = y + 38
+			y = y + 24
+			label(checked and "Untick it to leave this out of your damage and defences in this setup."
+				or "Tick it to count this in your damage and defences in this setup." .. (row.gain and " That gives " .. row.gain .. "." or ""), muted)
+			y = y + 12
 		end
 	end
 	if canEdit then
@@ -616,7 +619,7 @@ function M.OpenEffect(config, ui, row, action)
 			main:ClosePopup()
 			ui.Select(config, set.autoActivity, { var, amount }, true)
 		end)
-		controls.restore.tooltipText = "Update this setup and remove only this effect's edit."
+		controls.restore.tooltipText = "Forget your own choice for this effect and let PoB decide again. Your other changes stay."
 	end
 	controls.close = new("ButtonControl"):ButtonControl(anchor, { width - 106, y, 88, 22 }, canEdit and "Cancel" or "Close", function() main:ClosePopup() end)
 	local height = preview.Add(controls, anchor, row, config.build, width, top, y + 40, function(source)

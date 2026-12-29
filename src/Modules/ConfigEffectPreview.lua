@@ -8,7 +8,7 @@ local gold = "^xE9C686"
 local highlight = "^x8DE4CC"
 local muted = "^xB3B3B3"
 local destinations = { Items = "Open Items", Tree = "Show on Tree", Skills = "Open Skills",
-	["Custom modifiers"] = "Open group", Configuration = "Inspect effect" }
+	["Custom modifiers"] = "Show modifier", Configuration = "Show this effect" }
 
 local function plain(s)
 	return (StripEscapes(s):gsub("%s+", " "))
@@ -56,7 +56,7 @@ local function skillPreview(tooltip, source, width)
 	end
 	if #others > 0 then
 		tooltip:AddSeparator(8)
-		tooltip:AddLine(15, muted .. "Other gems in this group")
+		tooltip:AddLine(15, muted .. "Linked with")
 		tooltip:AddLine(16, "^7" .. table.concat(others, "  /  "))
 	end
 end
@@ -131,8 +131,8 @@ end
 
 local function sourceLabel(source, limit)
 	local name = plain(source.name)
-	if limit then return name .. "  (maximum only)" end
-	local location = source.location and plain(source.location)
+	if limit then return name .. "  (raises the maximum, gives none)" end
+	local location = source.place or source.location and plain(source.location)
 	return name .. (location and location ~= "" and ("  (" .. location .. ")") or "")
 end
 
@@ -230,7 +230,7 @@ function M.Add(controls, anchor, row, build, width, y, editorHeight, visit)
 		local source = self.source
 		local hasIcon = effectTooltip.DrawIcon(source, x, top - 3, 30)
 		if not multiple then
-			local location = source.location and plain(source.location) or source.target or "Source"
+			local location = effectTooltip.Where(source)
 			local offset = hasIcon and 38 or 0
 			SetDrawColor(1, 1, 1)
 			DrawString(x + offset, top + 3, "LEFT", 17, "VAR", gold .. fit(location, 17, self.width - offset - 130))

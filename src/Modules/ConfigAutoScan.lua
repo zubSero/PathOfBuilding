@@ -1807,8 +1807,9 @@ local function markerEvidence(entry)
 	if entry.assumption and entry.assumption.rule == "incoming-chance" then return end
 	if entry.derived or entry.reason:match("^PoB derives the enemy") then
 		local source = entry.reason:match("\nSource: ([^\n]+)")
-		return source and ("From " .. source .. ".")
-			or (entry.derived and "Your build already gives you this effect." or "Your build applies this effect to the enemy.")
+		return source and ("This comes from " .. source .. ".")
+			or entry.var:find("Enemy", 1, true) and "PoB already puts this on the enemy because of your build."
+			or "PoB already counts this because of your build."
 	end
 	local first = entry.reason:match("^[^\n]*")
 	local skill = first:match("^Main skill: (.-)%. Calculated")
@@ -1821,6 +1822,8 @@ local function markerEvidence(entry)
 	end
 	return first
 end
+
+M.Evidence = markerEvidence
 
 local function withoutQuestions(text)
 	return (text:gsub("\n[^\n]*%?%f[\n%z]", ""):gsub("\nConfirm [^\n]*", ""))
@@ -1896,13 +1899,13 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 			local estimated = not savedQuest[var] and (entry.assumption or entry.review)
 			local status = kept and "Kept" or not applied[var] and "Left out" or estimated and "Estimated" or "From build"
 			local explanation = kept and "Kept from your manual setup."
-				or plainText.Reason(entry, entry.assessment, option, settings, applied[var] ~= nil)
+				or plainText.Reason(entry, entry.assessment, option, settings, false)
 			if option.type == "check" and not kept and entry.status == "No source detected" then
 				explanation = "No source found for this setting."
 				if not mapping and var == "conditionKilledRecently" then
 					explanation = "Boss fights assume no kills."
 				elseif not mapping and var == "buffOnslaught" then
-					explanation = "No source found without kills. Boss fights assume no kills."
+					explanation = "PoB found nothing that gives you this without kills. Boss fights assume no kills."
 				end
 			end
 			local evidence = not kept and markerEvidence(entry)
@@ -1965,11 +1968,11 @@ function M.CalculatedEffect(build, var)
 	local env = build.calcsTab.mainEnv
 	local actor = env and (derivedConditions[var] and env.player or env.enemy)
 	if condition and actor and actor.modDB:GetCondition(condition) then
-		local text = "PoB includes this effect with the checkbox off." .. conditionReason(actor, condition, build)
+		local text = "PoB already counts this because of your build, even with its box off." .. conditionReason(actor, condition, build)
 		for _, source in ipairs(actor.modDB:Tabulate("FLAG", nil, "Condition:" .. condition)) do
 			for _, tag in ipairs(source.mod) do
 				if tag.type == "Condition" and tag.var == "KilledRecently" and not tag.neg then
-					return text .. "\nKilled Recently activates this in PoB. Actual uptime can vary."
+					return text .. "\nIt only works after a kill, and You've Killed Recently is on in this setup."
 				end
 			end
 		end
@@ -2132,7 +2135,7 @@ function M.GetSettingCheck(config, var, nativeInvalid, details)
 		if isDefault then return end
 		if not details then return "review" end
 		local message = record.current and support.GetPlainDescription(var)
-			or "Scan again to check this value."
+			or "Your build changed since the last scan. Open Auto-configure to check this again."
 		return "review", label, message
 	end
 	for parent, expected in pairs(row.dependencies) do

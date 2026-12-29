@@ -10,17 +10,17 @@ local gold, green, amber, muted = "^xE9C686", "^x87DAC2", "^xEDBE74", "^xB3BABF"
 -- Compact rows without a note share two columns.
 local groups = {
 	{ key = "outdated", label = "Out of date", colour = amber },
-	{ key = "edited", label = "Your edits", colour = gold, compact = true, hint = "Kept when the setup updates" },
-	{ key = "changed", label = "Set by Auto-configure", colour = green, hint = "Your manual setup  >  this setup" },
-	{ key = "omitted", label = "Not counted in your stats", colour = muted, compact = true, note = true, hint = "Your manual setup  >  this setup" },
+	{ key = "edited", label = "Your edits", colour = gold, compact = true, hint = "PoB keeps these when your build changes" },
+	{ key = "changed", label = "Set by Auto-configure", colour = green, hint = "Before  >  now" },
+	{ key = "omitted", label = "Not counted in your stats", colour = muted, hint = "Before  >  now" },
 	{ key = "unused", label = "Your build does not use these", colour = muted, compact = true, folded = true },
-	{ key = "same", label = "Same as your manual setup", colour = muted, compact = true, folded = true },
+	{ key = "same", label = "Not changed by Auto-configure", colour = muted, compact = true, folded = true },
 }
 local headerHeight, compactHeight, rowHeight = 30, 24, 44
 
 local function groupOf(row)
 	return row.status == "Outdated" and "outdated" or row.status == "Edited" and "edited"
-		or not row.changed and "same" or row.unused and "unused" or (row.status == "Left out" or row.status == "Inactive") and "omitted" or "changed"
+		or not row.changed and "same" or row.unused and "unused" or (row.status == "Left out" and row.value ~= "On" or row.status == "Inactive") and "omitted" or "changed"
 end
 
 local function text(x, y, size, label, width, align)
@@ -55,11 +55,18 @@ function DetailsList:Layout()
 			local open = not group.folded or self.unfolded[group.key]
 			t_insert(self.items, { group = group, count = #rows, x = 0, y = y, width = width, height = headerHeight - 4 })
 			y = y + headerHeight
-			local columns = group.compact and not group.note and width >= 480 and 2 or 1
+			local columns = group.compact and width >= 480 and 2 or 1
 			local height, cell = group.compact and compactHeight or rowHeight, m_floor((width + 16) / columns)
 			for i, row in ipairs(open and rows or { }) do
 				local column = (i - 1) % columns
-				t_insert(self.items, { row = row, compact = group.compact, note = group.note, x = column * cell, y = y, width = cell - 16, height = height })
+				local lines
+				if not group.compact then
+					-- The reason stays readable in full
+					lines = { }
+					for _, line in ipairs(main:WrapString(row.note, 14, cell - 16 - 74)) do t_insert(lines, line) end
+					height = rowHeight + 16 * m_max(0, #lines - 1)
+				end
+				t_insert(self.items, { row = row, compact = group.compact, lines = lines, x = column * cell, y = y, width = cell - 16, height = height })
 				if column == columns - 1 or i == #rows then y = y + height end
 			end
 			y = y + 10
@@ -111,14 +118,11 @@ local function drawRow(item, y, hover)
 	local right = item.x + item.width
 	local value = (row.changed and row.manual and (muted .. row.manual .. "  >  ") or "") .. (row.changed and "^7" or muted) .. row.value
 	text(right, y + 3, 16, value, nil, "RIGHT_X")
-	text(item.x, y + 3, 16, (item.compact and "^xD0D3D5" or "^7") .. row.name, item.note and item.width * 0.36 - 10 or item.width - DrawStringWidth(16, "VAR", value) - 12)
-	if item.note then
-		local left = item.x + m_floor(item.width * 0.36)
-		text(left, y + 4, 14, muted .. row.note, right - left - DrawStringWidth(16, "VAR", value) - 12)
-	elseif not item.compact then
+	text(item.x, y + 3, 16, (item.compact and "^xD0D3D5" or "^7") .. row.name, item.width - DrawStringWidth(16, "VAR", value) - 12)
+	if not item.compact then
 		local basis = row.status == "Estimated" and "Estimated" or ""
 		text(right, y + 23, 14, "^xB6C5CE" .. basis, nil, "RIGHT_X")
-		text(item.x, y + 23, 14, muted .. row.note, item.width - DrawStringWidth(14, "VAR", basis) - 12)
+		for i, line in ipairs(item.lines) do text(item.x, y + 7 + i * 16, 14, muted .. line) end
 	end
 end
 

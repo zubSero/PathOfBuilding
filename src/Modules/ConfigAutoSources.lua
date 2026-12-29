@@ -51,7 +51,7 @@ end
 
 -- "CritRecently" becomes "If you've Crit Recently", in the words of its setting.
 local special = { UsingFlask = "While a Flask is active", RareOrUnique = "Against Rare or Unique enemies", ChampionIntimidate = "Your hits on full Life enemies",
-	Fortified = "While you have Fortification" }
+	Fortified = "While you have Fortification", CriticalStrike = "On critical strike" }
 local function when(condition, negated)
 	local affected = condition:match("^AffectedBy(.+)$")
 	local option = model.optionsByName["condition" .. condition]
@@ -104,6 +104,51 @@ local function add(row, name, trigger, condition, location, detail, skill)
 	return source
 end
 
+-- When a modifier works, in the game's own words: "15% chance to Intimidate
+-- Enemies for 4 seconds on Hit" becomes "15% chance when you hit".
+local events = { " on hit", " on kill", " on critical strike", " on melee hit", " on attack hit", " on spell hit", " on projectile hit", " on block",
+	" on non-critical strike", " on melee kill", " on melee critical strike", " when ", " every ", " each second" }
+local eventWords = { { "^on [Hh]it", "when you hit" }, { "^on Kill", "when you kill" }, { "^on Critical Strike", "when you crit" }, { "^on Block", "when you block" },
+	{ "^on Melee Hit", "when you hit with melee" }, { "^on Attack Hit", "when you hit with attacks" }, { "^on Spell Hit", "when you hit with spells" },
+	{ "^on Projectile Hit", "when you hit with projectiles" }, { "^on Non%-Critical Strike", "when you hit without a crit" }, { "^each second", "every second" } }
+local hitters = { { "^Melee Hits which Stun ", "when you Stun with a melee hit" }, { "^Melee Hits ", "when you hit with melee" },
+	{ "^Melee Weapon Hits ", "when you hit with Melee Weapons" }, { "^Your Hits ", "when you hit" }, { "^Warcries ", "when you Warcry" },
+	{ "^Attacks ", "when you hit with attacks" }, { "^Spells ", "when you hit with spells" }, { "^(%a+ Skills) ", "when you hit with %1" },
+	{ "^(%a+ Spells) ", "when you hit with %1" },
+	{ "^Enemies (within [%d.]+ metres) are ", "%1 of you" }, { "^Enemies (near corpses.-) are ", "%1" }, { "^[Nn]earby [Ee]nemies are ", "near you" } }
+local function terms(text)
+	text = StripEscapes(text):gsub("%s+", " ")
+	local chance = text:match("([%d.]+)%% [Cc]hance to ") or text:match("([%d.]+)%% Global chance to ")
+	local opening, body = text:match("^(While [^,]+), (.+)$")
+	body = " " .. (body or text)
+	local lower, first, result = body:lower(), nil, nil
+	for _, event in ipairs(events) do
+		local position = lower:find(event, 1, true)
+		if position and (not first or position < first) then first = position end
+	end
+	if first then
+		result = body:sub(first + 1):gsub("^When ", "when "):gsub(", .*$", ""):gsub(" for %d+ seconds?$", ""):gsub(" and$", "")
+		for _, form in ipairs(eventWords) do result = result:gsub(form[1], form[2]) end
+	end
+	body = body:sub(2)
+	for _, form in ipairs(hitters) do
+		local who = body:match(form[1])
+		if who then
+			local by = form[2]:gsub("%%1", who)
+			result = (not result or result == "when you hit") and by or result
+			-- "Melee Hits Fortify if 6 Warlord Items are Equipped"
+			local need = body:match(" (if .+)$") or body:match(" (while .+)$")
+			if need and not result:find(need, 1, true) then result = result .. " " .. need end
+			break
+		end
+	end
+	if result and opening then result = result .. " " .. opening:gsub("^W", "w") end
+	return result, chance ~= "100" and chance or nil
+end
+local function withChance(trigger, chance)
+	return trigger and chance and not trigger:match("%% chance") and chance .. "% chance " .. trigger or trigger
+end
+
 -- Match the modifier that supplied this stat, never just a word in the
 -- item's description. Config-only modifiers cannot establish a source.
 local function sourceIndex(env, lines, customLines)
@@ -123,6 +168,10 @@ local function sourceIndex(env, lines, customLines)
 	for _, skill in ipairs(model.ActiveSkills(env)) do
 		local effect = skill.activeEffect.grantedEffect
 		skills[effect.name], skills[effect.id] = skill, skill
+		-- A modifier can name the support gem instead of the skill it supports
+		for _, link in ipairs(skill.effectList) do
+			if link.grantedEffect.support then skills["Skill:" .. link.grantedEffect.id] = skill end
+		end
 	end
 	return mods, skills
 end
@@ -131,6 +180,7 @@ end
 -- as Items and Skills. No item or skill data is fetched on hover.
 local function identify(build, source, mods, skills)
 	local id = source.id or ""
+	local slotName = model.Text.SlotName
 	local line = mods[id] and mods[id][source.stat]
 	if line then
 		source.location, source.detail = line.location, line.text
@@ -142,12 +192,28 @@ local function identify(build, source, mods, skills)
 				source.trigger = "On critical strike"
 			end
 		end
+		-- The condition of a modifier says less than an event such as "on Hit"
+		if not source.fixed and not source.stat:match("Override$") then
+			local event, chance = terms(line.text)
+			source.trigger = withChance(event or source.trigger, chance)
+		end
+	elseif source.name == "Arctic Armour" and source.stat == "ChillOverride" then
+		-- https://poedb.tw/us/Arctic_Armour
+		source.trigger = "when it hits you"
 	end
 	local item = build.itemsTab.items[source.itemId or tonumber(id:match("^Item:(%d+)"))]
 	local node = build.spec.nodes[source.nodeId or tonumber(id:match("^Tree:(%d+)"))]
-	local skill = source.skill or skills[source.name] or skills[(source.name:gsub(" minion$", ""))]
+	local support = id:match("^Skill:") and skills[id]
+	local skill = source.skill or skills[source.name] or skills[(source.name:gsub(" minion$", ""))] or support
 	source.skill = nil
 	if item then
+		local slot = source.location
+		for name, control in pairs(build.itemsTab.slots) do
+			if not slot and control.selItemId == item.id then slot = name end
+		end
+		source.place = item.type == "Viscera" and "part of your Wickerman" or item.type == "Tincture" and "your tincture"
+			or not slot and skills["Animate Guardian"] and "held by your Animate Guardian" or slotName(slot or item.type)
+		source.short = item.title
 		source.itemId, source.target = item.id, "Items"
 		source.icon, source.colour = build.itemsTab:GetItemIcon(item), colorCodes[item.rarity]
 		-- The Wickerman's Body slot is separate from equipped Body Armour.
@@ -159,20 +225,38 @@ local function identify(build, source, mods, skills)
 	elseif node then
 		if node.x and node.y then source.nodeId, source.target = node.id, "Tree" end
 		source.location = node.type
+		source.place = node.ascendancyName and "passive in your ascendancy"
+			or (node.type == "Keystone" and "keystone" or node.type == "Mastery" and "mastery" or "passive") .. " on your tree"
 		source.sprite = node.sprites and node.sprites[node.type:lower() .. "Active"]
 	elseif id == "Custom" or id:match("^Custom:") then
 		source.target, source.blockIndex = "Custom modifiers", line and line.blockIndex
 		source.name, source.location, source.custom = "Custom modifier", id:match("^Custom:(.+)"), true
+		source.place = "you added it yourself"
 	elseif skill and not source.location and not source.effect then
 		local group, level = skill.socketGroup, skill.activeEffect.level
+		source.minion = skill.minion ~= nil
 		local effect = skill.activeEffect.grantedEffect
 		if source.name == effect.id then source.name = effect.name end
 		local slot = group and group.slot
+		if slot == "" then slot = nil end
+		local granted = group and group.source and (slot and slotName(slot) or group.source:match("^Tree") and "your passive tree")
+		source.place = granted and "skill from " .. granted
+			or (support == skill and "support gem" or "gem") .. " in " .. (slot and slotName(slot) or "your Skills tab")
 		source.colour = colorCodes.GEM
-		source.location = (slot and slot ~= "" and slot .. "  " or "") .. (level and ("Level " .. level) or "")
+		source.location = (slot and slot .. "  " or "") .. (level and support ~= skill and ("Level " .. level) or "")
 		if group then
 			source.icon = build.skillsTab.controls.groupList:GetRowIcon(1, nil, group)
 			if isValueInArray(build.skillsTab.socketGroupList, group) then source.group, source.target = group, "Skills" end
+		end
+	elseif not source.location and not source.effect then
+		-- A gem that another skill triggers is not in the list of active skills
+		for _, group in ipairs(build.skillsTab.socketGroupList) do
+			for _, gem in ipairs(group.enabled and group.gemList or { }) do
+				if gem.enabled and gem.nameSpec == source.name then
+					source.place = "gem in " .. (group.slot and slotName(group.slot) or "your Skills tab")
+					source.group, source.target, source.colour = group, "Skills", colorCodes.GEM
+				end
+			end
 		end
 	end
 end
@@ -194,7 +278,7 @@ local function modifierSources(build, row, db, stat, trigger)
 		local name = mod.source ~= "Skill:SupportNightblade" and sourceName(build, mod.source)
 		local source = add(row, name, text or trigger, condition, mod.sourceSlot)
 		if source then
-			source.id, source.stat = mod.source, stat
+			source.id, source.stat, source.fixed = mod.source, stat, trigger ~= nil and trigger ~= "When you hit" or condition == "ChampionIntimidate"
 			-- One modifier that works is enough
 			source.idle = idle and source.idle ~= false
 			source.minimum = stat:match("^Minimum") or stat:match("ChargesMin$")
@@ -218,7 +302,7 @@ local function stackSources(build, env, rows, lines)
 		local source
 		if kind then
 			source = add(rows["use" .. kind .. "Charges"], line.name, (chance < 100 and chance .. "% chance " or "") .. trigger,
-				trigger == "on kill" and "KilledRecently" or nil, line.location, line.text)
+				trigger:match("^on kill") and "KilledRecently" or nil, line.location, line.text)
 		elseif amount then
 			source = add(rage, line.name, "+" .. amount .. " Rage on " .. qualifier, nil, line.location, line.text)
 		end
@@ -226,10 +310,12 @@ local function stackSources(build, env, rows, lines)
 	end
 	for _, found in ipairs(grants.FortifySources(env, lines)) do
 		local line = found.line
-		local source = add(rows.buffFortification, line.name, found.kill and "After a kill" or "When you hit", found.kill and "KilledRecently" or nil, line.location, line.text)
+		local source = add(rows.buffFortification, line.name, found.kill and "After a kill" or terms(line.text) or "When you hit", found.kill and "KilledRecently" or nil, line.location, line.text)
 		source.nodeId, source.itemId = line.nodeId, line.itemId
 	end
 	if #rage.sources == 0 then modifierSources(build, rage, db, "Condition:CanGainRage") end
+	-- https://poedb.tw/us/Kingmaker
+	modifierSources(build, rows.buffFortification, db, "MinimumFortification")
 	modifierSources(build, rage, db, "RageRegen", "Regenerates Rage")
 	modifierSources(build, rage, db, "MinimumRage", "Sets a minimum amount")
 	for _, kind in ipairs(model.Policy.chargeTypes) do
@@ -285,7 +371,7 @@ local function skillSources(env, rows)
 	end
 end
 
-local function ailmentSources(build, env, effect)
+local function ailmentSources(build, env, effect, lines)
 	local actor = env.minion or env.player
 	local output = actor.output
 	local main = env.player.mainSkill
@@ -294,6 +380,15 @@ local function ailmentSources(build, env, effect)
 	local hitting = model.SkillEnabled(main) and flags.hit and model.HasGeneratingHit(output)
 	local enemy = env.enemy.modDB
 	local function hits(row, ailment, capable)
+		-- https://poedb.tw/us/The_Arkhons_Tools
+		if ailment == "Scorch" then
+			for _, line in ipairs(lines) do
+				if line.text:find("Scorching Skitterbot", 1, true) then
+					local source = add(row, line.name, "with a Scorching Skitterbot", nil, line.location, line.text)
+					source.nodeId, source.itemId = line.nodeId, line.itemId
+				end
+			end
+		end
 		-- Chance can include a critical strike contribution even when this
 		-- skill deals no damage capable of inflicting the ailment.
 		local chance = output[ailment .. "Chance"] or output[ailment .. "ChancePerHit"] or (ailment == "Chill" and 100 or 0)
@@ -471,9 +566,40 @@ local function bonuses(env, option)
 	return found
 end
 
+local function supportedBy(skill, name)
+	for _, link in ipairs(skill.effectList) do
+		if link.grantedEffect.support and link.grantedEffect.name == name then return true end
+	end
+	return false
+end
+
+-- The modifier that grants this effect, read in the same way as the scan does.
+local function grantSource(row, lines, evidence)
+	local kind, found = row.var:match("^use(%a+)Charges$"), false
+	for _, line in ipairs(lines) do
+		if not evidence or evidence:find(line.source, 1, true) == 1 or line.itemId and evidence:find(line.name, 1, true) then
+			for part in (StripEscapes(line.text) .. "\n"):gmatch("([^\n]+)\n") do
+				local grant = grants.Parse(model.NormalizeLine(part))
+				local match = grant and kind and grant.charges and isValueInArray(grant.charges, kind)
+				-- "Warcries have 5% Chance to grant an Endurance, Frenzy or Power Charge per Power" https://poedb.tw/us/Mob_Mentality
+				if kind and not evidence and part:match("^Warcries .- to grant an? [%a, ]*" .. kind .. "[%a, ]* Charge") then grant, match = grant or { }, true end
+				for _, entry in ipairs(grant and grant.actor == "player" and not grant.others and grant.effects or { }) do match = match or entry[2] == row.var end
+				if match then
+					local event, chance = terms(part)
+					local source = add(row, line.name, withChance(event, chance), grant.event == "kill" and "KilledRecently" or nil, line.location, part)
+					source.nodeId, source.itemId = line.nodeId, line.itemId
+					found = true
+				end
+			end
+		end
+	end
+	return found
+end
+
 -- Name what the scan found, from the first line of its reason.
 local function scanSource(row, reason, lines, skills)
 	local evidence = reason:match("^[^\n]*")
+	if grantSource(row, lines, evidence) then return end
 	for _, line in ipairs(lines) do
 		if evidence:find(line.source, 1, true) == 1 or line.itemId and evidence:find(line.name, 1, true) then
 			local source = add(row, line.name, nil, nil, line.location)
@@ -494,6 +620,8 @@ function M.Others(config, edited, summary, rows)
 	local build, env = config.build, config.build.calcsTab.mainEnv
 	local list, present = { }, { }
 	if not env or not env.player.output or not summary.checked then return list end
+	local flags = env.player.mainSkill.skillFlags or { }
+	local hitter = flags.totem and "Totems" or flags.mine and "mines" or flags.trap and "traps" or env.minion and "minions"
 	for _, row in ipairs(rows) do
 		present[row.var] = row
 		if row.amountVar and row.amountVar ~= row.var then present[row.amountVar] = { sources = { true } } end
@@ -514,9 +642,12 @@ function M.Others(config, edited, summary, rows)
 			local row = present[var]
 			-- Show what the full amount would add
 			row.on, row.requires, row.reason = row.amountVar == var and row.maximum or checked.on, checked.requires, checked.reason
-			if #row.sources == 0 and checked.reason then
+			row.hitter = hitter
+			local known = #row.sources
+			for _, source in ipairs(row.sources) do if source == true or not source.minimum then known = nil end end
+			if known and checked.reason then
 				scanSource(row, checked.reason, lines, skills)
-				identifyAll(row)
+				for index = known + 1, #row.sources do identify(build, row.sources[index], mods, skills) end
 			end
 		elseif checked then
 			local value = config.input[var]
@@ -524,7 +655,7 @@ function M.Others(config, edited, summary, rows)
 			if option.type == "list" then on = value == checked.on end
 			local name = settingName(option, env)
 			local row = { var = var, name = name, title = name, other = true, active = on, configured = on, edited = edited(var), sources = { },
-				on = checked.on, requires = checked.requires, choice = checked.choice, manualValue = checked.manual }
+				on = checked.on, requires = checked.requires, choice = checked.choice, manualValue = checked.manual, hitter = hitter }
 			if option.type ~= "check" and option.type ~= "list" then row.amountVar, row.amount, row.requested = var, on and value or 0, on and value or nil end
 			-- https://poedb.tw/us/Trinity_Support  https://poedb.tw/us/Unholy_Trinity_Support
 			row.maximum = var:match("ResonanceCount$") and 50 or nil
@@ -535,8 +666,22 @@ function M.Others(config, edited, summary, rows)
 			else
 				for _, mod in ipairs(bonuses(env, option)) do
 					local source = add(row, sourceName(build, mod.source), nil, nil, mod.sourceSlot)
-					if source then source.id, source.stat, row.bonus = mod.source, mod.name, true end
+					if source then source.id, source.stat, row.bonus, source.fixed = mod.source, mod.name, true, true end
 				end
+				-- The scan can leave out a source without a reason, such as one that needs your own hits
+				if not row.bonus and not grantSource(row, lines) then
+					for _, name in ipairs(type(option.ifSkill) == "table" and option.ifSkill or { option.ifSkill }) do
+						if skills[name] then add(row, name, nil, nil, nil, nil, skills[name]) break end
+						for _, skill in ipairs(#row.sources == 0 and model.ActiveSkills(env) or { }) do
+							if model.Personal(skill) and supportedBy(skill, name) then add(row, skill.activeEffect.grantedEffect.name, nil, nil, nil, nil, skill) break end
+						end
+					end
+				end
+			end
+			-- A setting of a support gem belongs to the skill it is linked to
+			for _, source in ipairs(row.sources) do
+				local gem = source.skill and not source.trigger and row.title:match("^(.-): ")
+				if gem and supportedBy(source.skill, gem) then source.trigger = "Supported by " .. gem end
 			end
 			if on or not checked.missing or row.bonus or row.manualValue then
 				identifyAll(row)
@@ -570,7 +715,7 @@ function M.Collect(config, edited)
 	local lines = scan.SourceLines(env)
 	local mods, skills = sourceIndex(env, lines, config.customModLines)
 	stackSources(build, env, rows, lines)
-	ailmentSources(build, env, effect)
+	ailmentSources(build, env, effect, lines)
 	local skill = env.player.mainSkill
 	local mainName = model.SkillEnabled(skill) and skill.activeEffect.grantedEffect.name
 	if mainName and skill.skillTypes[SkillType.GainsIntensity] then
@@ -647,7 +792,7 @@ function M.Collect(config, edited)
 	-- CalcSetup also derives Burning from Ignite. https://poedb.tw/us/Ignite
 	if rows.conditionEnemyIgnited.active and rows.conditionEnemyBurning.active then
 		local source = add(rows.conditionEnemyBurning, "Ignite", "Enemy is ignited")
-		source.target, source.effect = "Configuration", "conditionEnemyIgnited"
+		source.target, source.effect, source.cause = "Configuration", "conditionEnemyIgnited", rows.conditionEnemyIgnited
 	end
 	for _, curse in ipairs(env.curseSlots or { }) do
 		add(rows.conditionEnemyCursed, curse.name, curse.isMark and "This Mark is on the enemy" or "This Curse is on the enemy")

@@ -139,13 +139,13 @@ function M.AddMarker(config, control, varData, isNativeInvalid)
 		if not status then return end
 		tooltip:AddLine(14, "^7" .. title)
 		tooltip:AddSeparator(5)
-		M.AddWrappedTooltip(tooltip, reason, 14, 520)
+		M.AddWrappedTooltip(tooltip, plainText.Plain(reason), 14, 520)
 		if status == "review" then tooltip:AddLine(14, colorCodes.WARNING .. "Click to review") end
 	end
 	marker.canClick = function() return marker:GetStatus() == "review" end
 	marker.onClick = function()
 		local _, title, reason = marker:GetStatus(true)
-		main:OpenMessagePopup(title, t_concat(M.WrapParagraphs(reason, 16, 450), "\n"))
+		main:OpenMessagePopup(title, t_concat(M.WrapParagraphs(plainText.Plain(reason), 16, 450), "\n"))
 	end
 	-- Most options are unset and have no status, so that cheap check runs before
 	-- the native control's visibility. IsShown skips the generic anchor check,
@@ -378,9 +378,9 @@ local function askSettings(config, resume)
 		resume()
 	end
 	controls.message = new("LabelControl"):LabelControl(nil, { 0, 26, 0, 16 },
-		"This build was set up with different auto-configure settings.")
+		"This build was saved with other fight settings, such as how")
 	controls.question = new("LabelControl"):LabelControl(nil, { 0, 48, 0, 16 },
-		"Which settings should PoB use when updating this build?")
+		"many monsters are in a pack. Which ones should PoB use?")
 	controls.keepSaved = new("ButtonControl"):ButtonControl(nil, { -90, 82, 170, 22 }, "Keep build settings", function() choose(false) end)
 	controls.useMine = new("ButtonControl"):ButtonControl(nil, { 90, 82, 170, 22 }, "Use my settings", function() choose(true) end)
 	main:OpenPopup(460, 122, "Auto-configure settings", controls, nil, nil, "keepSaved")
@@ -727,14 +727,16 @@ end
 local function describeRow(config, row)
 	-- For a skipped setting, the open question says more than its source.
 	local question = row.status == "Left out" and (row.reason .. "\n"):match("([^\n]*%?)\n")
-	row.note = question or row.reason and row.reason:match("^[^\n]*"):gsub("^No source found for this setting%.$", "No source found") or ""
+	row.note = question or row.reason and row.reason:match("^[^\n]*"):gsub("^No source found for this setting%.$", row.label and row.label:find("Charges") and "Nothing in your build gives you these." or "Nothing in your build does this.") or ""
+	row.note = plainText.Plain(row.note)
+	if question then row.note = "PoB can't tell: " .. row.note:gsub("^%u%l", string.lower) end
 	for _, effect in ipairs(config.setupView.controls.effects.list) do
-		if effect.var == row.var then
+		if effect.var == row.var or effect.amountVar == row.var then
 			row.name = effect.title
 			if row.status == "Left out" and not effect.active then
-				row.note = effect.trigger
-			elseif row.status ~= "Left out" and effect.active and effect.trigger ~= "" then
-				row.note = effect.source .. effect.more .. ". " .. effect.trigger
+				row.note = StripEscapes(effect.brief .. " " .. (effect.second or ""))
+			elseif row.status ~= "Left out" and effect.active then
+				row.note = StripEscapes(effect.first)
 			end
 			return
 		end
@@ -742,9 +744,11 @@ local function describeRow(config, row)
 	-- The name of a source does not say why the setting is left out
 	if row.status == "Left out" and not question and row.reason then
 		if row.reason:find("A monster only takes", 1, true) then
-			row.note = "Monsters die before it helps"
-		elseif row.note:match("^%a[%a ]*%d*: ") then
-			row.note = "PoB can't tell. Is it active in your fights?"
+			row.note = "Monsters die before it helps. " .. row.note
+		elseif row.reason:find("PoB needs", 1, true) then
+			row.note = "It happens too rarely to count on. " .. row.note
+		elseif row.reason:match("^%a[%a ]*%d*: ") then
+			row.note = "PoB can't tell if this is true in your fights. " .. row.note
 		end
 	end
 	row.name = require("Modules.ConfigAutoSources").SettingName(row.label)
@@ -769,27 +773,27 @@ function M.OpenDetails(config)
 		local value = scanner.SetupValueLabel(row.var, set.input, set.placeholder)
 		if overrides[row.var] ~= nil then
 			row.value, row.status = value, "Edited"
-			row.reason = "You changed this setting. Update setup keeps your edit."
+			row.reason = "You changed this yourself. PoB keeps your value when your build changes."
 		elseif value ~= row.value and state and state.outdated then
-			row.reason = "Currently " .. value .. ". A fresh scan suggests " .. row.value .. ".\n" .. row.reason
+			row.reason = "This setup uses " .. value .. ". For your build as it is now, PoB suggests " .. row.value .. ".\n" .. row.reason
 			row.value, row.status = value, "Outdated"
 		end
 		local option = optionsByName[row.var]
 		local parent = option.ifOption
 		if type(parent) == "string" and overrides[parent] ~= nil and not set.input[parent] then
-			row.reason = "This value is inactive because you turned off the required setting.\n" .. row.reason
+			row.reason = "This does nothing now, because you turned off the setting it needs.\n" .. row.reason
 			if row.status ~= "Edited" then row.status = "Inactive" end
 		end
 		if option.type == "check" and not set.input[row.var] then
 			local calculated = scanner.CalculatedEffect(config.build, row.var)
 			if calculated and row.status == "Left out" then
-				row.value, row.status = "Active", "Calculated"
+				row.value, row.status = "On from your build", "Calculated"
 				row.reason = calculated
 			elseif calculated then
-				row.value = "Off (active)"
+				row.value = "On from your build"
 				row.reason = row.reason .. "\n" .. calculated
 			elseif base.input[row.var] == true then
-				row.reason = row.reason .. "\nIt remains enabled in the manual set but is disabled in the generated set."
+				row.reason = row.reason .. "\nYou had this on before. This setup leaves it off, and your own setup still has it on."
 			end
 		end
 	end
@@ -842,19 +846,19 @@ function M.OpenDetails(config)
 	local listWidth = wide and m_min(620, screenW - 784) or m_min(700, screenW - 56)
 	local width = listWidth + (wide and chartWidth + 68 or 40)
 	controls.title = new("LabelControl"):LabelControl(anchor, { 20, 24, 0, 24 }, not set and "^7No setup yet"
-		or "^7" .. (count == 0 and "Same as your manual setup" or count == 1 and "1 setting differs from your manual setup" or count .. " settings differ from your manual setup"))
-	controls.intro = new("LabelControl"):LabelControl(anchor, { 20, 52, 0, 14 }, not set and "Choose Mapping or Boss fight to create a separate setup."
+		or "^7" .. (count == 0 and "Auto-configure changed nothing" or "Auto-configure changed " .. count .. (count == 1 and " setting" or " settings")))
+	controls.intro = new("LabelControl"):LabelControl(anchor, { 20, 52, 0, 14 }, not set and "Choose Mapping or Boss fight first. Your own settings stay as they are."
 		or not summary and colorCodes.WARNING .. "Scan failed. Your saved setup is unchanged. Try Update setup."
-		or state.outdated and colorCodes.WARNING .. "A fresh scan found changes. Use Update setup to keep your edits."
-		or #rows > 0 and "^xB3BABFYour manual setup stays unchanged. Hover a setting for the full reason."
-		or "PoB used the standard settings.")
+		or state.outdated and colorCodes.WARNING .. "Your build changed since this was made. Click Update setup in the Configuration tab. Your edits stay."
+		or #rows > 0 and "^xB3BABFLeft is your own value from before, right is the value used now. Your own setup is kept."
+		or "Your build needs no other settings than PoB's own.")
 	controls.list = new("ConfigDetailsListControl"):ConfigDetailsListControl(anchor, { 20, 82, listWidth, 0 }, rows, function(tooltip, row)
 		M.AddWrappedTooltip(tooltip, row.label, 16, 480)
 		if row.manual and row.manual ~= row.value then
-			M.AddWrappedTooltip(tooltip, "Your manual setup: " .. row.manual .. "      This setup: " .. row.value, 14, 480)
+			M.AddWrappedTooltip(tooltip, "Before: " .. row.manual .. "      Now: " .. row.value, 14, 480)
 		end
 		tooltip:AddSeparator(6)
-		M.AddWrappedTooltip(tooltip, row.reason, 14, 480)
+		M.AddWrappedTooltip(tooltip, plainText.Plain(row.reason), 14, 480)
 	end)
 	controls.scrollBar = controls.list.scrollBar
 	controls.list.shown = #rows > 0
@@ -885,7 +889,7 @@ function M.OpenDetails(config)
 	controls.retry = new("ButtonControl"):ButtonControl(anchor, { width - 228, lastY, 100, 22 }, "Reset edits", function()
 		local name = set.autoActivity == "maps" and "Mapping" or "Boss fight"
 		local popup = main:OpenConfirmPopup("Reset " .. name .. " edits?",
-			"Remove your edits and custom modifiers from this setup?\nYour manual setup and other activities stay unchanged.",
+			"This removes everything you changed in this setup, also custom modifiers.\nPoB then decides again from your build. Your own setup stays as it is.",
 			"Reset edits", function()
 				main:ClosePopup()
 				M.Select(config, set.autoActivity, true)
@@ -893,7 +897,7 @@ function M.OpenDetails(config)
 		-- An accidental Enter must not discard edits.
 		popup.enterControl = nil
 	end)
-	controls.retry.tooltipText = "Rebuild this setup without your edits. Your manual setup stays unchanged."
+	controls.retry.tooltipText = "Forget what you changed in this setup and let PoB decide again."
 	controls.retry.shown = set ~= nil and (next(overrides) ~= nil or hasCustomModsOverride(set))
 	controls.close = new("ButtonControl"):ButtonControl(anchor, { width - 120, lastY, 100, 22 }, "Done", function() main:ClosePopup() end)
 	-- An empty scroll function lets the popup pass the mouse wheel to the list.
@@ -937,8 +941,11 @@ local function addReasonTooltip(self, tooltip, index, value)
 	end
 	local text = value.var and plainText.Reason(value, value.assessment or support.GetAssessment(value.var), option, value.settings or preferences.Get(main))
 		or value.reason
+	-- Name what PoB found before asking anything
+	local evidence = value.var and value.reason and value.status ~= "No source detected" and scanner.Evidence(value)
+	if evidence and evidence ~= "" and not text:find(evidence, 1, true) then text = "PoB found: " .. plainText.Plain(evidence) .. "\n" .. text end
 	if value.assumption then tooltip:AddLine(14, colorCodes.SHAPER .. "Estimated for your chosen fight.") end
-	M.AddWrappedTooltip(tooltip, text, 14, math.max(320, m_min(660, (main.screenW or 720) - 60)))
+	M.AddWrappedTooltip(tooltip, plainText.Plain(text), 14, math.max(320, m_min(660, (main.screenW or 720) - 60)))
 end
 
 -- The dialog is centred in the whole window. Leave room for its title and
@@ -972,24 +979,24 @@ function M.OpenReport(report)
 		controls.list:SelectIndex(1)
 	end
 	controls.intro = new("LabelControl"):LabelControl(anchor, { 12, 16, 0, 16 },
-		"^7Settings, sources and assumptions.")
+		"^7Every setting PoB looked at, and what it decided.")
 	controls.sectionLabel = new("LabelControl"):LabelControl(anchor, { 12, 46, 0, 16 }, "^7Section:")
 	controls.section = new("DropDownControl"):DropDownControl(anchor, { 90, 44, 420, 20 }, sections, filter)
 	controls.list = new("ListControl"):ListControl(anchor, { 12, 80, width - 24, height - 160 }, 22, "VERTICAL", false, { })
 	controls.list.showRowSeparators = true
 	controls.list.OnAnyKeyDown = closeListOnEscape
 	controls.list.GetRowValue = function(self, column, index, value)
-		local status = value.numeric and not value.choiceConfirmed and colorCodes.WARNING .. "[Needs value] "
-			or value.unresolved and ("^8[" .. value.status .. "] ")
-			or value.review and colorCodes.WARNING .. "[Ask first] "
-			or value.assumption and colorCodes.SHAPER .. "[Assumed] "
-			or "^2[Detected] "
+		local status = value.numeric and not value.choiceConfirmed and colorCodes.WARNING .. "[Type a number] "
+			or value.unresolved and "^8[Not found] "
+			or value.review and colorCodes.WARNING .. "[Your choice] "
+			or value.assumption and colorCodes.SHAPER .. "[Estimated] "
+			or "^2[Found in your build] "
 		local section = controls.section.selIndex == 1 and (value.section .. ": ") or ""
 		return status .. "^7" .. section .. value.label
 	end
 	controls.list.AddValueTooltip = addReasonTooltip
 	controls.help = new("LabelControl"):LabelControl(anchor, { 12, height - 70, 0, 14 },
-		"^7Hover a row for the reason.")
+		"^7Hover a row to see what PoB found.")
 	controls.close = new("ButtonControl"):ButtonControl(anchor, { width - 112, height - 40, 100, 22 }, "Back", function() main:ClosePopup() end)
 	filter()
 	main:OpenPopup(width, height, "Full configuration scan", controls, nil, nil, "close")
@@ -1127,12 +1134,12 @@ function M.OpenPopup(configTab)
 		showPage("ready")
 	end)
 	controls.ready.locked = function() return page == "ready" end
-	controls.ready.tooltipText = "Suggested changes to apply."
+	controls.ready.tooltipText = "Changes PoB suggests from your build. Ticked ones are applied."
 	controls.review = new("ButtonControl"):ButtonControl(anchor, { 140, 42, 120, 22 }, function() return "Review (" .. #pages.review .. ")" end, function()
 		showPage("review")
 	end)
 	controls.review.locked = function() return page == "review" end
-	controls.review.tooltipText = "Answers and values the scan needs."
+	controls.review.tooltipText = "Things your build can do, but PoB can't tell if you do them."
 	controls.list = new("ListControl"):ListControl(anchor, { 12, 72, width - 24, height - 156 }, 22, "VERTICAL", false, { })
 	controls.list.showRowSeparators = true
 	controls.list.OnAnyKeyDown = closeListOnEscape
@@ -1149,11 +1156,11 @@ function M.OpenPopup(configTab)
 			local after = plainText.ValueLabel(value.var, option, value.value)
 			return "^8" .. before .. "  >  ^7" .. after
 		end
-		local status = value.unresolved and "^8[Unavailable] "
-			or value.numeric and not value.choiceConfirmed and colorCodes.WARNING .. "[Needs value] "
-			or value.choices and not value.choiceConfirmed and colorCodes.WARNING .. "[Choose] "
+		local status = value.unresolved and "^8[Not found] "
+			or value.numeric and not value.choiceConfirmed and colorCodes.WARNING .. "[Type a number] "
+			or value.choices and not value.choiceConfirmed and colorCodes.WARNING .. "[Your choice] "
 			or value.selected and "^2[x] " or "^7[ ] "
-		if page == "ready" and value.assumption then status = status .. colorCodes.SHAPER .. "[Assumed] " end
+		if page == "ready" and value.assumption then status = status .. colorCodes.SHAPER .. "[Estimated] " end
 		local label = page == "ready" and option and StripEscapes(option.label):gsub(":$", "") or value.label
 		if value.choices and not value.choiceConfirmed then label = label:gsub("^Choose ", "") end
 		return status .. "^7" .. label
@@ -1321,7 +1328,7 @@ function M.OpenCombatModel(owner, onSaved)
 		controls[field.key .. "Label"] = new("LabelControl"):LabelControl(anchor, { 12, y + 2, 0, 14 }, field.label)
 		controls[field.key] = new("EditControl"):EditControl(anchor, { 320, y, 72, 20 }, tostring(settings[field.key]), nil, "^%d%.%-", 8)
 		controls[field.key .. "Unit"] = new("LabelControl"):LabelControl(anchor, { 404, y + 2, 0, 14 }, field.unit)
-		controls[field.key].tooltipText = "Tenths of a metre to model."
+		controls[field.key].tooltipText = "Distance in metres, for example 1.5."
 	end
 	controls.solo = new("CheckBoxControl"):CheckBoxControl(anchor, { 12, 264, 16 }, "Solo fight: no other players removing your Hallowing Flames",
 		nil, nil, settings.assumeSolo)
@@ -1338,7 +1345,7 @@ function M.OpenCombatModel(owner, onSaved)
 		return preferences.Validate(values)
 	end
 	controls.help = new("LabelControl"):LabelControl(anchor, { 12, 302, 0, 14 }, function() return read()
-		and "^7Quest choices are never guessed." or colorCodes.WARNING .. "Enter a valid distance (0.1 m steps)." end)
+		and "^7Bandit and Pantheon come from your character import." or colorCodes.WARNING .. "Enter a valid distance (0.1 m steps)." end)
 	saveButton(controls, anchor, { 244, 342, 140, 22 }, "Save model", read, owner, onSaved)
 	controls.close = new("ButtonControl"):ButtonControl(anchor, { 408, 342, 100, 22 }, "Cancel", function() main:ClosePopup() end)
 	main:OpenPopup(520, 380, "Auto-configure combat model", controls, nil, nil, "close")
@@ -1417,9 +1424,9 @@ function M.EditGuided(entries, entry, configTab, onConfirmed)
 			or "Enter the amount you actually use")
 	end
 	controls.help = new("LabelControl"):LabelControl(anchor, { 12, y + 34, 0, 14 }, function()
-		if entry.choices then return "^7Only your confirmed value is staged." end
+		if entry.choices then return "^7Nothing changes until you click Use value and then Apply." end
 		local _, err = guided.Number(entry, entry.valueBuild or configTab.build, controls.value.buf)
-		return err and (colorCodes.WARNING .. err) or "^7Unchecked until you confirm it."
+		return err and (colorCodes.WARNING .. err) or "^7Nothing changes until you click Use value and then Apply."
 	end)
 	controls.save = new("ButtonControl"):ButtonControl(anchor, { 268, y + 70, 100, 22 }, "Use value", function()
 		local value = controls.value.buf
@@ -1445,7 +1452,7 @@ function M.OpenGuided(configTab, inventory, apply, onApplied)
 		controls.list:SelectIndex(1)
 	end
 	controls.intro = new("LabelControl"):LabelControl(anchor, { 12, 16, 0, 14 },
-		"^7These answers start unchecked.")
+		"^7PoB can't find these in your build. Tick one to set it yourself.")
 	controls.showAll = new("CheckBoxControl"):CheckBoxControl(anchor, { 12, 48, 16 }, "Also show settings not used by this build", filter, nil, false)
 	controls.showAll.labelRight = true
 	controls.list = new("ListControl"):ListControl(anchor, { 12, 80, width - 24, height - 198 }, 22, "VERTICAL", false, { })
@@ -1468,7 +1475,7 @@ function M.OpenGuided(configTab, inventory, apply, onApplied)
 	end
 	controls.help = new("LabelControl"):LabelControl(anchor, { 12, height - 102, 0, 14 }, "^7No maximums are filled in for you.")
 	controls.legacy = new("LabelControl"):LabelControl(anchor, { 12, height - 80, 0, 14 }, "^7" .. retired
-		.. " old settings are left alone.")
+		.. " settings for old game versions are not shown.")
 	local function pending()
 		local count = 0
 		for _, entry in ipairs(entries) do

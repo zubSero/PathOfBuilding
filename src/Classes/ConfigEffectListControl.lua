@@ -62,76 +62,92 @@ local function art(tree, name, x, y, size)
 	end
 end
 
--- The tail stays visible when the label is too long
-local function text(x, y, size, label, width, tail)
+local function text(x, y, size, label, width)
 	SetDrawColor(1, 1, 1)
-	tail = tail or ""
-	if DrawStringWidth(size, "VAR", label .. tail) > width then
-		local last = DrawStringCursorIndex(size, "VAR", label, width - DrawStringWidth(size, "VAR", "..." .. tail), 0)
+	if DrawStringWidth(size, "VAR", label) > width then
+		local last = DrawStringCursorIndex(size, "VAR", label, width - DrawStringWidth(size, "VAR", "..."), 0)
 		label = label:sub(1, last - 1) .. "..."
 	end
-	DrawString(x, y, "LEFT", size, "VAR", label .. tail)
+	DrawString(x, y, "LEFT", size, "VAR", label)
 end
 
+-- Wraps a sentence. A colour that is still open continues on the next line.
+local function wrap(label, width, colour)
+	local lines = { }
+	for _, line in ipairs(main:WrapString(label, 14, width)) do
+		table.insert(lines, colour .. line)
+		for code in line:gmatch("%^x%x%x%x%x%x%x") do colour = code end
+	end
+	return lines
+end
+
+-- What the effect is worth and how sure that is, next to the sentences
+local function results(row)
+	local lines = { }
+	if row.gain and row.active then
+		table.insert(lines, "^x87DAC2" .. row.gain)
+	elseif row.gain then
+		table.insert(lines, "^xE9C686" .. row.gain)
+		table.insert(lines, "^xE9C686" .. effectTooltip.Missed(row):sub(#row.gain + 2))
+	elseif row.active and row.small then
+		table.insert(lines, "^xAAAFB3Gain under 0.5%")
+	elseif row.active and row.unmeasured then
+		table.insert(lines, "^xAAAFB3Gain not measured")
+	end
+	if row.badge ~= "" then table.insert(lines, (row.attention and "^xEDBE74" or "^xB6C5CE") .. row.badge) end
+	return lines
+end
+
+local lineHeight = 16
 local function drawEffect(tree, x, y, w, h, row, hover, action)
 	local tint = row.active and "^x87DAC2" or "^xA5ABB0"
 	SetDrawColor(hover and "^xD7B57A" or row.active and "^x41474A" or "^x36393B")
 	DrawImage(nil, x, y, w, h)
 	SetDrawColor(hover and "^x252526" or row.active and "^x121719" or "^x111213")
 	DrawImage(nil, x + 1, y + 1, w - 2, h - 2)
-	local top = y + m_floor((h - 74) / 2)
 	local icon = 42
-	local ix, iy = x + 12, y + m_floor((h - icon) / 2)
+	local ix, iy = x + 12, y + 14
 	SetDrawColor(row.active and "^x937D55" or "^x4B4C4D")
 	DrawImage(nil, ix - 1, iy - 1, icon + 2, icon + 2)
 	art(tree, iconOf(row.var), ix, iy, icon)
 	local left, right = ix + icon + 12, x + w - 14
-	local width = right - left
-	local value = row.value
-	local valueWidth = DrawStringWidth(18, "VAR", value)
-	text(left, top + 8, 18, "^7" .. row.title, width - valueWidth - 10)
-	DrawString(right, top + 8, "RIGHT_X", 18, "VAR", tint .. value)
-	-- Every card uses the same places: what it is and its value, where it comes
-	-- from and how sure that is, why it counts or not and what it is worth.
-	local label = row.gain and (row.active and "^x87DAC2" .. row.gain or "^xE9C686" .. effectTooltip.Missed(row))
-		or row.active and (row.small and "^xAAAFB3Under 0.5% damage and EHP" or row.unmeasured and "^xAAAFB3Gain not measured") or ""
-	local labelWidth = DrawStringWidth(14, "VAR", label)
-	local meter = row.meter and 76 or 0
-	if row.badge ~= "" then DrawString(right - meter, top + 32, "RIGHT_X", 14, "VAR", (row.attention and "^xEDBE74" or "^xB6C5CE") .. row.badge) end
-	local sourceWidth = width - meter - (row.badge ~= "" and DrawStringWidth(14, "VAR", row.badge) + 10 or 0)
-	local icon = sourceWidth >= 148 and row.sources[1] and effectTooltip.DrawIcon(row.sources[1], left, top + 30, 16)
-	local offset = icon and 21 or 0
-	local link = action == "source"
-	text(left + offset, top + 30, 16, (link and "^xFFE1A8" or "^xD7C8B3") .. row.source, sourceWidth - offset, row.more)
-	if link then
-		SetDrawColor("^xD7B57A")
-		DrawImage(nil, left + offset, top + 46, m_min(row.linkWidth, sourceWidth) - offset, 1)
+	text(left, y + 9, 18, "^7" .. row.title, right - left - DrawStringWidth(18, "VAR", row.value) - 10)
+	DrawString(right, y + 9, "RIGHT_X", 18, "VAR", tint .. row.value)
+	-- The first sentence says why the effect counts or not, the second how it works
+	for i, line in ipairs(row.lines) do
+		local link = action == "source" and i >= row.linkFrom and i <= row.linkTo
+		local ly = y + 31 + (i - 1) * lineHeight
+		text(left, ly, 14, link and "^xFFE1A8" .. StripEscapes(line) or line, row.textWidth)
+		if link then
+			SetDrawColor("^xD7B57A")
+			DrawImage(nil, left, ly + 14, m_min(DrawStringWidth(14, "VAR", line), row.textWidth), 1)
+		end
 	end
-	local triggerWidth = width - labelWidth - 8
 	if row.killToggle then
+		local ly = y + 31 + #row.lines * lineHeight
 		local colour = action == "kills" and "^xFFE1A8" or "^xD7C8B3"
 		SetDrawColor(colour)
-		DrawImage(nil, left, top + 50, 14, 14)
+		DrawImage(nil, left, ly, 14, 14)
 		SetDrawColor(0, 0, 0)
-		DrawImage(nil, left + 1, top + 51, 12, 12)
+		DrawImage(nil, left + 1, ly + 1, 12, 12)
 		if row.killed then
 			SetDrawColor(colour)
-			main:DrawCheckMark(left + 7, top + 57, 11)
+			main:DrawCheckMark(left + 7, ly + 7, 11)
 		end
-		text(left + 19, top + 50, 14, colour .. "You've Killed Recently", triggerWidth - 19)
-	else
-		text(left, top + 50, 14, "^xAAAFB3" .. row.trigger, triggerWidth)
+		text(left + 19, ly, 14, colour .. "Count effects that need a kill", row.textWidth - 19)
 	end
-	DrawString(right, top + 50, "RIGHT_X", 14, "VAR", label)
+	for i, line in ipairs(results(row)) do
+		DrawString(right, y + (row.meter and 37 or 31) + (i - 1) * lineHeight, "RIGHT_X", 14, "VAR", line)
+	end
 	if row.meter then
 		local steps = row.maximum <= 10 and row.maximum or 1
 		local size = m_floor(64 / steps)
 		for i = 1, steps do
 			local px = right - (steps - i + 1) * size
 			SetDrawColor(0.23, 0.25, 0.26)
-			DrawImage(nil, px, top + 32, size - 2, 4)
+			DrawImage(nil, px, y + 30, size - 2, 4)
 			SetDrawColor(tint)
-			DrawImage(nil, px, top + 32, (size - 2) * m_min(1, m_max(0, row.amount * steps / row.maximum - i + 1)), 4)
+			DrawImage(nil, px, y + 30, (size - 2) * m_min(1, m_max(0, row.amount * steps / row.maximum - i + 1)), 4)
 		end
 	end
 end
@@ -148,33 +164,52 @@ end
 function EffectList:Layout(width, height)
 	if self.layoutList == self.list and self.width == width and self.height == height then return end
 	self.layoutList, self.width, self.height = self.list, width, height
-	self.groups = { }
 	self.columns = width >= 734 and 2 or 1
-	local y, group = 0
-	local cardHeight, gap = height < 586 and 66 or 74, height < 586 and 6 or 8
-	for _, row in ipairs(self.list) do
-		if not group or group.active ~= row.active then
-			if group then y = y + 12 end
-			group = { active = row.active, y = y, size = 0 }
-			table.insert(self.groups, group)
-			y = y + 32
+	local gap = 8
+	-- Measure the sentences first, as both cards of one row share a height
+	local function place()
+		local cell = m_floor((self.contentWidth + 10) / self.columns)
+		local y, group = 0
+		self.groups = { }
+		for index, row in ipairs(self.list) do
+			if not group or group.active ~= row.active then
+				if group then y = y + group.rowHeight + gap + 12 end
+				group = { active = row.active, y = y, size = 0, rowHeight = 0 }
+				table.insert(self.groups, group)
+				y = y + 32
+			end
+			row.column = group.size % self.columns
+			if row.column == 0 and group.size > 0 then y = y + group.rowHeight + gap end
+			if row.column == 0 then group.rowHeight = 0 end
+			row.x, row.width, row.y = cell * row.column, cell - 10, y
+			row.meter = row.amount and row.maximum and row.maximum > 0 and not row.percent
+			local side = results(row)
+			local sideWidth = 96
+			for _, line in ipairs(side) do sideWidth = m_max(sideWidth, DrawStringWidth(14, "VAR", line)) end
+			row.textWidth = m_max(120, row.width - 80 - sideWidth - 16)
+			row.lines = wrap(row.first, row.textWidth, "^xC4C9CC")
+			row.linkFrom, row.linkTo = 1, #row.lines
+			if row.second and row.second ~= "" then
+				for _, line in ipairs(wrap(row.second, row.textWidth, "^xAAAFB3")) do table.insert(row.lines, line) end
+				if row.linkLine == 2 then row.linkFrom, row.linkTo = row.linkTo + 1, #row.lines end
+			end
+			local count = m_max(#row.lines + (row.killToggle and 1 or 0), #side + (row.meter and 0.4 or 0))
+			group.rowHeight = m_max(group.rowHeight, 70, m_floor(39 + count * lineHeight))
+			for before = index - row.column, index do self.list[before].height = group.rowHeight end
+			group.size = group.size + 1
 		end
-		row.column = group.size % self.columns
-		if row.column == 0 then y = y + cardHeight + gap end
-		row.y, row.height = y - cardHeight - gap, cardHeight
-		group.size = group.size + 1
+		return group and y + group.rowHeight + gap or 0
 	end
 	local bar = self.scrollBar
 	bar.height = height
-	bar:SetContentDimension(y, height)
-	self.contentWidth = width - (bar.enabled and 24 or 0)
-	local cell = m_floor((self.contentWidth + 10) / self.columns)
+	self.contentWidth = width - 24
+	local size = place()
+	if size <= height then
+		self.contentWidth = width
+		size = place()
+	end
+	bar:SetContentDimension(size, height)
 	for _, row in ipairs(self.list) do
-		row.x, row.width = cell * row.column, cell - 10
-		row.meter = row.amount and row.maximum and row.maximum > 0 and not row.percent
-		if row.link or #row.targets > 1 then
-			row.linkWidth = m_min(row.width - 80 - (row.meter and 76 or 0), 21 + DrawStringWidth(16, "VAR", row.source .. row.more))
-		end
 		if self.reveal == row.var then bar:ScrollIntoView(row.y, row.height) end
 	end
 	self.reveal = nil
@@ -191,10 +226,11 @@ function EffectList:GetHoverIndex()
 	cx, cy = cx - x, cy - y + self.scrollBar.offset
 	for index, row in ipairs(self.list) do
 		if cx >= row.x and cx < row.x + row.width and cy >= row.y and cy < row.y + row.height then
-			local dx, dy = cx - row.x - 66, cy - row.y - m_floor((row.height - 74) / 2)
-			if dx >= 0 and dy >= 28 and dy < 48 and row.linkWidth and dx < row.linkWidth then return index, "source" end
-			if dx >= 0 and dy >= 48 and dy < 66 and row.killToggle and dx < 21 + DrawStringWidth(14, "VAR", "You've Killed Recently") then
-				return index, "kills"
+			local dx, line = cx - row.x - 66, m_floor((cy - row.y - 31) / lineHeight) + 1
+			if dx >= 0 and dx < row.textWidth then
+				if row.linkLine and (row.link or #row.targets > 1) and line >= row.linkFrom and line <= row.linkTo
+					and dx < DrawStringWidth(14, "VAR", row.lines[line]) then return index, "source" end
+				if row.killToggle and line == #row.lines + 1 then return index, "kills" end
 			end
 			return index
 		end

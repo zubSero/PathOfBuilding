@@ -28,12 +28,12 @@ end
 -- Rule and explanation text, keyed by the setting or rule group it belongs to.
 local prose = {
 	eventRate = "About %.1f times in %.1fs; needs %g.",
-	chargeAverage = "One gain about every %.1fs, lasting %gs. About %.1f charges on average.",
+	chargeAverage = "You gain a charge about every %.1fs and each lasts %gs, so you have about %.1f on average.",
 	incomingChance = "Chance %.1f%%; needs %g%% and %g incoming hits.",
-	incomingScenario = "%s enemy: %g incoming hits/s%s.",
+	incomingScenario = "PoB assumes the enemy (%s) hits you %g times per second%s.",
 	calculationModes = {
 		condition = "Uses your Combat model profile.",
-		explanation = "Uses the average for normal play.",
+		explanation = "PoB uses the average here, not a peak or a lucky case.",
 	},
 	calculationOverrides = {
 		condition = "Clears an enabled calculation override.",
@@ -49,11 +49,11 @@ local prose = {
 	},
 	overlap = {
 		condition = "Uses one overlapping %s hit.",
-		explanation = "Models one overlapping hit; confirm it.",
+		explanation = "PoB counts one hit. Enter more if several overlap.",
 	},
 	distance = {
 		condition = "Uses your %s distance profile.",
-		explanation = "Uses your chosen distance; confirm it.",
+		explanation = "PoB assumes this distance to the enemy. You can change it in the combat model of Advanced scan.",
 	},
 	hoaOverkill = {
 		condition = "Needs Herald of Ash.",
@@ -84,8 +84,8 @@ local prose = {
 	blockRecently = "PoB needs at least %g%% %s block and about %g blocks in %g seconds. Average fights use %g%% attacks.",
 	suppressedRecently = "PoB needs at least %g%% spell suppression and about %g suppressed hits. Average fights use %g%% spells.",
 	charges = "How many charges do you keep?",
-	recentEvents = "Needs %g successful events recently.",
-	effectRefresh = " Needs %g expected applications.",
+	recentEvents = "PoB counts this when it happens at least %g times in 4 seconds.",
+	effectRefresh = " PoB counts it when you apply it at least %g times while one lasts.",
 }
 
 -- User preferences for the scanner, kept separate from build calculations.
@@ -93,15 +93,15 @@ local Preferences = { }
 M.Preferences = Preferences
 Preferences.fields = {
 	{ key = "blockThreshold", label = "Recent block: turn on at", unit = "%", default = 50, min = 0, max = 100,
-		help = "Block chance needed to assume a block." },
+		help = "Block chance you need before PoB assumes that you block." },
 	{ key = "suppressionThreshold", label = "Recent suppression: turn on at", unit = "%", default = 50, min = 0, max = 100,
-		help = "Suppression chance needed to count it." },
+		help = "Suppression chance you need before PoB assumes that you suppress." },
 	{ key = "expectedEventThreshold", label = "Recent events: number needed", unit = "events", default = 3, min = 1, max = 20,
-		help = "Expected events needed to tick a box." },
+		help = "How often something must happen in 4 seconds before PoB counts it." },
 	{ key = "incomingEventThreshold", label = "Recent block/suppress: events needed", unit = "events", default = 1, min = 0, max = 20,
-		help = "Expected enemy hits needed as well." },
+		help = "Blocks or suppressed hits PoB must also expect in that time." },
 	{ key = "effectRefreshThreshold", label = "Temporary effects: applications needed", unit = "events", default = 3, min = 1, max = 20,
-		help = "Applications needed per duration." },
+		help = "How often you must apply an effect while one lasts." },
 	{ key = "mappingHitRate", group = "pace", label = "Enemy hits at you in a pack", unit = "/ second", default = 10, min = 0, max = 100,
 		help = "Attacks and spells from whole packs." },
 	{ key = "mappingPackSize", group = "pace", label = "Monsters in a pack", unit = "monsters", default = 12, min = 0, max = 100,
@@ -128,9 +128,9 @@ Preferences.modelChoices = {
 		list = { { val = "KEEP", label = "Keep my calculation modes" }, { val = "AVERAGE", label = "Average gameplay" },
 		{ val = "CAREFUL", label = "Careful survival estimate" } } },
 	{ key = "overlapProfile", label = "Overlapping hits", default = "SINGLE",
-		list = { { val = "KEEP", label = "Keep my overlap counts" }, { val = "SINGLE", label = "One hit; ask before changing" } } },
+		list = { { val = "KEEP", label = "Keep my overlap counts" }, { val = "SINGLE", label = "Count one hit" } } },
 	{ key = "distanceProfile", label = "Positioning", default = "PROFILE",
-		list = { { val = "KEEP", label = "Keep my distances" }, { val = "PROFILE", label = "Use distances below; ask first" } } },
+		list = { { val = "KEEP", label = "Keep my distances" }, { val = "PROFILE", label = "Use the distances below" } } },
 }
 Preferences.sampleFields = {
 	{ key = "stunSampleThreshold", label = "Target's base Stun threshold", default = 0, min = 0, max = 1e12,
@@ -1183,8 +1183,7 @@ for _, entry in ipairs({ { "meleeDistance", "meleeDistanceMetres", "melee" }, { 
 		local units = distance * 10
 		if math.abs(units - math.floor(units + 0.5)) > 1e-7 then return end
 		return { amount = units, allowZero = true, label = StripEscapes(facts.context.options[var].label) .. " (" .. distance .. " metres)",
-			reason = "The actual main " .. kind .. " skill uses " .. distance .. " metres = "
-				.. units .. " units. Confirm this position.",
+			reason = "PoB assumes a distance of " .. distance .. " metres for your main " .. kind .. " skill.",
 				assumption = { automatic = false, description = "Uses your positioning profile." } }
 	end)
 end
@@ -1362,6 +1361,48 @@ Text.questions = {
 	skillChainCount = "How many chains before this hit?",
 	skillPierceCount = "How many pierces before this hit?",
 }
+
+-- Where a player finds an item or gem, without knowing PoB's slot names.
+local slotNames = { ["Weapon 1"] = "your main hand", ["Weapon 2"] = "your off hand", ["Weapon 1 Swap"] = "the main hand of your second weapon set",
+	["Weapon 2 Swap"] = "the off hand of your second weapon set" }
+function Text.SlotName(slot)
+	if slot:match("^Jewel") then return "a jewel in your passive tree" end
+	if slot:match("^Flask") or slot == "Tincture" then return "one of your flasks" end
+	local holder = slot:match("^(.-) Abyssal")
+	if holder then return "a jewel in " .. (slotNames[holder] or "your " .. holder:lower()) end
+	return slotNames[slot] or "your " .. slot:gsub(" ?%d+$", ""):lower()
+end
+
+-- The scan writes its reasons for the rules that read them again. Say the same
+-- thing for the player: where a source is, and what follows from it.
+local generic = { ["What gives you this effect?"] = true, ["What creates this area?"] = true, ["What gives you Onslaught?"] = true,
+	["What Blinds the enemy?"] = true, ["When is this effect active?"] = true }
+local slots = { "Weapon 1", "Weapon 2", "Ring 1", "Ring 2", "Ring 3", "Body Armour", "Helmet", "Gloves", "Boots", "Belt", "Amulet" }
+local plain = {
+	{ "^No source found for this setting%.", "PoB found nothing in your gear, gems or passives that does this." },
+	{ "^Incoming attack block: ([%d.]+)%%, spell block: ([%d.]+)%%%.", "You block %1%% of attacks and %2%% of spells." },
+	{ "^Calculated spell suppression chance%.", "PoB knows your chance to suppress spells." },
+	{ "^Chance ([%d.]+)%%; needs ([%d.]+)%% and ([%d.]+) incoming hits%.", "Your chance is %1%%. PoB counts it from %2%% and %3 expected in 4 seconds." },
+	{ "^The neutral native player has Condition:%a+ from a real modifier%.", "Your build gives you this Shrine buff all the time." },
+	{ "Applied together with the charge setting%.", "" },
+	{ "^Minimum/maximum: ([%d.]+)/([%d.]+); generation ([%d.]+)/s; duration ([%d.]+)s; fight time [%d.]+s%.", "You can have %1 to %2. You gain %3 per second and each lasts %4s." },
+	{ "^Generation ([%d.]+) Rage/s, (.-); minimum ([%d.]+), maximum ([%d.]+); once per ([%d.]+)s on hit%.", "You gain %1 Rage per second, %2. You can have %3 to %4 Rage." },
+	{ "Enabled skill: (.-), supported by (.+)$", "%1, linked to %2" }, { "Enabled skill: ", "" },
+	{ "Passive: ", "the passive " }, { "Jewel %d+: ", "the jewel " }, { "Spectre:(%u)", "your Spectre %1" },
+	{ "^([%a ]+ ?%d?) Abyssal Socket %d+: ", function(slot) return Text.SlotName(slot .. " Abyssal") .. ", " end },
+}
+for _, part in ipairs({ "Arm", "Head", "Body", "Leg", "Legs", "Torso" }) do t_insert(plain, { "^" .. part .. ": ", "your Wickerman, " }) end
+function Text.Plain(text)
+	local lines = { }
+	for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+		if generic[line] then line = lines[1] and "PoB can't tell how often it is active." or "PoB can't tell what gives you this." end
+		for _, form in ipairs(plain) do line = line:gsub(form[1], form[2]) end
+		for _, slot in ipairs(slots) do line = line:gsub(slot .. ": ", Text.SlotName(slot) .. ", ") end
+		t_insert(lines, (line:gsub("^%l", string.upper)))
+	end
+	return (table.concat(lines, "\n"):gsub("^\n+", ""))
+end
+
 local function has(value, word) return value:lower():find(word:lower(), 1, true) ~= nil end
 -- Internal helpers take settings already normalised by the public entry point.
 local function describe(info, option, settings)
@@ -1388,7 +1429,7 @@ local function describe(info, option, settings)
 		return string.format(prose.suppressedRecently, settings.suppressionThreshold, settings.incomingEventThreshold, 100 - settings.incomingAttackShare)
 	elseif specific[var] then return specific[var]
 	elseif info.kind == "calculated-default" then
-		return "Clear it so PoB recalculates it."
+		return "PoB works this out itself, so this setup leaves the box empty."
 	elseif has(var,"Shrine") then
 		return "Choose the Shrine buff you received."
 	elseif var:match("^balanceOfTerrorSelfCast") then
@@ -1427,7 +1468,7 @@ local function describe(info, option, settings)
 		return "The average while you keep using your main skill."
 	elseif has(var,"Stacks") or has(var,"Stages") or has(var,"multiplier") or option
 		and (option.type == "count" or option.type == "countAllowZero" or option.type == "float") then
-		return "How many at the moment you calculate?"
+		return "How many do you usually have?"
 	elseif option and option.type == "list" then
 		return "Choose the option you use."
 	elseif info.kind == "assisted" then
@@ -1517,12 +1558,12 @@ function Text.Reason(entry, info, option, settings, showProposal)
 	settings = Preferences.Normalize(settings)
 	local text = explain(info, option, settings)
 	if showProposal ~= false then
-		if entry.numeric and not entry.choiceConfirmed then text = text .. "\nEnter the amount you maintain."
+		if entry.numeric and not entry.choiceConfirmed then text = text .. "\nEnter the number you usually have in a fight."
 		elseif entry.numeric then text = text .. "\nYour confirmed value: " .. tostring(entry.value) .. "."
 		elseif entry.choices then text = text .. "\nChoose the option you use."
-		elseif entry.useDefault then text = text .. "\nClear your override for PoB's value."
+		elseif entry.useDefault then text = text .. "\nThis clears your own number, so PoB works it out."
 		elseif entry.value ~= nil and not entry.unresolved then
-			text = text .. "\nSuggested value: " .. Text.ValueLabel(entry.var, option, entry.value) .. "."
+			text = text .. "\nPoB suggests: " .. Text.ValueLabel(entry.var, option, entry.value) .. "."
 		end
 	end
 	text = text .. Text.MeasuredReason(entry)
