@@ -299,7 +299,7 @@ local function bossPace(settings, env)
 end
 -- The attacking actor's output and how many of them attack at once.
 local function attackers(env)
-	local out = env.player.output
+	local out = env.damageOutput or env.player.output
 	local source = env.minion and not env.minion.hostile and env.minion.output or out
 	return source, m_max(1, source ~= out and out.ActiveMinionLimit or env.player.mainSkill.skillFlags.totem and out.TotemsSummoned or 1)
 end
@@ -346,7 +346,7 @@ end
 function Policy.MainKillActor(env)
 	local skill = env.player.mainSkill
 	if skill.skillFlags.disable then return end
-	local actor, output = "player", env.player.output
+	local actor, output = "player", env.damageOutput or env.player.output
 	if env.minion then
 		if env.minion.hostile then return end
 		actor, output = "minion", env.minion.output
@@ -649,6 +649,11 @@ function M.CanActivate(skill)
 		and not skill.skillTypes[SkillType.Triggered] and not skill.skillTypes[SkillType.InbuiltTrigger]
 		and (not skill.skillTypes[SkillType.HasReservation] or skill.skillFlags.mine)
 end
+-- Something else uses this skill for you, such as Manaforged Arrows
+function M.IsTriggered(skill)
+	return skillEnabled(skill) and (skill.skillData.triggered or skill.skillTypes[SkillType.Triggered] or skill.skillTypes[SkillType.InbuiltTrigger])
+		and not skill.skillFlags.trap and not skill.skillFlags.mine and not skill.skillFlags.totem and true or false
+end
 function M.IsDirect(skill)
 	return M.CanActivate(skill) and not skill.skillFlags.trap and not skill.skillFlags.mine and not skill.skillFlags.totem
 end
@@ -713,9 +718,9 @@ function M.Travel(context, pace)
 	end
 end
 -- The main player's own damage: no minion, totem, trap or mine proxies.
-function M.OwnDamage(main, output)
+-- Policy.KillRate is only above zero for a skill that does damage.
+function M.OwnDamage(main)
 	return skillEnabled(main) and not main.minion and not main.skillFlags.totem and not main.skillFlags.trap and not main.skillFlags.mine
-		and ((output.TotalDPS or 0) + (output.TotalDotDPS or output.TotalDot or 0)) > 0
 end
 -- Flasks activated in the Items tab, in slot order. An equipped inactive flask
 -- is never activated by a scan.
@@ -1002,7 +1007,7 @@ function M.Registry()
 		for _, definition in ipairs(registry.definitions) do
 			local result = definition.evaluate(facts)
 			if result then
-				local review = definition.kind ~= "automatic" or not not result.review
+				local review = definition.kind ~= "automatic" and not result.known or not not result.review
 				local label, value, assumption = result.label or StripEscapes(context.options[definition.var].label), result.value, result.assumption
 				if definition.model == "setting" then
 					context.suggest(definition.var, result.reason, review, label, result.value, result.requires, assumption)
@@ -1234,10 +1239,16 @@ define("multiplierHallowingFlameStacksRemovedByAlly", prose.multiplierHallowingF
 	return zero(prose.multiplierHallowingFlameStacksRemovedByAlly.zero)
 end)
 define("heraldOfAgonyVirulenceStack", prose.heraldOfAgonyVirulenceStack.condition, prose.heraldOfAgonyVirulenceStack.explanation, function(facts)
-	if facts.Find("HeraldOfAgony") and noApplyingHit(facts, function(out) return (out.PoisonDPS or 0) > 0 and (out.PoisonChance or 0) > 0 end) then
+	local herald, unknown = facts.Find("HeraldOfAgony")
+	for _, skill in ipairs(herald and facts.Active() or { }) do
+		-- PoB has no rate for skills that an ally triggers. https://poedb.tw/us/Intuitive_Link
+		local output = not unknown and M.IsTriggered(skill) and not skill.minion and skill.skillFlags.hit and facts.Probe(skill)
+		output = output and output.player.output
+		if output and Policy.RawHitRate(output) == 0 and (output.PoisonChance or 0) > 0 then unknown = skill end
+	end
+	if herald and not unknown and noApplyingHit(facts, function(out) return (out.PoisonDPS or 0) > 0 and (out.PoisonChance or 0) > 0 end) then
 		return zero(prose.heraldOfAgonyVirulenceStack.zero)
 	end
-	local herald = facts.Find("HeraldOfAgony")
 	local poison, poisoner = herald and facts.Ailment("Poison"), facts.context.mainSkill
 	if herald and not poison and not facts.MainHit() then
 		-- The Agony Crawler needs your own poisons, so count your skill that poisons most often
@@ -1248,6 +1259,10 @@ define("heraldOfAgonyVirulenceStack", prose.heraldOfAgonyVirulenceStack.conditio
 		end
 	end
 	local cap = facts.env.player.modDB:Sum("BASE", nil, "Multiplier:VirulenceStacksMax")
+	if not poison and unknown and cap > 0 then
+		return { amount = 1, review = true, reason = string.format("%s can Poison, but PoB can't tell how often it is triggered.",
+			unknown.activeEffect.grantedEffect.name) }
+	end
 	if not poison or cap <= 0 then return end
 	local slower = 1
 	for _, line in ipairs(facts.Lines()) do
@@ -1258,7 +1273,7 @@ define("heraldOfAgonyVirulenceStack", prose.heraldOfAgonyVirulenceStack.conditio
 	local rate = poison.rate * facts.context.pace.fighting * (facts.context.pace.perHit or 1)
 	local amount = Policy.Virulence(rate, cap, slower)
 	if amount > 0 then
-		return { amount = amount, reason = string.format("%s poisons about %.1f times per second. That keeps about %d Virulence, maximum %d.",
+		return { amount = amount, known = true, reason = string.format("%s poisons about %.1f times per second. That keeps about %d Virulence, maximum %d.",
 			poisoner.activeEffect.grantedEffect.name, rate, amount, cap),
 			assumption = Policy.Scenario("You keep poisoning enemies.") }
 	end

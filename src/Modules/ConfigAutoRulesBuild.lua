@@ -780,7 +780,7 @@ function Ground.Detect(context)
 	local env, main, emit = context.env, context.mainSkill, context.suggest
 	local out, db = env.player.output, env.player.modDB
 	local ownHit = skillEnabled(main) and context.selfHit
-	local ownKills = model.OwnDamage(main, out) and policy.KillRate(context, "player") > 0
+	local ownKills = model.OwnDamage(main) and policy.KillRate(context, "player") > 0
 	local active, hasMinion = { }, false
 	for _, skill in ipairs(env.player.activeSkillList) do
 		if skillEnabled(skill) then t_insert(active, skill); hasMinion = hasMinion or skill.minion ~= nil end
@@ -1268,7 +1268,7 @@ for var, skillName in pairs(Choices.bypassSkills) do
 		if bypass then
 			local actor, bypassSkill = bypass.player, bypass.player.mainSkill
 			local rates, reasons, losses = mechanics.ChargeGeneration({
-				env = bypass, mainSkill = bypassSkill,
+				env = bypass, mainSkill = bypassSkill, probeSkill = facts.context.probeSkill,
 				selfHit = bypassSkill.skillFlags.hit and not bypassSkill.minion and not bypassSkill.skillFlags.totem
 					and not bypassSkill.skillFlags.trap and not bypassSkill.skillFlags.mine,
 				mapping = facts.context.mapping,
@@ -1383,7 +1383,7 @@ function Minions.Detect(context)
 			policy.Scenario(string.format("Over %gs: about %.2f.", seconds, expected)))
 	end
 	local ownHit = skillEnabled(main) and context.selfHit
-	local killRate = model.OwnDamage(main, out) and policy.KillRate(context, "player") or 0
+	local killRate = model.OwnDamage(main) and policy.KillRate(context, "player") or 0
 	local golems, golemFamilies = { }, { }
 	local skeletonLives, skeletonUnknown, skeletonAmbiguous, nearby, nearbyReasons = { }, false, false, { }, { }
 	local darkPact, bestBrands = false, nil

@@ -703,7 +703,10 @@ end
 -- Shows how the scan turned the build into kills, enemy hits and charges.
 local function paceChart(config, set, summary, y)
 	local pace, charges = copyTable(summary.pace), { }
-	if pace.tier then pace.bossTime, pace.dps = model.Policy.BossTime(pace, config.build.calcsTab.mainEnv) end
+	if pace.tier and summary.damageSkill then
+		pace.dps = (config.build.calcsTab.mainOutput.FullDPS or 0) * pace.activity
+		pace.bossTime = pace.dps > 0 and pace.life / pace.dps or nil
+	elseif pace.tier then pace.bossTime, pace.dps = model.Policy.BossTime(pace, config.build.calcsTab.mainEnv) end
 	for _, row in ipairs(summary) do
 		local name = row.var:match("^use(%a+)Charges$")
 		if name and row.calculation and row.calculation.shares then t_insert(charges, { name = name, calculation = row.calculation }) end

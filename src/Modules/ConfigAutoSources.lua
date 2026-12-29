@@ -451,10 +451,9 @@ local function isActive(row, env)
 	return not row.flag or not env[row.actor] or env[row.actor].modDB:GetCondition(row.flag)
 end
 
--- Damage of the main skill, or of its minions.
+-- Damage of the main skill and of its minions. Absolution does both.
 function M.Damage(output)
-	local minion = output.Minion and output.Minion.CombinedDPS or 0
-	return minion > 0 and minion or output.CombinedDPS or 0
+	return (output.CombinedDPS or 0) + (output.Minion and output.Minion.CombinedDPS or 0)
 end
 
 -- What an effect adds on top of everything else: damage first, then survival.
@@ -471,9 +470,17 @@ end
 -- Calculate the build without one configured effect, or with one that is left
 -- out. Returns nothing when the build also provides the effect by itself, as it
 -- then remains in use. `none` means that every other result stays the same.
-function M.Impact(config, row)
+-- `group` is the socket group that does your damage when the main skill does none.
+function M.Impact(config, row, group)
 	local build, input = config.build, config.input
 	local calcFunc, calcBase = build.calcsTab:GetMiscCalculator()
+	local measured, fullBase = build, calcBase
+	if group then
+		measured = setmetatable({ mainSocketGroup = group }, { __index = build })
+		local base = build.calcsTab.calcs.initEnv(measured, "CALCULATOR")
+		build.calcsTab.calcs.perform(base)
+		calcBase = base.player.output
+	end
 	local option = model.optionsByName[row.var]
 	local buildFlag, saved = build.buildFlag, { }
 	local function change(var, value)
@@ -495,7 +502,7 @@ function M.Impact(config, row)
 	local ok, result = pcall(function()
 		config:BuildModList()
 		local calcs = build.calcsTab.calcs
-		local env = calcs.initEnv(build, "CALCULATOR")
+		local env = calcs.initEnv(measured, "CALCULATOR")
 		calcs.perform(env)
 		if not off and isActive(row, env) then return end
 		if not sameResults(calcBase, env.player.output, counters(row)) then
@@ -504,10 +511,10 @@ function M.Impact(config, row)
 			return { text = text, damage = damage, change = change, off = off, small = not off and not text }
 		end
 		if off then return { none = true, off = true } end
-		if not calcBase.FullDPS then return { none = true } end
+		if not fullBase.FullDPS then return { none = true } end
 		-- The effect can still matter to another skill in Full DPS.
 		local output = calcFunc()
-		return { none = output.FullDPS == calcBase.FullDPS and output.FullDotDPS == calcBase.FullDotDPS }
+		return { none = output.FullDPS == fullBase.FullDPS and output.FullDotDPS == fullBase.FullDotDPS }
 	end)
 	for var, entry in pairs(saved) do input[var] = entry.value end
 	config:BuildModList()
@@ -644,7 +651,11 @@ function M.Others(config, edited, summary, rows)
 			row.on, row.requires, row.reason = row.amountVar == var and row.maximum or checked.on, checked.requires, checked.reason
 			row.hitter = hitter
 			local known = #row.sources
-			for _, source in ipairs(row.sources) do if source == true or not source.minimum then known = nil end end
+			local main = row.stat and row.active and checked.reason and checked.reason:match("^[^\n]*")
+			for _, source in ipairs(row.sources) do
+				-- The scan names the main source of your charges first
+				if source == true or not source.minimum and (not main or main:find(source.name, 1, true)) then known = nil end
+			end
 			if known and checked.reason then
 				scanSource(row, checked.reason, lines, skills)
 				for index = known + 1, #row.sources do identify(build, row.sources[index], mods, skills) end
@@ -705,9 +716,10 @@ function M.Collect(config, edited)
 		return row
 	end
 	for _, kind in ipairs(model.Policy.chargeTypes) do
-		local stat = kind .. "Charges"
-		local count = out[stat] or 0
-		effect("use" .. stat, kind .. " Charges", count > 0, count, out[stat .. "Max"], "override" .. stat).stat = stat
+		-- Some items turn these into Absorption, Affliction or Brutal Charges
+		local count, resolved = model.Policy.EffectiveCharges(env, kind)
+		count = count or 0
+		effect("use" .. kind .. "Charges", resolved .. " Charges", count > 0, count, out[resolved .. "ChargesMax"], "override" .. kind .. "Charges").stat = resolved .. "Charges"
 	end
 	effect("multiplierRage", "Rage", (out.Rage or 0) > 0, out.Rage or 0, out.MaximumRage, "multiplierRage").stat = "Rage"
 	effect("buffFortification", "Fortification", db:GetCondition("Fortified"), out.FortificationStacks or 0,

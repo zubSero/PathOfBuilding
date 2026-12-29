@@ -101,6 +101,14 @@ local function status(config, ui)
 	elseif skill and skill.activeEffect.grantedEffect.id == "Melee" then
 		return config.build.skillsTab.socketGroupList[1] and "PoB is calculating your basic attack, not a skill. Pick your skill under Main Skill, top left." or "Add your main skill in Skills to get started."
 	end
+	if skill and state and state.summary then
+		local name = skill.activeEffect.grantedEffect.name
+		if state.summary.damageSkill then
+			return name .. " does no damage, so this setup counts with " .. state.summary.damageSkill .. ", from your Full DPS."
+		elseif state.summary.noDamage then
+			return colorCodes.WARNING .. name .. " does no damage. Pick the skill you kill with under Main Skill, top left."
+		end
+	end
 	if not set then return narrow and "Choose what you want to check." or "Choose Mapping or Boss fight. PoB fills in the settings from your gear, passives and skills." end
 	local target = ({ None = "regular monster", Boss = "map boss", Pinnacle = "Pinnacle boss", Uber = "Uber Pinnacle boss" })[set.input.enemyIsBoss]
 	return (target and ("Enemy: " .. target .. ". ") or "") .. (narrow and "Updates by itself." or "Updates by itself when you change your build.")
@@ -256,7 +264,7 @@ local function checkImpact(view, config)
 	local row = table.remove(impact.queue, 1)
 	if not row then return end
 	local previous = impact.results[row.var]
-	local result = sources.Impact(config, row) or { }
+	local result = sources.Impact(config, row, view.summary and view.summary.damageGroup) or { }
 	if not row.other and row.configured and (result.none or false) ~= (previous and previous.none or false) then view.revision = nil end
 	impact.results[row.var] = result
 	row.gain = result.text
@@ -473,6 +481,9 @@ function M.New(config, ui)
 		local title = skill and skill.activeEffect.grantedEffect.name or "Effects"
 		local space = width - right - (controls.tier:IsShown() and controls.tier.width + 12 or 0)
 		local damage = skill and not skill.skillData.showAverage and sources.Damage(env.player.output) or 0
+		if self.summary and self.summary.damageSkill then
+			title, damage = "your Full DPS skills", config.build.calcsTab.mainOutput.FullDPS or 0
+		end
 		if damage > 0 and space > 130 then
 			local amount = "^7" .. (damage >= 1e6 and string.format("%.1f million", damage / 1e6) or formatNumSep(string.format("%.0f", damage)))
 			caption(x, y + barY - 3, 26, amount, space)

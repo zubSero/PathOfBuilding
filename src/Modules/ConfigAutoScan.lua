@@ -626,13 +626,37 @@ local function proposeRecent(ctx, var, rate, reason, label)
 	ctx.propose({ var = var, reason = reason, review = not assumption.automatic, label = label, assumption = assumption })
 end
 
+-- Your main skill can be one that does no damage, such as Immortal Call. The
+-- skills you ticked for Full DPS then set the pace: take the strongest of them.
+local function noDamage(env)
+	local main = env.player.mainSkill
+	return not main.minion and not main.skillFlags.hit and (env.player.output.CombinedDPS or 0) <= 0
+end
+local function damageSkill(build, planned, env, snapshot)
+	if not noDamage(env) then return build, env, snapshot end
+	local best, bestEnv, bestSnapshot, most = build, env, snapshot, 0
+	for index, group in ipairs(build.skillsTab.socketGroupList) do
+		if group.includeInFullDPS and group.enabled and index ~= build.mainSocketGroup then
+			local candidate = setmetatable({ mainSocketGroup = index }, { __index = build })
+			local other, otherSnapshot = detectionEnv(candidate, planned)
+			local output = other.minion and other.minion.output or other.player.output
+			if (output.CombinedDPS or 0) > most then
+				best, bestEnv, bestSnapshot, most = candidate, other, otherSnapshot, output.CombinedDPS
+			end
+		end
+	end
+	return best, bestEnv, bestSnapshot
+end
+
 -- Stage 1: neutral environment, main-skill facts and the proposal helpers.
-local function newScanContext(build, mapping, seconds, planned, settings)
+local function newScanContext(build, mapping, seconds, planned, settings, charges)
 	seconds = tonumber(seconds) or 4
 	if seconds ~= seconds or seconds == math.huge or seconds == -math.huge then seconds = 4 end
 	seconds = m_max(1, m_min(300, seconds))
-	local env, snapshot = detectionEnv(build, planned)
+	local env, snapshot
+	build, env, snapshot = damageSkill(build, planned, detectionEnv(build, planned))
 	local mainSkill = env.player.mainSkill
+	if charges then env.damageOutput = detectionEnv(build, planned, charges).player.output end
 	settings = copyTable(settings, true)
 	local ctx = {
 		build = snapshot, snapshot = snapshot, originalBuild = build, env = env, mapping = mapping,
@@ -1319,16 +1343,37 @@ local function buildReport(ctx)
 	return suggestions, report
 end
 
-local function detect(build, mapping, seconds, planned, settings)
-	local ctx = newScanContext(build, mapping, seconds, planned, settings)
+local function runStages(ctx)
 	for _, stage in ipairs({ collectDerivedStates, proposeIncomingEvents, calculateCombat, proposeMainSkillEffects, proposeAuxiliarySkills,
 		proposeMainSkillAilments, runRuleRegistries, collectFollowingStates, resolveTriggerPolicies }) do
 		pause()
 		stage(ctx)
 	end
 	pause()
+	return ctx
+end
+
+local function detect(build, mapping, seconds, planned, settings)
+	local ctx = newScanContext(build, mapping, seconds, planned, settings)
+	if ctx.mainSkill.activeEffect.grantedEffect.id:match("^Discharge") then
+		-- Discharge only does damage per charge it removes, and how fast it kills
+		-- decides how many charges it has. Scan with full charges, then again
+		-- with the charges that scan found. https://poedb.tw/us/Discharge
+		local charges = { }
+		for _, kind in ipairs(policy.chargeTypes) do charges["use" .. kind .. "Charges"] = true end
+		ctx = runStages(newScanContext(build, mapping, seconds, planned, settings, charges))
+		for _, kind in ipairs(policy.chargeTypes) do
+			local amount = ctx.found["override" .. kind .. "Charges"]
+			charges["use" .. kind .. "Charges"] = amount and amount.selected or nil
+			charges["override" .. kind .. "Charges"] = amount and amount.selected and amount.value or nil
+		end
+		ctx = newScanContext(build, mapping, seconds, planned, settings, charges)
+	end
+	runStages(ctx)
 	local suggestions, report = buildReport(ctx)
 	scans[suggestions] = { build = build, mapping = mapping, seconds = ctx.seconds, pace = ctx.pace, report = report, signature = "",
+		damageSkill = ctx.originalBuild ~= build and ctx.mainSkill.activeEffect.grantedEffect.name or nil,
+		damageGroup = ctx.originalBuild ~= build and ctx.originalBuild.mainSocketGroup or nil, noDamage = noDamage(ctx.env),
 		settings = settings, outputRevision = build.outputRevision, source = sourceStamp(build) }
 	return suggestions, report
 end
@@ -1886,6 +1931,7 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 			or "Boss fights assume no kills. They start with the boss of your manual setup, or a Pinnacle boss. Change it on the overview.",
 	} }
 	summary.pace = scans[entries].pace
+	summary.damageSkill, summary.damageGroup, summary.noDamage = scans[entries].damageSkill, scans[entries].damageGroup, scans[entries].noDamage
 	summary.checked = { }
 	for _, entry in ipairs(report) do
 		local var = entry.var
@@ -1942,8 +1988,15 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 		-- left out with a source, a manual value or a bonus in your build that asks for it.
 		local option = optionsByName[var]
 		if (option.type == "check" or option.type == "count" or option.type == "countAllowZero"
-			or option.type == "list" and entry.review and not entry.choices) and not kept and not structural[var] and not savedQuest[var] then
-			local proposed, manual = entry.review and not entry.numeric and entry.value, base.input[var]
+			or option.type == "list" and entry.review and not entry.choices) and not kept and not savedQuest[var]
+			and (uncertain.limited[var] or not structural[var]) then
+			local proposed, manual = entry.review and entry.value, base.input[var]
+			if entry.numeric or entry.review and uncertain.limited[var] then
+				-- A number only you know: measure the one you had, or else the maximum
+				local _, maximum = guided.Bounds(entry, build)
+				local own = tonumber(manual) or 0
+				proposed = own > 0 and m_min(own, maximum or own) or maximum or not entry.numeric and entry.value
+			end
 			local on = proposed or manual
 			if on == nil or on == false or on == 0 then on = option.type == "check" or 1 end
 			local missing = entry.status == "No source detected"

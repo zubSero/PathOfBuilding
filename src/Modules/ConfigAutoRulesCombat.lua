@@ -381,13 +381,54 @@ end
 Mechanics.bypassSkills = { ColdSnapBypassCD = "Cold Snap", ConcPathBypassCD = "Consecrated Path of Endurance", FlickerStrikeBypassCD = "Flicker Strike",
 	VigilantStrikeBypassCD = "Vigilant Strike" }
 
--- You mark the boss, not every pack.
-function Mechanics.TargetMarked(context)
-	if context.mapping then return false end
-	for _, curse in ipairs(context.env.curseSlots or { }) do if curse.isMark then return true end end
-	return false
+-- How often per second another skill of yours hits, when your main skill settles
+-- that: it triggers your main skill, or your main skill triggers it. PoB already
+-- calculates both rates. Returns the rate, the skill's output and the reason.
+function Mechanics.LinkedUse(context, skill)
+	local env, main = context.env, context.mainSkill
+	local name = skill.activeEffect.grantedEffect.name
+	local function isSource(source, data) return data.triggerSourceUUID ~= nil and cacheSkillUUID(source, env) == data.triggerSourceUUID end
+	local probe, link
+	if isSource(skill, main.skillData) then
+		probe, link = probeEnv(context, skill), "This skill triggers your main skill."
+	elseif model.IsTriggered(skill) then
+		probe = probeEnv(context, skill)
+		local data = probe and probe.player.mainSkill.skillData or { }
+		if isSource(main, data) then link = "Your main skill triggers " .. name .. "."
+		else
+			for _, source in ipairs(model.ActiveSkills(env)) do
+				if isSource(source, data) then return 0, nil, "Only while you also use " .. source.activeEffect.grantedEffect.name .. "." end
+			end
+			return 0, nil, "PoB can't tell how often " .. name .. " is triggered."
+		end
+	else
+		return 0, nil, "Only while you also use " .. name .. "."
+	end
+	local output = probe and probe.player.output
+	return output and policy.RawHitRate(output) * policy.Activity(context, context.output or env.player.output) or 0, output, link
 end
 
+-- The Mark on your target. You mark the boss, not every pack. PoB keeps one Mark
+-- on the enemy, also one that is triggered. Mark On Hit needs your attacks; how
+-- often damage you take triggers it is unknown. https://poedb.tw/us/Mark_On_Hit_Support
+function Mechanics.TargetMark(context)
+	local env, main = context.env, context.mainSkill
+	local name
+	for _, curse in ipairs(env.curseSlots or { }) do if curse.isMark then name = curse.name break end end
+	for _, skill in ipairs(name and model.ActiveSkills(env) or { }) do
+		if skill.skillTypes[SkillType.Mark] and skill.activeEffect.grantedEffect.name == name then
+			if context.mapping then return skill, "While mapping you rarely mark a pack." end
+			if not model.IsTriggered(skill) then return skill end
+			local probe = probeEnv(context, skill)
+			local uuid = probe and probe.player.mainSkill.skillData.triggerSourceUUID
+			if uuid and (main.skillFlags.attack or cacheSkillUUID(main, env) == uuid or main.skillData.triggerSourceUUID == uuid) then return skill end
+			return skill, "PoB can't tell how often " .. name .. " is triggered."
+		end
+	end
+end
+
+-- These depend on using your skill, so they stop while you travel to the next pack
+local ownUse = { hit = true, crit = true, nonCrit = true, mana = true, life = true, ailment = true }
 -- Shared with cooldown-bypass profiles: capacity and minimum charges are not
 -- spendable generation. Keep actor, chance and loss checks in one place.
 function Mechanics.ChargeGeneration(context)
@@ -396,14 +437,20 @@ function Mechanics.ChargeGeneration(context)
 	local onBlock, onKill, other, questions, fill = { }, { }, { }, { Power = { }, Frenzy = { }, Endurance = { } }, { }
 	-- Charges outlast one pack, so count your hits over the travel time as well.
 	local hits = context.selfHit and model.SkillEnabled(main) and policy.HitRate(context, out) * context.pace.fighting or 0
-	local ownDamage = model.OwnDamage(main, out)
+	local ownDamage = model.OwnDamage(main)
 	local onLoss, loseAll = { }, { }
 	-- Every monster hit can roll the charge, for at most one charge per use.
 	-- PoeDb states this for one source; assume the same for the others.
 	-- https://poedb.tw/us/Power_Charge_On_Critical_Support
 	local function perUse(chance) return 1 - (1 - math.min(100, chance) / 100) ^ (context.pace.perHit or 1) end
+	-- The source that gives the most charges comes first in the explanation
+	local weights = { Power = { }, Frenzy = { }, Endurance = { } }
+	local function because(charge, reason, rate)
+		t_insert(reasons[charge], reason)
+		weights[charge][reason] = (weights[charge][reason] or 0) + rate
+	end
 	local function add(charge, rate, reason)
-		if rates[charge] and rate > 0 then rates[charge] = rates[charge] + rate; t_insert(reasons[charge], reason) end
+		if rates[charge] and rate > 0 then rates[charge] = rates[charge] + rate; because(charge, reason, rate) end
 	end
 	for _, line in ipairs(context.lines) do
 		local text = model.NormalizeLine(line.text)
@@ -420,10 +467,10 @@ function Mechanics.ChargeGeneration(context)
 				-- Swagger and other on-block sources use incoming hits, not the
 				-- player's attack rate. https://poedb.tw/us/Swagger
 				onBlock[name] = math.min(1, (onBlock[name] or 0) + probability)
-				t_insert(reasons[name], line.source .. "\n" .. line.text)
+				because(name, line.source .. "\n" .. line.text, probability * policy.Incoming(context.settings, out, context.env.configInput.enemyDamageType).blockRate)
 			elseif trigger == "on kill" and ownDamage and policy.KillRate(context, "player") > 0 then
 				onKill[name] = math.min(1, (onKill[name] or 0) + probability)
-				t_insert(reasons[name], line.source .. "\n" .. line.text)
+				because(name, line.source .. "\n" .. line.text, probability * policy.KillRate(context, "player"))
 			elseif rate > 0 then
 				add(name, rate * perUse(chance), line.source .. "\n" .. line.text)
 			end
@@ -434,12 +481,14 @@ function Mechanics.ChargeGeneration(context)
 		if grant and grant.charges and grant.actor == "player" then
 			local rate, ask = grants.Rate(context, grant)
 			if grant.full then ask = ask or "PoB can't tell how often this happens." end
+			if rate and ownUse[grant.event] then rate = rate * context.pace.fighting end
 			for _, kind in ipairs(grant.charges) do
 				if ask then
 					t_insert(questions[kind], line.source .. "\n" .. line.text .. "\n" .. ask)
 				elseif rate and rate > 0 then
-					other[kind] = (other[kind] or 0) + rate * grant.amount / (grant.all and 1 or #grant.charges)
-					t_insert(reasons[kind], line.source .. "\n" .. line.text)
+					local gained = rate * grant.amount / (grant.all and 1 or #grant.charges)
+					other[kind] = (other[kind] or 0) + gained
+					because(kind, line.source .. "\n" .. line.text, gained)
 				end
 			end
 		end
@@ -473,35 +522,36 @@ function Mechanics.ChargeGeneration(context)
 		end
 		-- A Mark gives the attacker the charge. While mapping you rarely mark the pack.
 		-- https://poedb.tw/us/Assassins_Mark  https://poedb.tw/us/Warlords_Mark
-		if Mechanics.TargetMarked(context) then
-			for _, skill in ipairs(model.ActiveSkills(context.env)) do
-				if isDirect(skill) and skill.skillTypes[SkillType.Mark] then
-					for key, name in pairs(chargeNames) do
-						local chance = skillStats(skill)["grant_attacker_" .. key .. "_charge_when_hit_%_chance"] or 0
-						add(name, hits * math.min(100, chance) / 100, string.format("%s: %g%% chance when you hit the marked enemy.",
-							skill.activeEffect.grantedEffect.name, chance))
-					end
-				end
-			end
+		local mark, unknown = Mechanics.TargetMark(context)
+		for key, name in pairs(mark and chargeNames or { }) do
+			local chance = skillStats(mark)["grant_attacker_" .. key .. "_charge_when_hit_%_chance"] or 0
+			local reason = string.format("%s: %g%% chance when you hit the marked enemy.", mark.activeEffect.grantedEffect.name, chance)
+			if chance > 0 and unknown then t_insert(questions[name], reason .. "\n" .. unknown)
+			else add(name, hits * math.min(100, chance) / 100, reason) end
 		end
 	end
-	-- Charges from your other skills. You keep using the skill that triggers your
-	-- main skill; only you know how often you use the rest.
+	-- Charges from your other skills. Only you know how often you use those,
+	-- except the ones that Mechanics.LinkedUse can tell.
 	for _, skill in ipairs(model.ActiveSkills(context.env)) do
-		if skill ~= main and isDirect(skill) and skill.skillFlags.hit and not skill.minion then
+		if skill ~= main and (isDirect(skill) or model.IsTriggered(skill)) and skill.skillFlags.hit and not skill.minion then
 			local skillName = skill.activeEffect.grantedEffect.name
-			local trigger = main.skillData.triggerSourceUUID and cacheSkillUUID(skill, context.env) == main.skillData.triggerSourceUUID
-			local probe = trigger and probeOutput(context, skill)
-			local uses = probe and policy.RawHitRate(probe) * policy.Activity(context, out) * context.pace.fighting or 0
-			local function other(name, chance, critical, source)
+			local uses, probe, link, gains
+			local function count(name, chance, critical, source)
 				if chance <= 0 then return end
+				if not uses then
+					uses, probe, link = Mechanics.LinkedUse(context, skill)
+					uses = uses * context.pace.fighting
+				end
 				if uses > 0 then
-					add(name, uses * (critical and (probe.CritChance or 0) / 100 or 1) * perUse(chance), source .. "\nThis skill triggers your main skill.")
+					local gained = uses * (critical and (probe.CritChance or 0) / 100 or 1) * perUse(chance)
+					gains = gains or { }
+					gains[name] = (gains[name] or 0) + gained
+					because(name, source .. "\n" .. link, gained)
 				else
-					t_insert(questions[name], source .. "\nOnly while you also use " .. skillName .. ".")
+					t_insert(questions[name], source .. "\n" .. link)
 				end
 			end
-			if skill.activeEffect.grantedEffect.id == "Frenzy" then other("Frenzy", 100, false, skillName .. ": one Frenzy Charge on hit") end
+			if skill.activeEffect.grantedEffect.id == "Frenzy" then count("Frenzy", 100, false, skillName .. ": one Frenzy Charge on hit") end
 			for _, effect in ipairs(skill.effectList) do
 				local stats = effectStats(effect)
 				local source = skillName .. (effect ~= skill.activeEffect and " with " .. effect.grantedEffect.name .. " Support" or "")
@@ -509,10 +559,12 @@ function Mechanics.ChargeGeneration(context)
 					local onHit = (stats["add_" .. key .. "_charge_on_skill_hit_%"] or 0)
 						+ (context.mapping and 0 or stats["chance_to_gain_" .. key .. "_charge_on_rare_or_unique_enemy_hit_%"] or 0)
 					local onCrit = stats["add_" .. key .. "_charge_on_critical_strike_%"] or 0
-					other(name, onHit, false, string.format("%s: %g%% chance on hit", source, onHit))
-					other(name, onCrit, true, string.format("%s: %g%% chance on Critical Strike", source, onCrit))
+					count(name, onHit, false, string.format("%s: %g%% chance on hit", source, onHit))
+					count(name, onCrit, true, string.format("%s: %g%% chance on Critical Strike", source, onCrit))
 				end
 			end
+			-- At most one charge of each type per use
+			for name, rate in pairs(gains or { }) do other[name] = (other[name] or 0) + math.min(rate, uses) end
 		end
 	end
 	-- Several lines can contribute to one chance stat. Never count more than
@@ -524,7 +576,8 @@ function Mechanics.ChargeGeneration(context)
 	if next(onBlock) then
 		blocks = policy.Incoming(context.settings, out, context.env.configInput.enemyDamageType).blockRate
 		for name, chance in pairs(onBlock) do
-			add(name, blocks * chance, string.format("%.2f blocks/s with %.1f%% chance per block.", blocks, chance * 100))
+			rates[name] = rates[name] + blocks * chance
+			if blocks * chance > 0 then because(name, string.format("%.2f blocks/s with %.1f%% chance per block.", blocks, chance * 100), 0) end
 		end
 	end
 	-- Enduring Cry grants one Endurance Charge per X Warcry Power on each
@@ -550,6 +603,15 @@ function Mechanics.ChargeGeneration(context)
 	for _, entry in ipairs(main.activeEffect.grantedEffect.id:match("^Discharge") and onLoss or { }) do
 		add(entry.gained, rates[entry.lost], entry.reason)
 	end
+	for name, list in pairs(reasons) do
+		local order, weight = { }, weights[name]
+		for index, reason in ipairs(list) do order[reason] = order[reason] or index end
+		table.sort(list, function(a, b)
+			local first, second = weight[a] or 0, weight[b] or 0
+			if first ~= second then return first > second end
+			return order[a] < order[b]
+		end)
+	end
 	return rates, reasons, losses, lossesAtMaximum, bursts, blocks, onBlock, questions, fill, loseAll
 end
 
@@ -559,19 +621,28 @@ function Mechanics.Detect(context)
 	local cfg, skillMods = main.skillCfg, main.skillModList
 	local seconds, hits = policy.FightSeconds(context), policy.HitRate(context, env.player.output)
 	local ownHit = context.selfHit and model.SkillEnabled(main)
-	local function weaponFits(pattern)
+	local active = model.ActiveSkills(env)
+	-- Your main skill and the attack that triggers it can both give Rage
+	local strikers = { }
+	if ownHit and main.skillFlags.attack then t_insert(strikers, { skill = main }) end
+	for _, skill in ipairs(active) do
+		if skill ~= main and isDirect(skill) and skill.skillFlags.attack and not skill.minion then
+			local uses, output = Mechanics.LinkedUse(context, skill)
+			if uses > 0 then t_insert(strikers, { skill = skill, uses = uses, crit = (output.CritChance or 0) / 100 }) end
+		end
+	end
+	local function weaponFits(skill, pattern)
 		-- With two different weapons, hits alternate between them
 		local used, fits = 0, 0
 		for index = 1, 2 do
-			if main.skillFlags["weapon" .. index .. "Attack"] then
+			if skill.skillFlags["weapon" .. index .. "Attack"] then
 				local weapon = env.player["weaponData" .. index]
 				used = used + 1
 				if weapon and tostring(weapon.type):lower():match(pattern) then fits = fits + 1 end
 			end
 		end
-		return fits > 0 and (main.skillData.doubleHitsWhenDualWielding and 1 or fits / used) or 0
+		return fits > 0 and (skill.skillData.doubleHitsWhenDualWielding and 1 or fits / used) or 0
 	end
-	local active = model.ActiveSkills(env)
 	local function stacks(var, amount, reason, review, requires, calculation)
 		if amount <= 0 or not context.options[var] then return end
 		local belowOne
@@ -583,15 +654,22 @@ function Mechanics.Detect(context)
 	end
 	local chargeRates, chargeReasons, losses, lossesAtMaximum, chargeBursts, blocks, onBlock, chargeQuestions, chargeFill, loseAll = Mechanics.ChargeGeneration(context)
 	local rageHitAmount, rageCritAmount, rageHitInterval, corrosionChance = 0, 0, 0.5, 0
-	local rageReasons, rageQuestions, rageOther = { }, { }, 0
+	local rageReasons, rageQuestions, rageLinked, rageOther = { }, { }, { }, 0
 	-- https://poedb.tw/us/Rage_Support
 	for _, skill in ipairs(active) do
-		for _, link in ipairs(skill.effectList) do
-			local amount = isDirect(skill) and effectStats(link).gain_x_rage_on_attack_hit or 0
+		for _, support in ipairs(skill.effectList) do
+			local amount = (isDirect(skill) or model.IsTriggered(skill)) and effectStats(support).gain_x_rage_on_attack_hit or 0
 			if amount > 0 then
-				local reason = skill.activeEffect.grantedEffect.name .. " with " .. link.grantedEffect.name .. " Support"
+				local reason = skill.activeEffect.grantedEffect.name .. " with " .. support.grantedEffect.name .. " Support"
 				if skill == main and ownHit then rageHitAmount = rageHitAmount + amount; t_insert(rageReasons, reason)
-				else t_insert(rageQuestions, reason .. "\nOnly while you hit with this skill.") end
+				else
+					local uses, _, link = 0
+					if skill ~= main then uses, _, link = Mechanics.LinkedUse(context, skill) end
+					if uses > 0 then
+						t_insert(rageLinked, { amount = amount, uses = uses, skill = skill })
+						t_insert(rageReasons, reason .. "\n" .. link)
+					else t_insert(rageQuestions, reason .. "\nOnly while you hit with this skill.") end
+				end
 			end
 		end
 	end
@@ -605,17 +683,22 @@ function Mechanics.Detect(context)
 			if ask or not rate then t_insert(rageQuestions, reason .. (ask and "\n" .. ask or ""))
 			elseif rate > 0 then rageOther = rageOther + rate * grant.rage; t_insert(rageReasons, reason) end
 		end
-		if rage and ownHit and main.skillFlags.attack then
+		for _, striker in ipairs(rage and strikers or { }) do
+			local skill = striker.skill
+			local melee = skill.skillTypes[SkillType.Melee]
 			local critical = qualifier == "critical strike with attacks"
-			local share = qualifier == "hit with axes or swords" and math.min(1, weaponFits("axe") + weaponFits("sword"))
-				or qualifier == "hit with axes" and weaponFits("axe") or 1
-			local valid = qualifier == "attack hit" or qualifier == "hit with attacks"
-				or qualifier == "melee hit" and main.skillTypes[SkillType.Melee]
-				or qualifier == "melee weapon hit" and main.skillTypes[SkillType.Melee] and not db:GetCondition("Unarmed")
+			local share = qualifier == "hit with axes or swords" and math.min(1, weaponFits(skill, "axe") + weaponFits(skill, "sword"))
+				or qualifier == "hit with axes" and weaponFits(skill, "axe") or 1
+			local valid = qualifier == "attack hit" or qualifier == "hit with attacks" or qualifier == "melee hit" and melee
+				or qualifier == "melee weapon hit" and melee and not db:GetCondition("Unarmed")
 				or qualifier == "hit with axes or swords" and share > 0
 				or qualifier == "hit with axes" and share > 0
 			if valid or critical then
-				if critical then rageCritAmount = rageCritAmount + tonumber(rage) else rageHitAmount = rageHitAmount + tonumber(rage) * share end
+				local reason = reason
+				if striker.uses then
+					t_insert(rageLinked, { amount = tonumber(rage) * share, uses = striker.uses, chance = critical and striker.crit, skill = skill })
+					reason = reason .. "\n" .. skill.activeEffect.grantedEffect.name .. " triggers your main skill."
+				elseif critical then rageCritAmount = rageCritAmount + tonumber(rage) else rageHitAmount = rageHitAmount + tonumber(rage) * share end
 				rageHitInterval = math.max(rageHitInterval, tonumber(interval) or 0.5); t_insert(rageReasons, reason)
 			end
 		end
@@ -726,6 +809,16 @@ function Mechanics.Detect(context)
 	local crit = math.max(0, math.min(1, (out.CritChance or 0) / 100))
 	local rageHitRate = rageHitAmount > 0 and hits or hits * crit
 	local ragePerHit = rageHitAmount + rageCritAmount * (rageHitAmount > 0 and crit or 1)
+	-- One hit per interval gives Rage, whichever skill it comes from. Every source
+	-- on the same skill counts for that hit. https://poedb.tw/us/Rage_Support
+	local free, linkedRate, counted = 1 / rageHitInterval - (ragePerHit > 0 and math.min(rageHitRate, 1 / rageHitInterval) or 0), 0, { }
+	for _, linked in ipairs(rageLinked) do
+		if not counted[linked.skill] then
+			counted[linked.skill] = math.min(linked.uses, free - linkedRate)
+			linkedRate = linkedRate + counted[linked.skill]
+		end
+		rageOther = rageOther + linked.amount * math.min(linked.uses * (linked.chance or 1), counted[linked.skill])
+	end
 	local rageRate = rageRegen + rageOther + ragePerHit * math.min(rageHitRate, 1 / rageHitInterval)
 	local spender = (out.RagePerSecondCost or 0) > 0 and { perSecond = out.RagePerSecondCost } or nil
 	if main.skillData.MaxRageVortexSacrificePercentage and (out.Speed or 0) > 0 then
@@ -753,8 +846,8 @@ function Mechanics.Detect(context)
 	local rageMinimum = math.min(rageCap, db:Sum("BASE", nil, "MinimumRage"))
 	if rageCap > 0 and (rageRate > 0 or rageMinimum > 0) then
 		local delay = out.InherentRageLossDelay or 2
-		local gainRate = math.min(rageHitRate, 1 / rageHitInterval)
-		local frequent = rageRegen > 0 or ragePerHit > 0 and gainRate * delay >= 1
+		local gainRate = math.min(rageHitRate + linkedRate, 1 / rageHitInterval)
+		local frequent = rageRegen > 0 or (ragePerHit > 0 and gainRate or linkedRate) * delay >= 1
 		local review = (out.InherentRageLoss or 10) > 0 and rageRate > 0 and not frequent
 		-- You lose Rage only after the delay without a gain: https://poedb.tw/us/Rage
 		-- During a boss fight it rises to the maximum when you gain more than you lose.
@@ -1020,7 +1113,7 @@ function Timeline.Detect(context)
 			policy.Scenario("The enemy stays in your presence the whole fight."))
 	end
 	local kills = policy.KillRate(context, "player")
-	if not model.OwnDamage(main, out) or kills <= 0 then return end
+	if not model.OwnDamage(main) or kills <= 0 then return end
 	local reason = "Regular kills: " .. kills .. " kill/s with " .. name .. "."
 	local function killEvent(var, detail, review, window)
 		local assumption = policy.Rate(context.settings, kills, math.min(seconds, window or 4))
@@ -1088,7 +1181,7 @@ function Buildup.Detect(context)
 			assumption
 				or policy.Scenario("Buildup from your source over the fight."))
 	end
-	local ownDamage = model.OwnDamage(main, out)
+	local ownDamage = model.OwnDamage(main)
 	local killRate = ownDamage and policy.KillRate(context, "player") or 0
 	local infusionInterval, galeGain, spiritRate, spiritLoss, spiritConsumer = nil, 0, 0, false, false
 	local infusionReasons, galeReasons, spiritReasons = { }, { }, { }
