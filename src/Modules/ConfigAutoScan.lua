@@ -1283,7 +1283,7 @@ local function proposeAuxiliarySkills(ctx)
 							-- again every threshold / spending seconds.
 							-- https://poedb.tw/us/Arcane_Surge_Support  https://poedb.tw/us/Lifetap_Support
 							local share = m_min(1, duration * perSecond / threshold)
-							local data = { rate = perSecond, duration = duration, share = share * 100, limit = threshold }
+							local data = { rate = perSecond, unit = buff.resource, duration = duration, share = share * 100, needs = threshold }
 							reason = reason .. string.format("\n%s spends about %.0f %s per second. The buff needs %.0f and lasts %.0fs.", name, perSecond, resource, threshold, duration)
 							if share >= 0.5 then
 								local assumption = policy.Scenario("You keep using " .. name .. ".")
@@ -2172,9 +2172,11 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 	} }
 	summary.pace, summary.flasks, summary.tooWeak = scans[entries].pace, scans[entries].flasks, scans[entries].tooWeak
 	summary.damageSkill, summary.damageGroup, summary.noDamage = scans[entries].damageSkill, scans[entries].damageGroup, scans[entries].noDamage
-	summary.checked = { }
+	summary.checked, summary.estimates = { }, { }
 	for _, entry in ipairs(report) do
 		local var = entry.var
+		-- What PoB would use instead of your edit
+		if edits[var] ~= nil and entry.status ~= "No source detected" then summary.estimates[var] = not entry.review and (entry.useDefault or entry.value) or false end
 		local kept = profiles.KeepsSetting(var, settings) and (base.input[var] ~= nil or base.placeholder[var] ~= nil)
 		local changed = base.input[var] ~= draft.input[var] and base.input[var] ~= nil
 		-- Optional rotation choices and observed counts stay out of the summary.

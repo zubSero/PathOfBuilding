@@ -255,7 +255,7 @@ local function proposeCorpses(facts)
 		if amount > 0 then
 			context.suggest("multiplierCorpseConsumedRecently", usedReason, false, "Corpses consumed: " .. amount, amount, nil,
 				policy.Scenario("You keep using your corpse skills."), nil, nil,
-				{ on = "you consume about " .. amount, data = { rate = used, duration = policy.recentWindow } })
+				{ on = "you consume about " .. amount, data = { rate = used, unit = "corpses" } })
 		else
 			context.decline("multiplierCorpseConsumedRecently", string.format("you only consume one every %.0fs", 1 / used), nil, usedReason)
 		end
@@ -436,7 +436,7 @@ function Events.Detect(context)
 				emit(var, reason, false, "Estimated " .. name .. " spent: " .. amount, amount, nil,
 					policy.Scenario("Main-skill use over a " .. window .. "-second window."), nil, nil, {
 						on = "you keep using " .. mainName,
-						onMore = limit < 1 and "It costs more than you get back, so PoB counts what you can pay." or nil, data = { rate = spentRate, duration = window } })
+						onMore = limit < 1 and "It costs more than you get back, so PoB counts what you can pay." or nil, data = { rate = spentRate, unit = resource } })
 			end
 		end
 	end
@@ -975,7 +975,7 @@ function Mechanics.Detect(context)
 			local gains = rate * (1 - filled + filled * room) + (burst and burst.rate * burst.perEvent or 0)
 			local average = uses > 0 and math.min(room, gains / uses / (1 - kept)) or 0
 			generated = math.floor(average + 0.5)
-			generation = { rule = "charge-average", average = average, automatic = generated > 0,
+			generation = { rule = "charge-average", average = average, automatic = generated > 0, gained = gains, spent = uses * (1 - kept) * average,
 				description = string.format("Discharge removes your charges. You gain about %.1f between two casts, %.2fs apart.", average,
 					uses > 0 and 1 / uses or 0) }
 		elseif bypassing and rate > 0 then
@@ -986,7 +986,7 @@ function Mechanics.Detect(context)
 			local spend = uses > 0 and cooldown > 0 and math.max(0, 1 - 1 / cooldown / uses) or 1
 			local average = uses > 0 and policy.SpentCharges(rate / uses, spend, math.max(0, retainedCap - minimum)) or 0
 			generated = math.floor(average + 0.5)
-			generation = { rule = "charge-average", average = average, automatic = generated > 0,
+			generation = { rule = "charge-average", average = average, automatic = generated > 0, gained = rate, spent = math.min(rate, uses * spend),
 				description = string.format("%.1f uses per second spend about %.1f charges and gain %.1f. About %.1f charges left on average.", uses,
 					uses * spend, rate, average) }
 			consumes = losses[charge]
@@ -1029,6 +1029,7 @@ function Mechanics.Detect(context)
 			assumption.applyTogether = { "override" .. charge .. "Charges" }
 			assumption.chargeCount = { kind = charge, value = amount }
 			assumption.calculation = {
+				gained = generation and generation.gained, spent = generation and generation.spent,
 				seconds = seconds, rate = rate, minimum = minimum, retained = math.min(retainedCap, minimum + generated),
 				blocks = blocks, onBlock = onBlock[charge], consumes = consumes or nil, burst = burst and burst.perEvent,
 				loseAtMax = lossesAtMaximum[charge], duration = duration, average = assumption.average and minimum + assumption.average, shares = assumption.shares,
@@ -1118,7 +1119,7 @@ function Mechanics.Detect(context)
 				hits = rageHitRate, perHit = ragePerHit, regen = rageRegen, spending = spender and not kept or nil, frequent = not rare,
 				fullAfter = fullAfter, average = kept or nil,
 				unit = "Rage", retained = kept and math.floor(kept) or nil,
-			}, { on = string.format("you keep about %d", math.floor(amount + 1e-8)), data = { rate = rageRate, limit = rageCap } })
+			}, { on = string.format("you keep about %d", math.floor(amount + 1e-8)), data = { rate = rageRate, unit = "Rage", limit = rageCap } })
 	end
 
 	if rageCap > 0 and rageMissing[1] then
@@ -2900,7 +2901,7 @@ define(Stacks, "multiplierSoulEater", "amount", "assisted", function(facts)
 	local amount = math.floor(best + 0.5)
 	if amount >= 1 then
 		return { known = true, amount = amount, reason = missed.reason, assumption = policy.Scenario("PoB counts the average while you have it."),
-			about = { on = string.format("you keep about %d souls", amount), data = { rate = deaths, limit = cap } } }
+			about = { on = string.format("you keep about %d souls", amount), data = { rate = deaths, unit = "kills", limit = cap } } }
 	end
 	return missed and missed.off and missed or nil
 end)
@@ -2924,7 +2925,7 @@ define(Stacks, "multiplierMinionSoulEater", "amount", "assisted", function(facts
 			local amount = math.floor(average + 0.5)
 			if amount < 1 then return { off = "your spectres have less than one soul on average", reason = reason, about = { share = 100 * share } } end
 			return { known = true, amount = amount, reason = reason, assumption = policy.Scenario("Your spectres share the kills evenly."),
-				about = { on = string.format("each spectre keeps about %d souls on average", amount), data = { rate = deaths, share = 100 * share, limit = cap } } }
+				about = { on = string.format("each spectre keeps about %d souls on average", amount), data = { rate = deaths, unit = "kills", share = 100 * share, limit = cap } } }
 		end
 	end
 end)

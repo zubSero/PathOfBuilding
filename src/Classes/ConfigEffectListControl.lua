@@ -5,6 +5,7 @@
 -- Rows marked `folded` come last in the list, behind one line that opens on click.
 local m_floor, m_max, m_min = math.floor, math.max, math.min
 local effectTooltip = require("Modules.ConfigEffectTooltip")
+local charts = require("Modules.ConfigEffectChart")
 local EffectList = newClass("ConfigEffectListControl", "Control", "TooltipHost")
 
 -- Use locally loaded tree art as category symbols. The name underneath
@@ -142,8 +143,16 @@ local function drawEffect(tree, x, y, w, h, row, hover, action)
 		end
 		text(left + 19, ly, 14, colour .. "Count effects that need a kill", row.textWidth - 19)
 	end
+	local bar = row.share and not row.meter and row.about.share / 100
 	for i, line in ipairs(results(row)) do
-		DrawString(right, y + (row.meter and 37 or 31) + (i - 1) * lineHeight, "RIGHT_X", 14, "VAR", line)
+		DrawString(right, y + ((row.meter or bar) and 37 or 31) + (i - 1) * lineHeight, "RIGHT_X", 14, "VAR", line)
+	end
+	if bar then
+		-- How much of the time you have it
+		SetDrawColor(charts.grid)
+		DrawImage(nil, right - 64, y + 30, 62, 4)
+		SetDrawColor(charts.counts)
+		DrawImage(nil, right - 64, y + 30, m_floor(62 * m_min(1, bar)), 4)
 	end
 	if row.meter then
 		local steps = row.maximum <= 10 and row.maximum or 1
@@ -213,7 +222,7 @@ function EffectList:Layout(width, height)
 				for _, line in ipairs(wrap(row.second, row.textWidth, "^xAAAFB3")) do table.insert(row.lines, line) end
 				if row.linkLine == 2 then row.linkFrom, row.linkTo = row.linkTo + 1, #row.lines end
 			end
-			local count = m_max(#row.lines + (row.killToggle and 1 or 0), #side + (row.meter and 0.4 or 0))
+			local count = m_max(#row.lines + (row.killToggle and 1 or 0), #side + ((row.meter or row.share) and 0.4 or 0))
 			group.rowHeight = m_max(group.rowHeight, 70, m_floor(39 + count * lineHeight))
 			for before = index - row.column, index do self.list[before].height = group.rowHeight end
 			group.size, self.visible = group.size + 1, index

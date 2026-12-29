@@ -4,6 +4,7 @@
 -- form keeps its own focus, input handling, search text and scroll position.
 local sources = require("Modules.ConfigAutoSources")
 local effectTooltip = require("Modules.ConfigEffectTooltip")
+local charts = require("Modules.ConfigEffectChart")
 local preview = require("Modules.ConfigEffectPreview")
 local model = require("Modules.ConfigAutoModel")
 local M = { }
@@ -172,6 +173,21 @@ local function drawChoice(self, viewPort, noTooltip)
 	end
 end
 
+-- What PoB would count without your edit. The last scan either ran before the edit, so
+-- its own setup has the answer, or it kept the answer apart. Without an answer the
+-- build can still have the effect by itself, so say nothing then.
+local function estimateFor(row, summary, baseline)
+	local function value(var)
+		if baseline.overrides[var] ~= nil then return summary.estimates[var] end
+		return baseline.input[var] or false
+	end
+	local on, amount = value(row.var), row.amountVar and value(row.amountVar)
+	if not on or on == 0 or amount == 0 then return end
+	local label = model.Text.ValueLabel
+	if row.list then return "PoB would use " .. label(row.var, model.optionsByName[row.var], on) .. "." end
+	return "PoB would count " .. (amount and label(row.amountVar, model.optionsByName[row.amountVar], amount) or row.amountVar and not row.percent and "the maximum" or "it") .. "."
+end
+
 local function setRows(view, config)
 	local list = view.controls.effects
 	local build, set = config.build, config.configSets[config.activeConfigSetId]
@@ -207,7 +223,7 @@ local function setRows(view, config)
 		local result = results[row.var]
 		if result and (result.off or false) == not row.configured then
 			if not result.none then
-				row.gain, row.also, row.small = result.text, result.also, result.small
+				row.gain, row.also, row.small, row.gains = result.text, result.also, result.small, result.gains
 			elseif row.configured and row.active then
 				row.active, row.noImpact = false, true
 			end
@@ -221,7 +237,7 @@ local function setRows(view, config)
 	for _, row in ipairs(view.others) do
 		local result = results[row.var]
 		if result and (result.off or false) == not row.configured then
-			row.gain, row.also, row.small = result.text, result.also, result.small
+			row.gain, row.also, row.small, row.gains = result.text, result.also, result.small, result.gains
 			-- A choice that only costs damage is not something you miss.
 			local worse = not row.configured and row.choice and (result.change or 0) < 0
 			if row.random and not row.configured and not row.edited then
@@ -255,7 +271,7 @@ local function setRows(view, config)
 	view.average = nil
 	if flasks then
 		local result = results.flasks or { }
-		flasks.gain, flasks.small, flasks.average = result.text, result.small, result.average
+		flasks.gain, flasks.small, flasks.average, flasks.gains = result.text, result.small, result.average, result.gains
 		view.average = flasks
 		table.insert(list.list, flasks)
 	end
@@ -263,6 +279,7 @@ local function setRows(view, config)
 	for index, row in ipairs(list.list) do
 		row.saved = set.autoActivity and not current
 		row.tooWeak = current and current.tooWeak[row.var]
+		row.estimate = current and baseline and row.edited and estimateFor(row, current, baseline) or nil
 		-- PoB can only leave out what a setting turns on
 		local result = results[row.var]
 		if row.active and not row.flasks and not row.gain and not row.small and (result or not row.configured) then
@@ -307,13 +324,13 @@ local function checkImpact(view, config)
 		local result = sources.FlaskImpact(config, row, view.summary)
 		-- One flask per frame
 		if not result then table.insert(impact.queue, 1, row) return end
-		impact.results[row.var], row.gain, view.revision = result, result.text, nil
+		impact.results[row.var], row.gain, row.gains, view.revision = result, result.text, result.gains, nil
 		if #impact.queue > 0 then return end
 	end
 	local result = row.flasks and impact.results[row.var] or sources.Impact(config, row, view.summary and view.summary.damageGroup) or { }
 	if not row.other and row.configured and (result.none or false) ~= (previous and previous.none or false) then view.revision = nil end
 	impact.results[row.var] = result
-	row.gain, row.also = result.text, result.also
+	row.gain, row.also, row.gains = result.text, result.also, result.gains
 	-- Order the cards once, after the last effect, so they do not keep moving.
 	if #impact.queue == 0 then
 		impact.changes, impact.complete = { }, true
@@ -616,6 +633,19 @@ function M.OpenEffect(config, ui, row, action)
 	if row.second and row.second ~= "" then label(StripEscapes(row.second), muted) end
 	if row.share then label(row.share .. ".", muted) end
 	if row.omission and not row.killToggle then label(row.omission, muted) end
+	local shown = effectTooltip.Charts(row)
+	for _, text in ipairs(shown.texts) do label(text) end
+	if row.estimate then label(row.estimate, muted) end
+	if #shown > 0 then
+		local size = { width - 36, charts.Height(shown) }
+		controls.charts = new("Control"):Control(anchor, { 18, y + 8, size[1], size[2] })
+		function controls.charts:Draw()
+			local x, top = self:GetPos()
+			charts.Draw(shown, x, top, size[1])
+		end
+		y = y + size[2] + 12
+	end
+	for _, line in ipairs(effectTooltip.Explain(row)) do label(line, muted) end
 	y = y + 8
 	-- An unchecked option can still have an old count in the full form.
 	-- PoB stores a distance in tenths of a metre

@@ -644,7 +644,7 @@ local function fortification(context, lines)
 	end
 	context.suggest("buffFortification", string.format("%s\nAbout %.1f hits that Fortify still last out of %gs, for a maximum of %g.", reason, gains, duration, cap), not enough,
 		"Fortification", nil, nil, assumption, nil, nil, { off = not enough and off or nil, on = enough and "your hits give it often enough" or nil,
-			onMore = enough and string.format("About %.0f of them still count at any moment.", gains) or nil, data = { uses = gains, duration = duration, limit = cap } })
+			onMore = enough and string.format("About %.0f of them still count at any moment.", gains) or nil, data = { hits = gains, duration = duration, limit = cap } })
 end
 
 -- Focus is yours to use, and nothing in a build tells how often you do.
@@ -766,7 +766,7 @@ function Grants.Detect(context)
 			-- Each monster starts without any, and gains them evenly until it dies
 			if hits then entry.expected = m_min(entry.expected, entry.rate / context.pace.speed * (hits - 1) / 2) end
 			local amount = m_min(cap, math.floor(entry.expected + 0.5))
-			local about = { data = { rate = entry.rate, duration = duration, limit = cap, uses = hits } }
+			local about = { data = { rate = entry.rate, duration = duration, limit = cap, monsterHits = hits } }
 			if amount >= 1 then
 				about.on = string.format("you keep about %d on the enemy", amount)
 			else

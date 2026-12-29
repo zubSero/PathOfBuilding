@@ -5,11 +5,12 @@
 local m_floor, m_max, m_min = math.floor, math.max, math.min
 local t_insert = table.insert
 local fmt = string.format
+local charts = require("Modules.ConfigEffectChart")
 local PaceControl = newClass("ConfigPaceControl", "Control", "TooltipHost")
 
 -- Chart colours checked for colour blindness and contrast on the popup background.
-local fightColour, travelColour, idleColour = "^xC98500", "^x3987E5", "^x6B7075"
-local grid, title, muted = "^x33373A", "^xE9C686", "^xB3BABF"
+local fightColour, travelColour, idleColour = charts.counts, "^x3987E5", charts.idle
+local title, muted = "^xE9C686", "^xB3BABF"
 
 local function box(colour, x, y, w, h)
 	SetDrawColor(colour)
@@ -121,22 +122,18 @@ function PaceControl:DrawCharges(x, y, w, h)
 		return
 	end
 	local slot = m_floor(w / #self.charges)
-	local top, bottom = y + 44, y + h - 18
+	local top, bottom = y + 52, y + h - 18
 	for index, charge in ipairs(self.charges) do
 		local sx = x + (index - 1) * slot
-		local calc, shares = charge.calculation, charge.calculation.shares
-		text(sx, y + 22, 14, fmt("^7%s: PoB counts %d, your average is %.1f", charge.name, calc.retained, calc.average))
-		box(grid, sx, bottom, slot - 14, 1)
-		local step = (slot - 14) / #shares
-		for n, share in ipairs(shares) do
-			local amount, size = calc.minimum + n - 1, m_min(24, m_floor(step) - 2)
-			local cx, height = sx + (n - 0.5) * step, m_floor((bottom - top) * share)
-			box(amount == calc.retained and fightColour or idleColour, m_floor(cx - size / 2), bottom - height, size, height)
-			text(cx, bottom + 3, 14, (amount == calc.retained and "^7" or muted) .. amount, "CENTER_X")
-			self:Zone(m_floor(cx - step / 2), top, step, bottom - top + 18, fmt("%d %s: %.0f%% of the time", amount, charge.name, share * 100),
+		local calc = charge.calculation
+		-- Three kinds of charges leave room for one short title each
+		text(sx, y + 20, 14, fmt("^7%s: %d", charge.name, calc.retained))
+		text(sx, y + 36, 14, fmt("%saverage %.1f", muted, calc.average))
+		charts.Columns(calc, 1, sx, top, slot - 14, bottom - top + 18, function(zx, zy, zw, zh, amount, share)
+			self:Zone(zx, zy, zw, zh, fmt("%d %s: %.0f%% of the time", amount, charge.name, share * 100),
 				fmt("%s Charges last %gs.", calc.rate > 1 and fmt("%.1f gains per second.", calc.rate) or fmt("One gain every %s.", seconds(1 / calc.rate)), calc.duration),
 				fmt("You have a different number at each moment. PoB needs one, so it uses the average: %d.", calc.retained))
-		end
+		end)
 	end
 end
 

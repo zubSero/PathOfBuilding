@@ -1591,7 +1591,7 @@ decision("linkedSourceRate", text.linkedSourceRate.condition, "You link the mini
 	end
 	if best then
 		return { value = best, requires = { "linkedToMinion" }, reason = string.format("Your %s hits %.2f times per second.", name, best),
-			assumption = policy.Scenario("You link the minion that hits most often."), about = { on = "you link your " .. name, onMore = "It hits most often of your minions.", data = { rate = best } } }
+			assumption = policy.Scenario("You link the minion that hits most often."), about = { on = "you link your " .. name, onMore = "It hits most often of your minions.", data = { rate = best, unit = "hits" } } }
 	end
 end, false, "setting", "automatic")
 -- The on-hit Blind adapter is its own rule so that the override reset below

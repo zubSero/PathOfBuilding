@@ -6,6 +6,7 @@ local M = { }
 local fmt = string.format
 local model = require("Modules.ConfigAutoModel")
 local plainText = model.Text
+local charts = require("Modules.ConfigEffectChart")
 local gold, teal, amber, muted = "^xE9C686", "^x87DAC2", "^xEDBE74", "^xB3BABF"
 local function number(n)
 	return tostring(formatRound(n, 2))
@@ -488,27 +489,10 @@ function M.Brief(entry, option, name, set)
 	return row.brief .. (row.second ~= "" and " " .. StripEscapes(row.second) or "")
 end
 
--- The numbers that a rule passed: how often it happens and how long it lasts
-local perText = { boss = " per boss", pack = " per pack", minion = " per minion" }
-local function explainData(data, line)
-	local per = perText[data.per] or ""
-	if data.rate and data.rate > 0 then
-		line(data.rate >= 1 and fmt("It happens about %s times per second%s.", times(data.rate), per) or fmt("It happens about once every %ss%s.", number(1 / data.rate), per))
-	end
-	if data.uses then line(fmt("You use it about %s %s%s.", times(data.uses), times(data.uses) == "1" and "time" or "times", per)) end
-	if data.duration then line(fmt("It lasts %ss.", number(data.duration))) end
-	if data.limit then line(fmt("You can have at most %s.", number(data.limit))) end
-end
-
+-- The sums behind a value. ConfigEffectChart shows how often it happens and how long it lasts.
 local function explainEstimate(row, line)
 	local calc, events = row.calculation, row.events
-	if row.about and row.about.data then explainData(row.about.data, line) end
-	if not calc then
-		if events and not row.active then
-			line(fmt("It happens about %s.", often(events)))
-		end
-		return
-	end
+	if not calc then return end
 	if calc.crits and events then
 		line(fmt("%s crits in %gs x %g%% chance = %s times.", number(calc.crits), events.seconds, calc.chance, number(events.expected)))
 	elseif calc.resource then
@@ -540,22 +524,11 @@ local function explainEstimate(row, line)
 		elseif total % 1 ~= 0 and total >= 1 then
 			line(fmt("Rounded down to %g Rage.", math.floor(total + 1e-8)))
 		end
-	elseif calc.unit then
-		if calc.rate and calc.rate > 0 then line(fmt(calc.rate >= 1 and "About %s gains per second." or "About one gain every %ss.", number(calc.rate >= 1 and calc.rate or 1 / calc.rate))) end
-		line(fmt("About %.1f %s on average.", calc.average, calc.unit))
-	elseif calc.retained then
+	elseif calc.retained and not calc.unit then
 		if calc.onBlock and calc.blocks and calc.rate == calc.blocks * calc.onBlock then
 			line(fmt("%s blocks/s x %g%% chance.", number(calc.blocks), calc.onBlock * 100))
 		end
-		if calc.rate > 0 then
-			local gain = calc.rate > 1 and fmt("About %s gains per second.", number(calc.rate)) or fmt("About one gain every %.1fs.", 1 / calc.rate)
-			line(fmt("%s Charges last %gs.", gain, calc.duration))
-		end
-		if calc.burst then line(fmt("The warcry grants %g per use.", calc.burst)) end
 		if calc.loseAtMax then line("Reaching the maximum removes these charges.") end
-		if row.active and row.estimated and not row.edited then
-			line(calc.average and fmt("About %.1f charges on average.", calc.average) or fmt("PoB expects to keep %g charges.", calc.retained))
-		end
 	elseif calc.effect then
 		if calc.damage and calc.threshold then
 			line(fmt("%s damage against an ailment threshold of %s.", formatNumSep(fmt("%.0f", calc.damage)), formatNumSep(fmt("%.0f", calc.threshold))))
@@ -567,11 +540,23 @@ local function explainEstimate(row, line)
 			line(fmt("%s%% %s effect, rounded down to %g%%.", number(raw), row.name, calc.effect))
 		elseif raw and raw < calc.effect then
 			line(fmt("The minimum raises %s to %g%%.", row.name, calc.effect))
-		else
-			line(fmt("Estimated %s effect is %g%%.", row.name, calc.effect))
 		end
-		if events then line(fmt("You apply it about %s.", often(events))) end
 	end
+end
+
+-- The charts of a card, with the amount that a missed gain is for
+function M.Charts(row)
+	row.gainSuffix = row.gain and not row.active and M.Missed(row):sub(#row.gain + 1) or nil
+	local shown = charts.Of(row)
+	for index, text in ipairs(shown.texts) do shown.texts[index] = text .. (row.gainSuffix or "") end
+	return shown
+end
+
+-- How PoB worked out a value, as far as the charts do not show it
+function M.Explain(row)
+	local lines = { }
+	if not row.edited then explainEstimate(row, function(text) table.insert(lines, text) end) end
+	return lines
 end
 
 local function explainResult(row, line)
@@ -669,7 +654,7 @@ local function addSource(tooltip, source, width)
 end
 
 function M.Fill(tooltip, row, width, action)
-	if not tooltip:CheckForUpdate(row, width, action or false) then return end
+	if not tooltip:CheckForUpdate(row, width, action or false, row.gain or false) then return end
 	local function line(text, colour)
 		for _, part in ipairs(main:WrapString(text, 15, width)) do tooltip:AddLine(15, (colour or "^7") .. part) end
 	end
@@ -680,38 +665,38 @@ function M.Fill(tooltip, row, width, action)
 		return
 	end
 	local basis = not row.active and "Not counted in your stats" or (row.edited or row.manual and row.configured) and "Set by you" or row.saved and "Saved"
-		or (row.estimated or row.flasks) and "Estimated" or row.assumed and "Assumed" or row.configured and "Set by Auto-configure" or "Known from your build"
-	line(row.title .. "   " .. (row.active and teal or muted) .. row.value .. "    " .. muted .. basis, gold)
-	line(StripEscapes(row.first))
-	if row.second and row.second ~= "" then line(StripEscapes(row.second)) end
+		or (row.estimated or row.flasks) and "Estimated from your build" or row.assumed and "Assumed, the usual situation" or row.configured and "Set by Auto-configure" or "Known from your build"
+	local title = row.title .. "   " .. (row.active and teal or muted) .. row.value .. "    " .. muted
+	-- The short word is also on the card
+	line(title .. (DrawStringWidth(15, "VAR", title .. basis) > width and (basis:match("^Estimated") or basis:match("^Assumed")) or basis), gold)
 	-- https://poedb.tw/us/Recently
 	if row.title:find("Recently", 1, true) then line("Recently means in the past 4 seconds.", muted) end
-	if row.estimated and row.active and not row.edited then line("Estimated means PoB worked this out from your build. You can change it.", muted) end
-	if row.assumed and row.active and not row.edited then line("Assumed means PoB picked the usual situation. Change it if your fights are different.", muted) end
-	if row.about and row.about.share and row.about.share < 99.5 then
-		line(fmt("Active about %.0f%% of the time.", row.about.share) .. (row.active and not row.amountVar and " PoB counts it all the time." or ""), amber)
+	-- The card itself says why it counts or not, so the tooltip only adds the pictures
+	local shown = M.Charts(row)
+	for _, text in ipairs(shown.texts) do line(text, row.active and teal or gold) end
+	for index, chart in ipairs(shown) do
+		if index == 1 then tooltip:AddSeparator(7) end
+		-- Spaces as wide as the text keep room for the chart, which Draw paints over them
+		tooltip:AddLine(chart.height, string.rep(" ", math.floor(width / math.max(1, DrawStringWidth(chart.height, "VAR", " ")))))
+		tooltip.lines[#tooltip.lines].chart = chart
 	end
-	if row.gain and not row.active then
-		line(M.Missed(row) .. (row.also and ", and " .. row.also or "") .. ".", gold)
-	elseif row.gain then
-		line(row.gain .. (row.also and " and " .. row.also or "") .. " compared with this build without " .. (row.flasks and "them." or "it."), teal)
-		line("Effects strengthen each other, so these numbers do not add up.", muted)
-	elseif row.active and row.small then
+	if shown.time and row.active and not row.amountVar then line("PoB counts it all the time.", amber) end
+	if not row.gain and row.active and row.small then
 		line("Changes your damage and Effective Hit Pool by less than 0.5%.", muted)
 	end
 	if row.overCap then
 		local suffix = row.percent and "%" or ""
 		line(fmt("The configured %g%s exceeds the maximum of %g%s.", row.requested or row.amount, suffix, row.maximum, suffix), amber)
 	end
-	if #row.sources > 0 or row.limit then
+	if #row.sources > 0 and not row.flasks or row.limit then
 		tooltip:AddSeparator(7)
-		line(row.bonus and "Gets stronger from this" or "Where it is in your build", muted)
+		if row.bonus then line("Gets stronger from this", muted) end
 		for i, source in ipairs(row.sources) do
-			if i > (row.flasks and 5 or 3) then
+			if i > 3 then
 				line(fmt("Click to see all %d sources.", #row.sources), muted)
 				break
 			end
-			tooltip:AddSeparator(7)
+			if i > 1 then tooltip:AddSeparator(7) end
 			addSource(tooltip, source, width)
 		end
 		if row.limit then
@@ -721,13 +706,11 @@ function M.Fill(tooltip, row, width, action)
 		if row.minimum then line(fmt("This build has a minimum of %g.", row.minimum), muted) end
 	end
 	tooltip:AddSeparator(7)
-	if row.calculation or row.about and row.about.data or row.events and not row.active then line(row.edited and "What PoB would have counted" or "How PoB worked it out", muted) end
-	explainEstimate(row, line)
 	explainResult(row, line)
 	if action == "source" or row.targets and #row.targets > 0 and not row.canEdit then
 		line(#row.targets > 1 and "Click to compare sources." or "Click to inspect the source.", gold)
 	elseif row.edited then
-		line("Your edit stays in this setup. Click to restore the estimate.", muted)
+		line((row.estimate and row.estimate .. " " or "") .. "Your edit stays in this setup. Click to restore the estimate.", muted)
 	elseif row.saved and row.active then
 		line("Update setup to check the saved value against this build.", muted)
 	elseif row.manual and row.active and row.var == "buffFortification" then
@@ -756,6 +739,9 @@ function M.Draw(tooltip, row, x, y, vp, action)
 	for _, data in ipairs(tooltip.lines) do
 		if data.source and data.bounds then
 			M.DrawIcon(data.source, data.bounds.x, data.bounds.y + 1, 32)
+		elseif data.chart and data.bounds then
+			data.chart.draw(data.bounds.x, data.bounds.y, math.min(data.bounds.width, width - 12))
+			if data.chart.source then M.DrawIcon(data.chart.source, data.bounds.x, data.bounds.y + 1, 32) end
 		end
 	end
 end

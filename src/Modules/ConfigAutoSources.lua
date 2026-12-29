@@ -461,6 +461,7 @@ end
 -- What an effect adds on top of everything else: damage first, unless it does far
 -- more for your survival. Returns the text, the change in damage, the change in the
 -- text, and the other half when that also matters.
+-- The last result has every change apart, for the charts.
 local function gain(before, after)
 	local function change(with, without)
 		return without > 0 and without < math.huge and with < math.huge and (with / without - 1) * 100 or 0
@@ -474,8 +475,11 @@ local function gain(before, after)
 		life = with == math.huge and math.huge or -100
 		lifeText = with == math.huge and "unlimited Effective Hit Pool" or "no more unlimited Effective Hit Pool"
 	end
-	if damageText and not (lifeText and math.abs(life) >= 3 * math.abs(damage)) then return damageText, damage, damage, lifeText end
-	return lifeText, damageText and damage or 0, life, lifeText and damageText
+	-- To or from unlimited is not a percentage
+	local limited = (with == math.huge) == (without == math.huge)
+	local gains = { { name = "damage", change = damage, text = damageText }, { name = "Effective Hit Pool", change = limited and life or nil, text = lifeText } }
+	if damageText and not (lifeText and math.abs(life) >= 3 * math.abs(damage)) then return damageText, damage, damage, lifeText, gains end
+	return lifeText, damageText and damage or 0, life, lifeText and damageText, { gains[2], gains[1] }
 end
 
 -- Calculate the build without one configured effect, or with one that is left
@@ -520,9 +524,9 @@ function M.Impact(config, row, group)
 		calcs.perform(env)
 		if not off and isActive(row, env) then return end
 		local same = sameResults(calcBase, env.player.output, counters(row))
-		local text, damage, change, also
+		local text, damage, change, also, gains
 		if not same then
-			if off then text, damage, change, also = gain(env.player.output, calcBase) else text, damage, change, also = gain(calcBase, env.player.output) end
+			if off then text, damage, change, also, gains = gain(env.player.output, calcBase) else text, damage, change, also, gains = gain(calcBase, env.player.output) end
 		end
 		-- The effect can matter to another skill in Full DPS, or do the opposite there
 		if (fullBase.FullDPS or 0) > 0 and (not text or row.manualValue) then
@@ -531,10 +535,12 @@ function M.Impact(config, row, group)
 			local fullChange = without > 0 and (with / without - 1) * 100 or 0
 			if math.abs(fullChange) >= 0.5 and (not text or damage * fullChange < 0) then
 				text, damage, change, also = string.format("%+.0f%% Full DPS", fullChange), fullChange, fullChange, text
+				gains = gains or { }
+				t_insert(gains, 1, { name = "Full DPS", change = fullChange, text = text })
 			end
 			same = same and full.FullDPS == fullBase.FullDPS and full.FullDotDPS == fullBase.FullDotDPS
 		end
-		return { text = text, also = also, damage = damage, change = change, off = off, none = same, small = not off and not same and not text }
+		return { text = text, also = also, gains = gains, damage = damage, change = change, off = off, none = same, small = not off and not same and not text }
 	end)
 	for var, entry in pairs(saved) do input[var] = entry.value end
 	config:BuildModList()
@@ -618,13 +624,14 @@ function M.FlaskImpact(config, row, summary)
 	local following = row.flasks[row.step + 1]
 	row.sum = row.sum + damage(output) * ((following and following.share or 1) - row.flasks[row.step].share)
 	if following then return end
-	local text, _, change = gain(calcBase, output)
+	local text, _, change, _, gains = gain(calcBase, output)
 	if summary.damageSkill then
 		local without = damage(output)
 		change = without > 0 and (with / without - 1) * 100 or 0
 		text = math.abs(change) >= 0.5 and string.format("%+.0f%% Full DPS", change) or nil
+		gains = { { name = "Full DPS", change = change, text = text } }
 	end
-	return { text = text, damage = change, change = change, small = not text, average = with > 0 and row.sum / with or nil }
+	return { text = text, gains = gains, damage = change, change = change, small = not text, average = with > 0 and row.sum / with or nil }
 end
 
 -- Effects in use first, the ones that change nothing last. Both groups start with the
