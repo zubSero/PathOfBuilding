@@ -113,7 +113,10 @@ local function status(config, ui)
 	end
 	if not set then return narrow and "Choose what you want to check." or "Choose Mapping or Boss fight. PoB fills in the settings from your gear, passives and skills." end
 	local target = ({ None = "regular monster", Boss = "map boss", Pinnacle = "Pinnacle boss", Uber = "Uber Pinnacle boss" })[set.input.enemyIsBoss]
-	return (target and ("Enemy: " .. target .. ". ") or "") .. (narrow and "Updates by itself." or "Updates by itself when you change your build.")
+	local count = state and state.updated or 0
+	local update = narrow and "Updates by itself." or "Updates by itself when you change your build."
+	if count > 0 then update = narrow and "Updated." or string.format("Updated for your current build: %d setting%s changed.", count, count == 1 and "" or "s") end
+	return (target and ("Enemy: " .. target .. ". ") or "") .. update
 end
 
 local function caption(x, y, height, text, width, align)

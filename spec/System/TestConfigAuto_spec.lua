@@ -574,6 +574,10 @@ describe("TestConfigAuto", function()
 			config.autoSetupCache[ui.Active(config)].baseline.input.buffFortification = true
 			loadBuildFromXML(build:SaveDB("code"), "Older Fortify setup")
 			draw()
+			-- Opening the build updates the setup; Undo brings the saved one back
+			assert.is_falsy(build.configTab.input.buffFortification)
+			build.configTab:Undo()
+			draw()
 			build.configTab.setupView.controls.details:Click()
 			local rows = detailRows()
 			assert.are.equal("Outdated", rows.buffFortification.status)
@@ -610,7 +614,7 @@ describe("TestConfigAuto", function()
 			loadBuildFromXML(xml, "Keep mapping preferences")
 			config = build.configTab
 			draw()
-			config.setupView.controls.update:Click()
+			config.setupView.controls.maps:Click()
 			main.popups[1].controls.keepSaved:Click()
 			draw()
 			ring(killMods .. "\n+12 to maximum Life")
@@ -837,8 +841,16 @@ describe("TestConfigAuto", function()
 			setup("boss")
 			for _ = 1, 3 do draw() end
 			assert.are.equal(0, starts)
-			-- Loaded from a file it has no record: one scan, and only while Configuration is shown
-			loadBuildFromXML(build:SaveDB("code"), "Loaded setup markers")
+			-- Loaded from a file it is made again, which records its checks as well
+			local xml = build:SaveDB("code")
+			loadBuildFromXML(xml, "Loaded setup markers")
+			build.viewMode = "CONFIG"
+			for _ = 1, 3 do draw() end
+			assert.are.equal(0, starts)
+			assert.is_true(auto.SettingChecksState(build.configTab, ui.Active(build.configTab)))
+			-- When that fails it has no record: one scan, and only while Configuration is shown
+			auto.BuildSetup = function() error("scan failed") end
+			loadBuildFromXML(xml, "Loaded setup markers")
 			config = build.configTab
 			assert.is_truthy(ui.Active(config))
 			build.viewMode = "TREE"
@@ -931,7 +943,7 @@ describe("TestConfigAuto", function()
 			assert.are.equal(manual.id, config.activeConfigSetId)
 		end)
 
-		it("loads a generated set as saved without regenerating it or marking the build modified", function()
+		it("checks a loaded set once without changing current values or marking the build modified", function()
 			-- Augyre's unset rotation must not start on its first entry (Elemental Overload)
 			ring(killMods .. "\nEvery 16 seconds you gain Elemental Overload for 8 seconds")
 			local config = setup("maps")
@@ -941,11 +953,8 @@ describe("TestConfigAuto", function()
 			end
 			assert.is_true(expected.conditionKilledRecently)
 			assert.is_nil(expected.conditionHaveAugyre)
-			-- A stale false from an older generator is repaired; a recorded manual uncheck stays
-			local generated = config.configSets[config.activeConfigSetId]
-			generated.input.FlickerStrikeBypassCD = false
-			config.autoSetupCache[generated].baseline.input.FlickerStrikeBypassCD = false
-			generated.input.raiseSpectreEnableBuffs = false
+			-- A recorded manual uncheck stays
+			config.configSets[config.activeConfigSetId].input.raiseSpectreEnableBuffs = false
 			local keystones = build.calcsTab.mainEnv.modDB:List(nil, "Keystone")
 			local dps = build.calcsTab.mainOutput.TotalDPS
 			local xml = build:SaveDB("code")
@@ -956,26 +965,40 @@ describe("TestConfigAuto", function()
 			local undo = #config.undo
 			draw()
 			for var, value in pairs(expected) do assert.are.equal(value, config.input[var], var) end
-			assert.is_true(config.input.FlickerStrikeBypassCD)
 			assert.is_false(config.input.raiseSpectreEnableBuffs)
 			assert.are.same(keystones, build.calcsTab.mainEnv.modDB:List(nil, "Keystone"))
 			assert.are.equal(dps, build.calcsTab.mainOutput.TotalDPS)
 			assert.are.equal(undo, #config.undo)
 			assert.is_falsy(config.modFlag)
-			assert.are.equal(0, scans)
+			assert.are.equal(1, scans)
+			-- An edit and its Undo end at the checked setup, not at an unchecked saved one
+			config.input.conditionLowLife = true
+			config:AddUndoState()
+			config:Undo()
+			draw()
+			assert.is_truthy(config.setupView:Status():find("Updates by itself", 1, true))
 		end)
 
-		it("checks a loaded setup against a fresh scan in Details without writing it", function()
+		it("updates an outdated setup when it is opened and checks the saved one in Details after Undo", function()
 			ring(killMods)
 			local config = setup("maps")
 			local generated = config.configSets[config.activeConfigSetId]
 			-- A value an older generator did not set, so not a manual override
 			generated.input.conditionKilledRecently = nil
+			-- Another one turned off every checkbox that is on by default
+			generated.input.FlickerStrikeBypassCD = false
+			config.autoSetupCache[generated].baseline.input.FlickerStrikeBypassCD = false
 			config.autoSetupCache[generated].baseline.input.conditionKilledRecently = nil
 			loadBuildFromXML(build:SaveDB("code"), "Outdated setup")
 			config = build.configTab
 			draw()
 			local view = config.setupView
+			assert.is_true(config.input.conditionKilledRecently)
+			assert.is_truthy(view:Status():find("Updated for your current build: 2 settings changed", 1, true))
+			assert.is_true(config.input.FlickerStrikeBypassCD)
+			assert.is_falsy(config.modFlag)
+			config:Undo()
+			draw()
 			assert.is_truthy(view:Status():find("Saved setup", 1, true))
 			config.setupView.controls.details:Click()
 			local popup = main.popups[1]
@@ -1036,9 +1059,18 @@ describe("TestConfigAuto", function()
 			assert.are.equal(edited, config.input.overrideFrenzyCharges)
 			assert.is_nil(config.input.conditionKilledRecently)
 			assert.is_false(config.input.raiseSpectreEnableBuffs)
-			loadBuildFromXML(build:SaveDB("code"), "Override round trip")
+			local xml = build:SaveDB("code")
+			loadBuildFromXML(xml, "Override round trip")
+			draw()
+			assert.are.equal(edited, build.configTab.input.overrideFrenzyCharges)
+			assert.is_nil(build.configTab.input.conditionKilledRecently)
+			assert.is_false(build.configTab.input.raiseSpectreEnableBuffs)
+			-- When the update on opening fails, Details checks the saved values itself
+			auto.BuildSetup = function() error("scan failed") end
+			loadBuildFromXML(xml, "Override round trip")
 			config = build.configTab
 			draw()
+			auto.BuildSetup = saved.buildSetup
 			config.setupView.controls.details:Click()
 			assert.is_false(config.autoSetupCache[config.configSets[config.activeConfigSetId]].outdated)
 			main:ClosePopup()
@@ -1074,7 +1106,7 @@ describe("TestConfigAuto", function()
 			assert.are.equal(edited, config.input.overrideFrenzyCharges)
 		end)
 
-		it("remembers across a reload which sources an inactive setup was made from", function()
+		it("makes each loaded setup again once and then follows the build only in the active one", function()
 			local config = setup("boss")
 			config.setupView.controls.maps:Click()
 			draw()
@@ -1082,28 +1114,31 @@ describe("TestConfigAuto", function()
 			draw()
 			local scans = 0
 			auto.BuildSetup = function(...) scans = scans + 1 return saved.buildSetup(...) end
-			-- Both setups were made from the saved build: the inactive one is selected as saved
+			-- Each setup is made again once, when you first use it
 			loadBuildFromXML(build:SaveDB("code"), "Current inactive setup")
 			config = build.configTab
 			draw()
 			config.setupView.controls.maps:Click()
 			draw()
 			assert.are.equal("maps", ui.Active(config).autoActivity)
-			assert.are.equal(0, scans)
+			assert.are.equal(2, scans)
 			-- The build then changes while the boss setup is active, so only that one follows it
 			config.setupView.controls.boss:Click()
 			draw()
+			assert.are.equal(2, scans)
+			scans = 0
 			gems("Freezing Pulse 20/0  1\n")
 			draw()
 			assert.are.equal(1, scans)
 			loadBuildFromXML(build:SaveDB("code"), "Stale inactive setup")
 			config = build.configTab
 			draw()
+			assert.are.equal(2, scans)
 			-- The mapping setup was made for the old main skill and catches up when selected
 			config.setupView.controls.maps:Click()
 			draw()
 			assert.are.equal("maps", ui.Active(config).autoActivity)
-			assert.are.equal(2, scans)
+			assert.are.equal(3, scans)
 		end)
 
 		it("persists imported quest evidence only when the build includes a generated set", function()

@@ -9,7 +9,7 @@
 -- no other ConfigAuto module requires it.
 --
 -- Fields this module keeps on the ConfigTab (config):
---   autoSetupCache     weak-keyed: generated set -> { stamp, hash, baseline, summary, generated, failed }
+--   autoSetupCache     weak-keyed: generated set -> { stamp, hash, baseline, summary, generated, failed, refresh, updated }
 --   autoSavedSettings  saved build preferences while pending or kept
 --   autoAskSettings    prompt before the first update with different preferences
 --   autoSetupRevision  build.outputRevision the last Refresh saw
@@ -37,7 +37,6 @@ local model = require("Modules.ConfigAutoModel")
 local preferences, plainText = model.Preferences, model.Text
 local optionsByName = model.optionsByName
 local effectTooltip = require("Modules.ConfigEffectTooltip")
-local bypassSkills = require("Modules.ConfigAutoRulesBuild").Choices.bypassSkills
 
 -- Debounce: the active setup regenerates, and a stale marker record is checked
 -- again, once the build has gone this many milliseconds without a rebuild, so a
@@ -317,8 +316,8 @@ local function hasCustomModsOverride(set)
 	return set.autoBaseModsHash ~= customModsHash(set)
 end
 
--- Config sets read from a file keep their saved values; nothing is regenerated
--- until the build actually changes.
+-- A generated set from a file can come from an older build or older rules, so it is
+-- made again when you first use it. Your own edits stay.
 function M.Loaded(config)
 	config.autoSavedSettings, config.autoAskSettings = nil, nil
 	local localKey
@@ -336,19 +335,10 @@ function M.Loaded(config)
 			end
 			-- Older saves have no recorded baseline; preserve any existing differences.
 			set.autoBaseModsHash = set.autoBaseModsHash or customModsHash(base)
-			-- Older generated sets wrote false for native default-on checkboxes; restore
-			-- the default unless the player recorded that value as an override.
-			local overrides = set.autoOverrides or { }
 			-- Save omits inputs equal to their displayed defaults. Restore
 			-- explicit edits and cleared inputs before recording the baseline.
-			applyOverrides(set.input, overrides)
-			for var, value in pairs(set.input) do
-				if value == false and config.defaultState[var] == true and overrides[var] == nil and var ~= set.autoNaturalCooldown
-					and var ~= "conditionChampionIntimidate" then
-					set.input[var] = true
-				end
-			end
-			config.autoSetupCache[set] = { loaded = true, hash = set.autoSourceHash, baseline = savedBaseline(set) }
+			applyOverrides(set.input, set.autoOverrides or { })
+			config.autoSetupCache[set] = { loaded = true, refresh = true, hash = set.autoSourceHash, baseline = savedBaseline(set) }
 		end
 	end
 end
@@ -412,6 +402,20 @@ local function openChoices(summary, report)
 	return open
 end
 
+-- How many settings have another value in the new setup. A number counts together
+-- with its own checkbox, and the custom modifiers of the build count as one.
+local function countChanges(set, draft)
+	local changed, count = { }, textOf(set.customModsList or { }) == textOf(draft.customModsList or { }) and 0 or 1
+	for var in pairs(optionsByName) do
+		changed[var] = scanner.SetupValueLabel(var, set.input, set.placeholder) ~= scanner.SetupValueLabel(var, draft.input, draft.placeholder)
+	end
+	for var, different in pairs(changed) do
+		local parent = optionsByName[var].ifOption
+		if different and not (type(parent) == "string" and changed[parent]) then count = count + 1 end
+	end
+	return count
+end
+
 -- Scans the build for the setup and writes it into set (created when nil).
 -- Returns the set and whether its values changed.
 local function regenerate(config, base, set, activity, stamp, reset)
@@ -445,20 +449,15 @@ local function regenerate(config, base, set, activity, stamp, reset)
 	set.autoOverrides = next(overrides) and overrides or nil
 	applyOverrides(draft.input, overrides)
 	set.autoBaseModsHash = customModsHash(base)
-	-- Distinguish the natural cooldown from legacy saves which unconditionally
-	-- turned off every default-on option. Only the main skill has this policy.
-	set.autoNaturalCooldown = nil
-	for var in pairs(bypassSkills) do
-		if applied[var] and applied[var].value == false then set.autoNaturalCooldown = var end
-	end
 	local changed = created or removedEdits or not scanner.SameSetupValues(set, draft)
 		or set.autoSettings ~= nil and preferences.Key(set.autoSettings, true) ~= preferences.Key(settings, true)
 	set.autoSettings = settings
+	local updated = changed and cache[set] and cache[set].refresh and countChanges(set, draft) or nil
 	if changed then
 		set.input, set.placeholder, set.customModsList = draft.input, draft.placeholder, draft.customModsList
 	end
 	scanner.RecordSettingChecks(config, set, report, applied, settings)
-	cache[set] = { stamp = stamp, summary = summary, open = openChoices(summary, report), baseline = baseline, inspected = setupValues(set) }
+	cache[set] = { stamp = stamp, summary = summary, open = openChoices(summary, report), baseline = baseline, inspected = setupValues(set), updated = updated }
 	return set, changed
 end
 
@@ -468,7 +467,7 @@ local function generate(config, base, set, activity, force, reset)
 	local stamp = sourceStamp(config, base, set)
 	local state = set and config.autoSetupCache[set]
 	-- A failed reset must leave the baseline available for the next update.
-	if state and not state.failed and not force and not reset then
+	if state and not state.failed and not state.refresh and not force and not reset then
 		if state.loaded and state.hash == common.sha1(stamp) or not state.loaded and state.stamp == stamp then
 			state.stamp = stamp
 			return set, false
@@ -511,7 +510,7 @@ function M.Select(config, activity, reset, force)
 end
 
 -- A changed build marks the active generated setup stale; it regenerates once the
--- build has settled, and never on load. Returns true when its values changed.
+-- build has settled, also once after loading. Returns true when its values changed.
 local function refreshGenerated(config, rebuilt, settled)
 	local set = M.Active(config)
 	if not set then
@@ -525,12 +524,12 @@ local function refreshGenerated(config, rebuilt, settled)
 	if rebuilt or not state then
 		local stamp = sourceStamp(config, base, set)
 		if not state or not state.stamp then
-			-- First sight of this setup (loaded from file): its saved values stand
+			-- First sight of this setup. After Undo its values stand
 			state = state or { baseline = savedBaseline(set) }
 			state.stamp = stamp
 			config.autoSetupCache[set] = state
-			pending = nil
-		elseif stamp ~= state.stamp then
+			pending = state.refresh and { set = set, stamp = stamp } or nil
+		elseif stamp ~= state.stamp or state.refresh then
 			pending = { set = set, stamp = stamp }
 		else
 			pending = nil
@@ -538,21 +537,32 @@ local function refreshGenerated(config, rebuilt, settled)
 	end
 	config.autoSetupPending = pending
 	if pending and settled then
-		if config.autoAskSettings then
+		-- Opening a build asks nothing and uses the fight settings it was saved with
+		local opened = state.refresh
+		if config.autoAskSettings and not opened then
 			if not main.popups[1] then
 				askSettings(config, function() config.autoSetupRevision = nil end)
 			end
 			return
 		end
 		config.autoSetupPending = nil
-		local _, changed = regenerate(config, base, set, set.autoActivity, pending.stamp)
+		local chosen, changed = regenerate(config, base, set, set.autoActivity, pending.stamp)
+		if not chosen then return end
 		if changed then
 			config.input, config.placeholder = set.input, set.placeholder
 			config:UpdateControls()
 			config:BuildModList()
-			config:AddUndoState()
-			return true
 		end
+		if opened and (config.autoSetupCache[set].updated or 0) == 0 then
+			-- Nothing to undo. The first undo step continues from this check
+			config.undo[1] = config:CreateUndoState()
+		elseif changed then
+			local modified = config.modFlag
+			config:AddUndoState()
+			-- Only looking at a build is no reason to ask whether to save it
+			if opened then config.modFlag = modified end
+		end
+		return changed
 	end
 end
 

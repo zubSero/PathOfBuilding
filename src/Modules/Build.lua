@@ -615,7 +615,7 @@ function buildMode:Init(dbFileName, buildName, buildXML, convertBuild, importLin
 	self.outputRevision = 1
 	self.calcsTab:BuildOutput()
 	self:RefreshStatList()
-	-- Records what the loaded setup was made from; nothing is regenerated or marked modified on load
+	-- Records what the loaded setup was made from. It is made again once the build has settled
 	self.configTab:RefreshAutoSetup()
 	self.buildFlag = false
 
