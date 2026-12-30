@@ -407,13 +407,38 @@ end
 -- Every monster in a pack is a new target, so an effect from your hits only helps the
 -- later hits on the same monster. Returns the share of those hits that benefit.
 -- `speed` is the hit rate of the skill that applies it, when that is not your main skill.
-function Policy.MonsterShare(pace, rate, speed)
+-- `time` is how long the monster lives, when that is not a normal one.
+function Policy.MonsterShare(pace, rate, speed, time)
 	speed = speed or pace.speed
 	if not pace.volleyTime or speed <= 0 then return 1 end
-	local hits = m_max(1, pace.volleyTime * speed)
+	local hits = m_max(1, (time or pace.volleyTime) * speed)
 	local chance = m_min(1, rate / speed)
 	if chance <= 0 then return 0, hits end
 	return 1 - (1 - (1 - chance) ^ hits) / (chance * hits), hits
+end
+
+-- How long each kind of monster lives and how many of your hits it takes. Magic monsters
+-- have 148% more life and rare ones 390% more: https://poedb.tw/us/Monster
+-- Without hits, such as Righteous Fire, only the time is known.
+-- Their own modifiers are left out. `helps` tells if an effect has time to work on it.
+local rarities = { { "Normal", 1 }, { "Magic", 2.48 }, { "Rare", 4.9 } }
+function Policy.Monsters(pace, speed, helps)
+	speed = speed or pace.speed
+	if not pace.volleyTime then return end
+	local list = { }
+	for index, rarity in ipairs(rarities) do
+		local time = m_max(pace.life * rarity[2] / pace.dps, pace.speed > 0 and 1 / pace.speed or 0)
+		list[index] = { name = rarity[1], life = pace.life * rarity[2], time = time, hits = speed > 0 and m_max(1, time * speed) or nil, helps = helps and helps(time) }
+	end
+	return list
+end
+
+-- Why an effect comes too late for normal monsters, and if it helps against rare ones
+function Policy.TooFast(monsters)
+	local normal, rare = monsters[1].hits, monsters[3].hits
+	if monsters[3].time == monsters[1].time then return "Even rare monsters die in one hit." end
+	return string.format(monsters[3].helps and "Normal monsters take about %.1f of these hits. Rare monsters take %.1f, so it helps there."
+		or "Normal monsters take about %.1f of these hits and rare monsters %.1f, so it comes too late.", normal, rare)
 end
 
 -- Average charges of a skill that spends them: each use spends one with the given
@@ -1527,6 +1552,11 @@ Text.questions = {
 -- Where a player finds an item or gem, without knowing PoB's slot names.
 local slotNames = { ["Weapon 1"] = "your main hand", ["Weapon 2"] = "your off hand", ["Weapon 1 Swap"] = "the main hand of your second weapon set",
 	["Weapon 2 Swap"] = "the off hand of your second weapon set" }
+-- A change in percent. A very large one is easier to read as a multiple.
+function Text.Change(change, name)
+	if change < 1000 then return string.format("%+.0f%% %s", change, name) end
+	return formatNumSep(string.format("%.0f", change / 100 + 1)) .. "x " .. name
+end
 function Text.Seconds(seconds)
 	return seconds >= 120 and string.format("%.0f min", seconds / 60) or string.format("%.0f s", seconds)
 end

@@ -642,15 +642,17 @@ local function proposeEntry(ctx, spec)
 	if useDefault then value = nil end
 	if ctx.mapping and not review and assumption and assumption.effectRefresh and not assumption.area
 		and (var:match("^conditionEnemy") or var == "conditionChampionIntimidate") then
-		local share, hits = policy.MonsterShare(ctx.pace, assumption.expected / m_max(0.001, m_min(assumption.window, ctx.seconds)), assumption.hitRate)
+		local rate = assumption.expected / m_max(0.001, m_min(assumption.window, ctx.seconds))
+		local share, hits = policy.MonsterShare(ctx.pace, rate, assumption.hitRate)
 		if share < 0.5 then
 			review = true
 			reason = reason .. string.format("\nA monster only takes about %.1f of your hits, so this comes too late.", hits)
 			assumption.automatic = false
 			assumption.calculation = assumption.calculation or { }
-			assumption.calculation.monsterHits = hits
+			local monsters = policy.Monsters(ctx.pace, assumption.hitRate, function(time) return policy.MonsterShare(ctx.pace, rate, assumption.hitRate, time) >= 0.5 end)
+			assumption.calculation.monsters = monsters
 			about.on, about.onMore, about.share, about.data = nil, nil, nil, nil
-			about.off, about.offMore = "monsters die before it helps", string.format("A monster only takes about %.1f of your hits. Rare monsters live longer.", hits)
+			about.off, about.offMore = "monsters die before it helps", policy.TooFast(monsters)
 		end
 	end
 	if review and assumption and not about.off and not about.ask then
@@ -2152,7 +2154,7 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 	-- Champion's Intimidate is on by default, but does nothing when a monster dies to the hit that applies it
 	for _, entry in ipairs(entries) do
 		local var, calculation = entry.var, entry.assumption and entry.assumption.calculation
-		if entry.review and calculation and calculation.monsterHits and optionsByName[var].defaultState and edits[var] == nil
+		if entry.review and calculation and calculation.monsters and optionsByName[var].defaultState and edits[var] == nil
 			and not profiles.KeepsSetting(var, settings) then
 			draft.input[var] = false
 		end

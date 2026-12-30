@@ -764,14 +764,17 @@ function Grants.Detect(context)
 			-- Every application has its own duration, so the average number is rate times duration
 			local hits = context.mapping and select(2, policy.MonsterShare(context.pace, entry.rate))
 			-- Each monster starts without any, and gains them evenly until it dies
-			if hits then entry.expected = m_min(entry.expected, entry.rate / context.pace.speed * (hits - 1) / 2) end
+			local kept, speed = entry.expected, context.pace.speed
+			local function reached(count) return m_min(kept, entry.rate / speed * (count - 1) / 2) end
+			local monsters = hits and policy.Monsters(context.pace, nil, function(time) return reached(m_max(1, time * speed)) >= 0.5 end)
+			if hits then entry.expected = reached(hits) end
 			local amount = m_min(cap, math.floor(entry.expected + 0.5))
-			local about = { data = { rate = entry.rate, duration = duration, limit = cap, monsterHits = hits } }
+			local about = { data = { rate = entry.rate, duration = duration, limit = cap, monsters = monsters } }
 			if amount >= 1 then
 				about.on = string.format("you keep about %d on the enemy", amount)
 			else
 				about.off = hits and "monsters die before it helps" or "you keep less than one on average"
-				about.offMore = hits and string.format("A monster only takes about %.1f of your hits.", hits) or nil
+				about.offMore = hits and policy.TooFast(monsters) or nil
 			end
 			local assumption = policy.Scenario("You keep hitting the enemy.")
 			assumption.automatic = amount >= 1

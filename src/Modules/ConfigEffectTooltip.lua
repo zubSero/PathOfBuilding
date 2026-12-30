@@ -579,15 +579,18 @@ local function explainResult(row, line)
 		if row.events and row.events.expected < row.events.threshold then
 			line(fmt("It happens only about %s, so it is not always active.", often(row.events)), amber)
 		end
-	elseif row.active and not row.configured then
-		line("Your build turns this on by itself, so PoB can't show how much it adds.")
 	elseif row.active and row.percent and (row.manual or row.edited) and row.requested then
 		line(fmt("The configured effect is %g%%.", row.requested))
 		if first and first.trigger and first.trigger:find("chance when you hit", 1, true) then
 			line("The chance when you hit controls how often it applies.")
 		end
 	end
-	if row.unmeasured and row.configured then line(row.unmeasured) end
+	if row.unmeasured then line(row.unmeasured) end
+	if row.kept then
+		line(fmt("Without the setting your build still keeps %s%s.", number(row.kept), row.percent and "%" or ""), muted)
+	elseif row.anyway then
+		line("Your build has this anyway. Without the setting it stays on.", muted)
+	end
 	if row.was and row.amountVar and not row.changed then line(fmt("You had %s before Auto-configure.", row.was)) end
 	if row.custom then
 		line("Check the custom group before comparing builds.", amber)
@@ -624,7 +627,7 @@ function M.DrawIcon(source, x, y, size)
 	return true
 end
 
-local function addSource(tooltip, source, width)
+local function addSource(tooltip, source, width, row)
 	-- Reserve two lines alongside the icon, using the native tooltip's
 	-- measured line bounds for the final position after wrapping.
 	local icon = source.sprite or source.icon or source.viscera
@@ -644,7 +647,11 @@ local function addSource(tooltip, source, width)
 	local name = StripEscapes(source.name):gsub("%s+", " ")
 	field(name .. "    " .. muted .. M.Where(source), source.colour or gold)
 	-- Quote the item or passive itself
-	local detail = source.detail and "\"" .. StripEscapes(source.detail) .. "\"" or source.trigger
+	local trigger = source.trigger
+	local chance, rest = (trigger or ""):match("^([%d.<]+%% chance) (.+)$")
+	local verb, object = deed(row)
+	if chance and verb then trigger = fmt("%s to %s %s %s", chance, verb, object, moment(rest)) end
+	local detail = source.detail and "\"" .. StripEscapes(source.detail) .. "\"" or trigger
 	if detail then field(detail, "^xC7D5E4") end
 	if icon then
 		local data = tooltip.lines[first]
@@ -664,11 +671,11 @@ function M.Fill(tooltip, row, width, action)
 		line("Applies to all on-kill effects in this setup.", muted)
 		return
 	end
-	local basis = not row.active and "Not counted in your stats" or (row.edited or row.manual and row.configured) and "Set by you" or row.saved and "Saved"
+	local basis = not row.active and "Not counted in your stats" or (row.edited or row.manual and row.configured) and "Set by you" or row.saved and "From your saved setup"
 		or (row.estimated or row.flasks) and "Estimated from your build" or row.assumed and "Assumed, the usual situation" or row.configured and "Set by Auto-configure" or "Known from your build"
 	local title = row.title .. "   " .. (row.active and teal or muted) .. row.value .. "    " .. muted
 	-- The short word is also on the card
-	line(title .. (DrawStringWidth(15, "VAR", title .. basis) > width and (basis:match("^Estimated") or basis:match("^Assumed")) or basis), gold)
+	line(title .. (DrawStringWidth(15, "VAR", title .. basis) > width and (basis:match("^Estimated") or basis:match("^Assumed") or row.saved and "Saved") or basis), gold)
 	-- https://poedb.tw/us/Recently
 	if row.title:find("Recently", 1, true) then line("Recently means in the past 4 seconds.", muted) end
 	-- The card itself says why it counts or not, so the tooltip only adds the pictures
@@ -684,6 +691,7 @@ function M.Fill(tooltip, row, width, action)
 	if not row.gain and row.active and row.small then
 		line("Changes your damage and Effective Hit Pool by less than 0.5%.", muted)
 	end
+	if row.active and row.percent and row.amount and row.amount == row.maximum then line(fmt("%s is at its maximum of %g%%.", row.name, row.maximum), muted) end
 	if row.overCap then
 		local suffix = row.percent and "%" or ""
 		line(fmt("The configured %g%s exceeds the maximum of %g%s.", row.requested or row.amount, suffix, row.maximum, suffix), amber)
@@ -697,11 +705,11 @@ function M.Fill(tooltip, row, width, action)
 				break
 			end
 			if i > 1 then tooltip:AddSeparator(7) end
-			addSource(tooltip, source, width)
+			addSource(tooltip, source, width, row)
 		end
 		if row.limit then
 			tooltip:AddSeparator(7)
-			addSource(tooltip, row.limit, width)
+			addSource(tooltip, row.limit, width, row)
 		end
 		if row.minimum then line(fmt("This build has a minimum of %g.", row.minimum), muted) end
 	end
@@ -712,7 +720,7 @@ function M.Fill(tooltip, row, width, action)
 	elseif row.edited then
 		line((row.estimate and row.estimate .. " " or "") .. "Your edit stays in this setup. Click to restore the estimate.", muted)
 	elseif row.saved and row.active then
-		line("Update setup to check the saved value against this build.", muted)
+		line("Update setup to check this again for your current build.", muted)
 	elseif row.manual and row.active and row.var == "buffFortification" then
 		line("Check how many stacks you keep in combat.", muted)
 	elseif row.canEdit then

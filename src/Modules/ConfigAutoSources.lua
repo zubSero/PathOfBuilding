@@ -402,14 +402,17 @@ local function ailmentSources(build, env, effect, lines)
 	for _, rule in ipairs(ailments) do
 		local ailment = rule.name
 		local value = env.player.output["Current" .. ailment] or 0
-		local row = effect(rule.condition, ailment, value > 0, value, env.player.output["Maximum" .. ailment], rule.magnitude)
-		row.percent = true
+		-- PoB can know how strong it would be while the enemy does not have it
+		local condition = rule.condition:match("^conditionEnemy(.+)$")
+		local row = effect(rule.condition, ailment, value > 0 and enemy:GetCondition(condition), value, env.player.output["Maximum" .. ailment], rule.magnitude)
+		row.percent, row.actor, row.flag = true, "enemy", condition
 		hits(row, ailment, flags[ailment:lower()] and (output[ailment .. "Duration"] or 0) > 0)
 		modifierSources(build, row, env.player.modDB, ailment .. "Override")
 	end
 	for _, pair in ipairs({ { "Bleed", "Bleeding" }, { "Poison", "Poisoned" }, { "Ignite", "Ignited" }, { "Freeze", "Frozen" } }) do
 		local ailment, condition = unpack(pair)
 		local row = effect("conditionEnemy" .. condition, ailment, enemy:GetCondition(condition))
+		row.actor, row.flag = "enemy", condition
 		hits(row, ailment, (output[ailment .. "DPS"] or 0) > 0 or ailment == "Freeze" and flags.freeze)
 		modifierSources(build, row, enemy, "Condition:" .. condition)
 	end
@@ -450,7 +453,10 @@ local function isActive(row, env)
 	if row.stat then return (env.player.output[row.stat] or 0) > 0 end
 	if row.multiplier then return env.player.modDB:Sum("BASE", nil, row.multiplier) > 0 end
 	-- Without a known state, assume the effect does not depend on the setting.
-	return not row.flag or not env[row.actor] or env[row.actor].modDB:GetCondition(row.flag)
+	if not row.flag or not env[row.actor] then return true end
+	local db = env[row.actor].modDB
+	-- The engine takes either of the two
+	return db:GetCondition(row.flag) or row.flag == "ArcaneSurge" and db.conditions.AffectedByArcaneSurge
 end
 
 -- Damage of the main skill and of its minions. Absolution does both.
@@ -466,7 +472,7 @@ local function gain(before, after)
 	local function change(with, without)
 		return without > 0 and without < math.huge and with < math.huge and (with / without - 1) * 100 or 0
 	end
-	local function label(size, name) return math.abs(size) >= 0.5 and string.format("%+.0f%% %s", size, name) or nil end
+	local function label(size, name) return math.abs(size) >= 0.5 and plainText.Change(size, name) or nil end
 	local damage = change(M.Damage(before), M.Damage(after))
 	local with, without = before.TotalEHP or 0, after.TotalEHP or 0
 	local life = change(with, without)
@@ -477,32 +483,127 @@ local function gain(before, after)
 	end
 	-- To or from unlimited is not a percentage
 	local limited = (with == math.huge) == (without == math.huge)
-	local gains = { { name = "damage", change = damage, text = damageText }, { name = "Effective Hit Pool", change = limited and life or nil, text = lifeText } }
+	local gains = { { name = "damage", change = damage, text = damageText, with = M.Damage(before), without = M.Damage(after) },
+		{ name = "Effective Hit Pool", change = limited and life or nil, text = lifeText, with = with, without = without } }
 	if damageText and not (lifeText and math.abs(life) >= 3 * math.abs(damage)) then return damageText, damage, damage, lifeText, gains end
 	return lifeText, damageText and damage or 0, life, lifeText and damageText, { gains[2], gains[1] }
 end
 
--- Calculate the build without one configured effect, or with one that is left
--- out. Returns nothing when the build also provides the effect by itself, as it
--- then remains in use. `none` means that every other result stays the same.
+-- Make a calculation act as if the build did not have an effect. Lookups of the hidden
+-- names find nothing, and what the calculation adds to them is dropped.
+local function hide(db, names)
+	while db do
+		for _, store in ipairs({ db.mods, db.conditions, db.multipliers }) do
+			for name in pairs(names) do store[name] = nil end
+			setmetatable(store, { __newindex = function(self, name, value)
+				if not names[name] then rawset(self, name, value) end
+			end, __index = store == db.mods and function(_, name) return names[name] and { } or nil end or nil })
+		end
+		db = db.parent
+	end
+end
+
+local function dropCurses(skills)
+	for _, skill in ipairs(skills) do
+		for index = #(skill.buffList or { }), 1, -1 do
+			local kind = skill.buffList[index].type
+			if kind == "Curse" or kind == "CurseBuff" then table.remove(skill.buffList, index) end
+		end
+	end
+end
+
+-- Everything that gives this effect or shows that you have it
+local function namesOf(row)
+	if row.var == "conditionEnemyCursed" then return { ExtraCurse = true } end
+	local names = { }
+	if row.flag then
+		-- "Condition:Adrenaline" turns on the flag "Adrenaline"
+		names[row.flag], names["Condition:" .. row.flag], names["AffectedBy" .. row.flag] = true, true, true
+	end
+	if row.percent then names["Multiplier:" .. row.name .. "Effect"] = true end
+	if row.exposure then names[row.name:gsub(" ", "")] = true end
+	-- What the build always keeps
+	local kind = row.var:match("^use(%a+)Charges$")
+	if kind then
+		names[kind .. "ChargesMin"], names[row.stat .. "Min"], names["HaveMaximum" .. kind .. "Charges"] = true, true, true
+		names["Minimum" .. kind .. "ChargesIsMaximum" .. kind .. "Charges"] = true
+	end
+	if row.stat == "Rage" then names.MinimumRage = true end
+	if row.var == "buffFortification" then names.MinimumFortification = true end
+	return names
+end
+
+-- Run a function while every calculation leaves this effect out, also the ones that a
+-- calculation starts by itself for a triggered skill.
+local function without(calcs, row, run)
+	local names, curses = namesOf(row), row.var == "conditionEnemyCursed"
+	local initEnv, createMinionSkills = calcs.initEnv, calcs.createMinionSkills
+	function calcs.initEnv(...)
+		local result = { initEnv(...) }
+		local env = result[1]
+		if curses then dropCurses(env.player.activeSkillList) end
+		if row.actor ~= "minion" then hide(curses and env.player.modDB or env[row.actor or "player"].modDB, names) end
+		return unpack(result, 1, 4)
+	end
+	function calcs.createMinionSkills(env, skill)
+		if row.actor == "minion" then hide(skill.minion.modDB, names) end
+		createMinionSkills(env, skill)
+		if curses then dropCurses(skill.minion.activeSkillList) end
+	end
+	local ok, result = pcall(run)
+	calcs.initEnv, calcs.createMinionSkills = initEnv, createMinionSkills
+	if not ok then error(result, 0) end
+	return result
+end
+
+-- Mirages reuse skills from earlier calculations, so a measurement starts without any and
+-- leaves none behind.
+local function isolated(run, ...)
+	local cached = GlobalCache.cachedData
+	local saved = cached.CALCULATOR
+	cached.CALCULATOR = { }
+	local ok, result = pcall(run, ...)
+	cached.CALCULATOR = saved
+	if not ok then error(result, 0) end
+	return result
+end
+
+local function calculate(build)
+	local env = build.calcsTab.calcs.initEnv(build, "CALCULATOR")
+	build.calcsTab.calcs.perform(env)
+	return env
+end
+
+-- The build as it is now, calculated in the same way as the measurements and once for
+-- every change of the build. `full` includes Full DPS.
+local bases = setmetatable({ }, { __mode = "k" })
+local function baseOutput(build, measured, full)
+	local current = build.calcsTab.miscCalculator
+	bases[current] = bases[current] or { }
+	local key = full and "full" or measured.mainSocketGroup
+	bases[current][key] = bases[current][key] or (full and isolated(current[1]) or isolated(calculate, measured).player.output)
+	return bases[current][key]
+end
+
+-- Calculate the build without one effect, or with one that is left out. An effect that
+-- the build provides by itself is hidden from the calculation. Returns nothing when it
+-- is still in use then. `none` means that every other result stays the same.
 -- `group` is the socket group that does your damage when the main skill does none.
 function M.Impact(config, row, group)
 	local build, input = config.build, config.input
-	local calcFunc, calcBase = build.calcsTab:GetMiscCalculator()
-	local measured, fullBase = build, calcBase
-	if group then
-		measured = setmetatable({ mainSocketGroup = group }, { __index = build })
-		local base = build.calcsTab.calcs.initEnv(measured, "CALCULATOR")
-		build.calcsTab.calcs.perform(base)
-		calcBase = base.player.output
-	end
+	local calcFunc, fullBase = build.calcsTab:GetMiscCalculator()
+	local measured = group and setmetatable({ mainSocketGroup = group }, { __index = build }) or build
+	local calcBase = baseOutput(build, measured)
+	if (fullBase.FullDPS or 0) > 0 then fullBase = baseOutput(build, build, true) end
 	local option = model.optionsByName[row.var]
 	local buildFlag, saved = build.buildFlag, { }
 	local function change(var, value)
 		if saved[var] == nil then saved[var] = { value = input[var] } end
 		input[var] = value
 	end
-	local off = not row.configured
+	-- The build has it without a setting
+	local own = row.active and not row.configured
+	local off = not row.configured and not own
 	if off then
 		change(row.var, row.on == nil and true or row.on)
 		for _, parent in ipairs(row.requires or { }) do
@@ -511,7 +612,7 @@ function M.Impact(config, row, group)
 		for var, value in pairs(row.with or { }) do
 			if input[var] == nil then change(var, value) end
 		end
-	else
+	elseif not own then
 		if row.amountVar then change(row.amountVar, nil) end
 		change(row.var, nil)
 		if option and option.defaultState then input[row.var] = false end
@@ -520,8 +621,16 @@ function M.Impact(config, row, group)
 	local ok, result = pcall(function()
 		config:BuildModList()
 		local calcs = build.calcsTab.calcs
-		local env = calcs.initEnv(measured, "CALCULATOR")
-		calcs.perform(env)
+		local function measure() return isolated(calculate, measured) end
+		local env = own and without(calcs, row, measure) or measure()
+		local kept
+		if not off and not own and isActive(row, env) then
+			-- The build can keep a smaller number by itself, such as its minimum charges
+			local name = row.stat or row.percent and "Current" .. row.name
+			local amount = name and env.player.output[name]
+			kept = amount and amount < (calcBase[name] or 0) and amount or nil
+			own, env = true, without(calcs, row, measure)
+		end
 		if not off and isActive(row, env) then return end
 		local same = sameResults(calcBase, env.player.output, counters(row))
 		local text, damage, change, also, gains
@@ -530,17 +639,18 @@ function M.Impact(config, row, group)
 		end
 		-- The effect can matter to another skill in Full DPS, or do the opposite there
 		if (fullBase.FullDPS or 0) > 0 and (not text or row.manualValue) then
-			local full = calcFunc()
-			local with, without = off and full.FullDPS or fullBase.FullDPS, off and fullBase.FullDPS or full.FullDPS
-			local fullChange = without > 0 and (with / without - 1) * 100 or 0
+			local function measureFull() return isolated(calcFunc) end
+			local full = own and without(calcs, row, measureFull) or measureFull()
+			local with, base = off and full.FullDPS or fullBase.FullDPS, off and fullBase.FullDPS or full.FullDPS
+			local fullChange = base > 0 and (with / base - 1) * 100 or 0
 			if math.abs(fullChange) >= 0.5 and (not text or damage * fullChange < 0) then
-				text, damage, change, also = string.format("%+.0f%% Full DPS", fullChange), fullChange, fullChange, text
+				text, damage, change, also = plainText.Change(fullChange, "Full DPS"), fullChange, fullChange, text
 				gains = gains or { }
-				t_insert(gains, 1, { name = "Full DPS", change = fullChange, text = text })
+				t_insert(gains, 1, { name = "Full DPS", change = fullChange, text = text, with = with, without = base })
 			end
 			same = same and full.FullDPS == fullBase.FullDPS and full.FullDotDPS == fullBase.FullDotDPS
 		end
-		return { text = text, also = also, gains = gains, damage = damage, change = change, off = off, none = same, small = not off and not same and not text }
+		return { text = text, also = also, gains = gains, damage = damage, change = change, off = off, own = own, anyway = own and row.configured, kept = kept, none = same and not own, small = not off and (own or not same) and not text }
 	end)
 	for var, entry in pairs(saved) do input[var] = entry.value end
 	config:BuildModList()
@@ -591,7 +701,8 @@ end
 -- step turns off one more, with the settings that only that flask provides.
 function M.FlaskImpact(config, row, summary)
 	local build, input, slots = config.build, config.input, config.build.itemsTab.slots
-	local calcFunc, calcBase = build.calcsTab:GetMiscCalculator()
+	local calcFunc = build.calcsTab:GetMiscCalculator()
+	local calcBase = baseOutput(build, build, summary.damageSkill ~= nil)
 	local function damage(output) return summary.damageSkill and (output.FullDPS or 0) or M.Damage(output) end
 	local with = damage(calcBase)
 	row.step = (row.step or 0) + 1
@@ -611,7 +722,7 @@ function M.FlaskImpact(config, row, summary)
 	end
 	local ok, output = pcall(function()
 		config:BuildModList()
-		return calcFunc(nil, summary.damageSkill ~= nil)
+		return isolated(calcFunc, nil, summary.damageSkill ~= nil)
 	end)
 	for control, value in pairs(active) do control.active = value end
 	for var, value in pairs(saved) do input[var] = value end
@@ -628,8 +739,8 @@ function M.FlaskImpact(config, row, summary)
 	if summary.damageSkill then
 		local without = damage(output)
 		change = without > 0 and (with / without - 1) * 100 or 0
-		text = math.abs(change) >= 0.5 and string.format("%+.0f%% Full DPS", change) or nil
-		gains = { { name = "Full DPS", change = change, text = text } }
+		text = math.abs(change) >= 0.5 and plainText.Change(change, "Full DPS") or nil
+		gains = { { name = "Full DPS", change = change, text = text, with = with, without = without } }
 	end
 	return { text = text, gains = gains, damage = change, change = change, small = not text, average = with > 0 and row.sum / with or nil }
 end
@@ -893,7 +1004,7 @@ function M.Collect(config, edited)
 	for _, element in ipairs({ "Fire", "Cold", "Lightning" }) do
 		local stat = element .. "Exposure"
 		local row = effect("conditionEnemy" .. stat, element .. " Exposure", enemy:GetCondition("Has" .. stat))
-		row.exposure = env.enemy.output[stat]
+		row.exposure, row.actor, row.flag = env.enemy.output[stat], "enemy", "Has" .. stat
 		if row.exposure then
 			for _, entry in ipairs(enemy:Tabulate("BASE", nil, stat)) do
 				if entry.mod.source == "Config" then row.configExposure = entry.value end
@@ -920,6 +1031,7 @@ function M.Collect(config, edited)
 		end
 	end
 	local lifetap = effect("buffLifetap", "Lifetap", db:GetCondition("Lifetap"))
+	lifetap.actor, lifetap.flag = "player", "Lifetap"
 	modifierSources(build, lifetap, db, "Condition:Lifetap")
 	-- An available Elusive trigger is distinct from the active buff.
 	-- https://poedb.tw/us/Elusive

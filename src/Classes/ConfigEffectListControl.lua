@@ -98,7 +98,9 @@ local function results(row)
 	elseif row.active and row.small then
 		table.insert(lines, "^xAAAFB3Gain under 0.5%")
 	elseif row.active and row.unmeasured then
-		table.insert(lines, "^xAAAFB3Gain not measured")
+		table.insert(lines, "^xAAAFB3Gain unknown")
+	elseif row.active and row.measuring then
+		table.insert(lines, "^xAAAFB3Measuring...")
 	end
 	if row.share then table.insert(lines, "^xEDBE74" .. row.share) end
 	if row.badge ~= "" then table.insert(lines, (row.attention and "^xEDBE74" or "^xB6C5CE") .. row.badge) end

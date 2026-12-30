@@ -221,7 +221,8 @@ local function setRows(view, config)
 	end
 	for _, row in ipairs(list.list) do
 		local result = results[row.var]
-		if result and (result.off or false) == not row.configured then
+		if result and (result.off or false) == not (row.configured or row.active) then
+			row.anyway, row.kept = result.anyway, result.kept
 			if not result.none then
 				row.gain, row.also, row.small, row.gains = result.text, result.also, result.small, result.gains
 			elseif row.configured and row.active then
@@ -280,11 +281,10 @@ local function setRows(view, config)
 		row.saved = set.autoActivity and not current
 		row.tooWeak = current and current.tooWeak[row.var]
 		row.estimate = current and baseline and row.edited and estimateFor(row, current, baseline) or nil
-		-- PoB can only leave out what a setting turns on
 		local result = results[row.var]
-		if row.active and not row.flasks and not row.gain and not row.small and (result or not row.configured) then
-			row.unmeasured = result and result.none == false and "This only changes another skill in your Full DPS."
-				or "PoB can't show how much this adds, because your build also has it without this setting."
+		if row.active and not row.flasks and not row.gain and not row.small then
+			row.measuring = not result
+			row.unmeasured = result and "PoB can't calculate your build without this, so it can't say how much it adds." or nil
 		end
 		row.manual = row.configured and not set.autoActivity
 		actions(row, set, edited)
@@ -312,8 +312,8 @@ local function checkImpact(view, config)
 		end
 		for _, row in ipairs(view.controls.effects.list) do
 			local option = model.optionsByName[row.var]
-			if row.flasks or not row.other and option and (row.configured and (row.active or row.noImpact)
-				or not row.configured and not row.active and (option.type == "check" or row.on)) then queue(row) end
+			if row.flasks or not row.other and option and (row.active or row.configured and row.noImpact
+				or not row.configured and (option.type == "check" or row.on)) then queue(row) end
 		end
 		for _, row in ipairs(view.others) do queue(row) end
 	end

@@ -6,6 +6,7 @@ local m_floor, m_max, m_min = math.floor, math.max, math.min
 local t_insert = table.insert
 local fmt = string.format
 local charts = require("Modules.ConfigEffectChart")
+local model = require("Modules.ConfigAutoModel")
 local PaceControl = newClass("ConfigPaceControl", "Control", "TooltipHost")
 
 -- Chart colours checked for colour blindness and contrast on the popup background.
@@ -100,18 +101,27 @@ function PaceControl:DrawTravel(x, y, w)
 end
 
 -- A monster takes one action, or longer when its life outlasts the hit.
-function PaceControl:DrawLimit(x, y, w)
+function PaceControl:DrawMonsters(x, y, w)
 	local pace = self.pace
-	local action, damage = pace.speed > 0 and 1 / pace.speed or 0, pace.life / pace.dps
-	text(x, y, 16, title .. "What limits each kill")
-	self:DrawBars(x, y + 26, w, {
-		{ name = "Time between your hits", value = action, colour = action >= damage and fightColour, "Time between your hits: " .. fmt("%.3fs", action),
-			fmt("%.2f hits per second, after your chance to hit.", pace.speed) },
-		{ name = "Time to deal one monster's life", value = damage, colour = damage > action and fightColour, "Time to deal one monster's life: " .. fmt("%.3fs", damage),
-			fmt("A monster has %s life. You deal %s damage per second, before extra buffs.", count(pace.life), count(pace.dps)) },
-	})
-	text(x, y + 112, 14, muted .. (action >= damage and "Your hits kill at once. Hitting more often kills faster."
-		or "Monsters survive a hit. More damage kills faster."))
+	local action = pace.speed > 0 and 1 / pace.speed or 0
+	text(x, y, 16, title .. "How long monsters live")
+	local monsters, dies = model.Policy.Monsters(pace), "Normal monsters survive a hit."
+	if action == 0 then
+		dies = nil
+	elseif monsters[3].time == monsters[1].time then
+		monsters, dies = { monsters[3] }, "Even rare monsters die in one hit."
+	elseif monsters[2].time == monsters[1].time then
+		dies = "Normal and magic monsters die in one hit."
+	elseif monsters[1].time <= action then
+		dies = "Only normal monsters die in one hit."
+	end
+	charts.Monsters(monsters, x, y + 26, w, function(zx, zy, zw, zh, monster)
+		self:Zone(zx, zy, zw, zh, fmt("%s monster: %s life", monster.name, count(monster.life)),
+			fmt("You deal %s damage per second, before extra buffs.", count(pace.dps)), "Modifiers of magic and rare monsters are not counted.")
+	end)
+	y = y + 34 + #monsters * 18
+	text(x, y, 14, muted .. (dies and fmt("You hit once every %s.", seconds(action)) or "Your skill deals damage without hits."))
+	if dies then text(x, y + 18, 14, muted .. dies) end
 end
 
 -- Share of the fight spent at each number of charges.
@@ -151,7 +161,7 @@ function PaceControl:DrawNumbers(x, y, w)
 		}
 	elseif pace.killTime then
 		rows = {
-			{ "Monster life (level " .. pace.enemyLevel .. ")", count(pace.life), "Game data" },
+			{ "Normal monster life (level " .. pace.enemyLevel .. ")", count(pace.life), "Game data" },
 			{ "Damage before extra buffs", count(pace.dps), "Your build" },
 			{ "Hits per second before them", fmt("%.2f", pace.speed), "Your build" },
 			{ "Your movement speed", fmt("%.1f m/s", pace.walkSpeed), "Your build" },
@@ -188,7 +198,7 @@ function PaceControl:Draw(viewPort)
 			count(pace.packSize), seconds(pace.killTime + pace.travel)))
 		self:DrawCycle(x, y + 58, w)
 		self:DrawTravel(x, y + 142, half)
-		self:DrawLimit(x + half + 30, y + 142, half)
+		self:DrawMonsters(x + half + 30, y + 142, half)
 		y = y + 312
 	elseif not pace.tier then
 		text(x, y, 24, "^7No kills assumed")
