@@ -29,7 +29,6 @@ end
 local prose = {
 	eventRate = "About %.1f times in %.1fs. Active about %.0f%% of the time.",
 	chargeAverage = "You gain a charge about every %.1fs and each lasts %gs, so you have about %.1f on average.",
-	incomingChance = "Chance %.1f%%; needs %g%% and %g incoming hits.",
 	incomingScenario = "PoB assumes the enemy (%s) hits you %g times per second%s.",
 	calculationModes = {
 		condition = "Uses your fight settings.",
@@ -81,8 +80,7 @@ local prose = {
 	},
 	importedChoice = "Import your character for this choice.",
 	stunRecently = "PoB needs the Stun threshold of the enemy for this.",
-	blockRecently = "PoB needs at least %g%% %s block and about %g blocks in %g seconds. Average fights use %g%% attacks.",
-	suppressedRecently = "PoB needs at least %g%% spell suppression and about %g suppressed hits. Average fights use %g%% spells.",
+	incomingEvents = "This depends on your %s and how often enemies hit you. PoB assumes %g%% of those hits are %s. It counts when it is true at least %g%% of the time.",
 	charges = "How many charges do you keep?",
 	recentEvents = "PoB counts this when it is true at least %g%% of the time.",
 	effectRefresh = " PoB counts it when it is active at least %g%% of the time.",
@@ -92,12 +90,6 @@ local prose = {
 local Preferences = { }
 M.Preferences = Preferences
 Preferences.fields = {
-	{ key = "blockThreshold", label = "Recent block: turn on at", unit = "%", default = 50, min = 0, max = 100,
-		help = "Block chance you need before PoB assumes that you block." },
-	{ key = "suppressionThreshold", label = "Recent suppression: turn on at", unit = "%", default = 50, min = 0, max = 100,
-		help = "Suppression chance you need before PoB assumes that you suppress." },
-	{ key = "incomingEventThreshold", label = "Recent block/suppress: events needed", unit = "events", default = 1, min = 0, max = 20,
-		help = "Blocks or suppressed hits PoB must also expect in that time." },
 	{ key = "effectUptime", label = "Effects and recent events: turn on at", unit = "%", default = 50, min = 1, max = 100,
 		help = "How much of the time it must be active before PoB counts it. \"Recently\" lasts 4 seconds." },
 	{ key = "mappingHitRate", group = "pace", label = "Enemy hits at you in a pack", unit = "/ second", default = 10, min = 0, max = 100,
@@ -199,12 +191,9 @@ function Preferences.SaveNode(values)
 	return node
 end
 Preferences.presets = {
-	{ label = "Careful", values = { blockThreshold = 75, suppressionThreshold = 75, incomingEventThreshold = 2,
-		effectUptime = 80 } },
-	{ label = "Normal", values = { blockThreshold = 50, suppressionThreshold = 50, incomingEventThreshold = 1,
-		effectUptime = 50 } },
-	{ label = "Optimistic", values = { blockThreshold = 25, suppressionThreshold = 25, incomingEventThreshold = 0,
-		effectUptime = 25 } },
+	{ label = "Careful", values = { effectUptime = 80 } },
+	{ label = "Normal", values = { effectUptime = 50 } },
+	{ label = "Optimistic", values = { effectUptime = 25 } },
 }
 
 -- Combat modelling policy: source evidence and expected combat events are
@@ -550,6 +539,62 @@ function Policy.Share(rate, duration, once)
 	return 1 - math.exp(-rate * duration)
 end
 
+-- Some items change your chance to block for the 4 seconds after a block. `states` holds
+-- the hits you take with no recent block, after blocking an attack, a spell, or both. This
+-- follows how long ago you blocked each kind until the shares no longer change. Returns the
+-- average rates and how much of the time you blocked each kind recently, any hit recently
+-- and any hit in the past 10 seconds.
+function Policy.Blocks(states)
+	local step, recent, last = 0.2, 20, 50
+	local size, attack, spell = last + 1, { }, { }
+	for index, state in ipairs(states) do
+		attack[index], spell[index] = 1 - math.exp(-state.attackBlockRate * step), 1 - math.exp(-state.spellBlockRate * step)
+	end
+	local function stateOf(a, s) return 1 + (a < recent and 1 or 0) + (s < recent and 2 or 0) end
+	local now = { }
+	for index = 1, size * size do now[index] = 0 end
+	now[size * size] = 1
+	for _ = 1, 2000 do
+		local after, change = { }, 0
+		for index = 1, size * size do after[index] = 0 end
+		for a = 0, last do
+			for s = 0, last do
+				local part = now[a * size + s + 1]
+				if part > 0 then
+					local state = stateOf(a, s)
+					local hitA, hitS = attack[state], spell[state]
+					local nextA, nextS = m_min(last, a + 1) * size, m_min(last, s + 1) + 1
+					after[1] = after[1] + part * hitA * hitS
+					after[nextS] = after[nextS] + part * hitA * (1 - hitS)
+					after[nextA + 1] = after[nextA + 1] + part * (1 - hitA) * hitS
+					after[nextA + nextS] = after[nextA + nextS] + part * (1 - hitA) * (1 - hitS)
+				end
+			end
+		end
+		for index = 1, size * size do change = change + math.abs(after[index] - now[index]) end
+		now = after
+		if change < 1e-6 then break end
+	end
+	local result = { attackBlockRate = 0, spellBlockRate = 0, attackShare = 0, spellShare = 0, share = 0, longShare = 0 }
+	for a = 0, last do
+		for s = 0, last do
+			local part, state = now[a * size + s + 1], states[stateOf(a, s)]
+			result.attackBlockRate = result.attackBlockRate + part * state.attackBlockRate
+			result.spellBlockRate = result.spellBlockRate + part * state.spellBlockRate
+			if a < recent then result.attackShare = result.attackShare + part end
+			if s < recent then result.spellShare = result.spellShare + part end
+			if a < recent or s < recent then result.share = result.share + part end
+			if a < last or s < last then result.longShare = result.longShare + part end
+		end
+	end
+	result.blockRate = result.attackBlockRate + result.spellBlockRate
+	return result
+end
+-- Blocks per second, also when your chance changes after a block
+function Policy.BlockRate(context, output)
+	return context.blocks and context.blocks.blockRate or Policy.Incoming(context.settings, output, context.env.configInput.enemyDamageType).blockRate
+end
+
 -- The same for an effect with its own duration, such as Blind. `known` is for a cooldown
 -- or a 100% chance on every hit.
 function Policy.Refresh(settings, rate, duration, seconds, known)
@@ -566,19 +611,6 @@ end
 -- "Keep" is only true for an effect that is almost always active
 function Policy.Wording(share, keep, often)
 	return share >= 0.95 and keep or often
-end
-
-function Policy.Chance(settings, chance, threshold, incoming, window, eventRate)
-	chance = m_max(0, m_min(100, chance or 0))
-	window = window or Policy.recentWindow
-	local expected = (eventRate or settings.incomingHitRate * chance / 100) * window
-	return {
-		rule = "incoming-chance", chance = chance, threshold = threshold, window = window,
-		expected = expected, eventThreshold = settings.incomingEventThreshold,
-		automatic = chance > 0 and settings.incomingHitRate > 0 and chance >= threshold and expected >= settings.incomingEventThreshold,
-		description = string.format(prose.incomingChance, chance, threshold, settings.incomingEventThreshold, settings.incomingHitRate, expected,
-			window, incoming),
-	}
 end
 
 -- Share one total attempt rate between the configured hit types. Avoided hits
@@ -1587,8 +1619,7 @@ local slots = { "Weapon 1", "Weapon 2", "Ring 1", "Ring 2", "Ring 3", "Body Armo
 local plain = {
 	{ "^No source found for this setting%.", "PoB found nothing in your gear, gems or passives that does this." },
 	{ "^Incoming attack block: ([%d.]+)%%, spell block: ([%d.]+)%%%.", "You block %1%% of attacks and %2%% of spells." },
-	{ "^Calculated spell suppression chance%.", "PoB knows your chance to suppress spells." },
-	{ "^Chance ([%d.]+)%%; needs ([%d.]+)%% and ([%d.]+) incoming hits%.", "Your chance is %1%%. PoB counts it from %2%% and %3 expected in 4 seconds." },
+	{ "^Calculated spell suppression chance: ([%d.]+)%%%.", "You suppress %1%% of spells." },
 	{ "^The neutral native player has Condition:%a+ from a real modifier%.", "Your build gives you this Shrine buff all the time." },
 	{ "Applied together with the charge setting%.", "" },
 	{ "^Minimum/maximum: ([%d.]+)/([%d.]+); generation ([%d.]+)/s; duration ([%d.]+)s; fight time [%d.]+s%.", "You can have %1 to %2. You gain %3 per second and each lasts %4s." },
@@ -1625,14 +1656,11 @@ local function describe(info, option, settings)
 		return Text.questions[var] or (info.kind == "legacy" and "This setting is for older builds."
 			or "Use the value from your fight.")
 	end
-	if var:find("Blocked", 1, true) and not has(var, "multiplier") and var ~= "BlockedPast10Sec" then
-		local kind = var == "conditionBlockedAttackRecently" and "attack" or var == "conditionBlockedSpellRecently" and "spell" or "attack or spell"
-		local window = var:find("10",1,true) and 10 or 4
-		local target = window == 10 and " This needs a Boss, Pinnacle or Uber target." or ""
-		return string.format(prose.blockRecently, settings.blockThreshold, kind, settings.incomingEventThreshold, window,
-			settings.incomingAttackShare) .. target
-	elseif var == "conditionSuppressedRecently" then
-		return string.format(prose.suppressedRecently, settings.suppressionThreshold, settings.incomingEventThreshold, 100 - settings.incomingAttackShare)
+	if var == "conditionSuppressedRecently" or var:find("Blocked", 1, true) and not has(var, "multiplier") and var ~= "BlockedPast10Sec" then
+		local suppress = var == "conditionSuppressedRecently"
+		return string.format(prose.incomingEvents, suppress and "chance to suppress spells" or "block chance",
+			suppress and 100 - settings.incomingAttackShare or settings.incomingAttackShare, suppress and "spells" or "attacks", settings.effectUptime)
+			.. (var:find("10", 1, true) and " This needs a Boss, Pinnacle or Uber target." or "")
 	elseif specific[var] then return specific[var]
 	elseif info.kind == "calculated-default" then
 		return "PoB works this out itself, so this setup leaves the box empty."
@@ -1728,20 +1756,7 @@ end
 function Text.MeasuredReason(entry)
 	local assumption = entry.assumption
 	if not assumption then return "" end
-	if assumption.rule == "incoming-chance" then
-		local suppress = entry.var == "conditionSuppressedRecently"
-		local chance = suppress and "Spell suppression" or "Block"
-		local text = string.format("\n%s chance is %g%%.", chance, assumption.chance)
-		if assumption.expected then
-			text = text .. string.format(" About %.1f %s in %g seconds.", assumption.expected, suppress and "suppressed hits" or "blocks",
-				assumption.window)
-		end
-		if not assumption.automatic then
-			text = text .. string.format(" PoB needs %g%% chance and about %g %s.", assumption.threshold, assumption.eventThreshold, suppress
-				and "suppressed hits" or "blocks")
-		end
-		return text
-	elseif assumption.rule == "charge-average" then
+	if assumption.rule == "charge-average" then
 		return "\n" .. assumption.description
 	elseif assumption.rule == "event-rate" then
 		local text = ""

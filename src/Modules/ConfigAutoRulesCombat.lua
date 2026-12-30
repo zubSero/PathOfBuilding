@@ -400,18 +400,20 @@ function Events.Detect(context)
 	local active = model.ActiveSkills(env)
 	local combat = context.combatEnv.player.output
 	local incoming = policy.Incoming(context.settings, combat, env.configInput.enemyDamageType)
-	-- The counters follow the same sensitivity decision as the recent block and
-	-- suppression checkboxes.
-	local function belowThreshold(chance, threshold, rate, recentWindow)
-		return not policy.Chance(context.settings, chance, threshold, "", recentWindow or window, rate).automatic
+	-- The counters follow the same decision as the recent block and suppression checkboxes
+	local function rare(rate, recentWindow, known)
+		local result = policy.Rate(context.settings, rate, recentWindow, known)
+		return not result.automatic, not result.automatic and { off = "it happens too rarely", share = 100 * result.uptime,
+			offMore = string.format("It happens about %.1f times in %gs.", result.expected, recentWindow) } or nil
 	end
-	count("BlockedPast10Sec", incoming.blockRate,
-		string.format("%g incoming hits/s (%s) give %.3f blocks/s.", context.settings.incomingHitRate, incoming.category, incoming.blockRate),
-		belowThreshold(math.max(incoming.attackBlockChance, incoming.spellBlockChance), context.settings.blockThreshold, incoming.blockRate, 10), nil, 10)
+	local blockRate = policy.BlockRate(context, combat)
+	local tooRare, about = rare(blockRate, 10, context.blocks and context.blocks.longShare)
+	count("BlockedPast10Sec", blockRate,
+		string.format("%g incoming hits/s (%s) give %.3f blocks/s.", context.settings.incomingHitRate, incoming.category, blockRate), tooRare, nil, 10, about)
+	tooRare, about = rare(incoming.suppressionRate, window)
 	count("multiplierHitsSuppressedRecently", incoming.suppressionRate,
 		string.format("%g incoming hits/s (%s) give %.3f suppressions/s.", context.settings.incomingHitRate, incoming.category, incoming.suppressionRate),
-		belowThreshold(combat.EffectiveSpellSuppressionChance or combat.SpellSuppressionChance or 0, context.settings.suppressionThreshold,
-			incoming.suppressionRate))
+		tooRare, nil, nil, about)
 
 	if enabledMain then
 		for _, resource in ipairs({ "Mana", "Life" }) do
@@ -685,7 +687,7 @@ function Mechanics.ChargeGeneration(context)
 				-- Swagger and other on-block sources use incoming hits, not the
 				-- player's attack rate. https://poedb.tw/us/Swagger
 				onBlock[name] = math.min(1, (onBlock[name] or 0) + probability)
-				because(name, line.source .. "\n" .. line.text, probability * policy.Incoming(context.settings, out, context.env.configInput.enemyDamageType).blockRate)
+				because(name, line.source .. "\n" .. line.text, probability * policy.BlockRate(context, out))
 			elseif trigger == "on kill" and ownDamage and policy.KillRate(context, "player") > 0 then
 				onKill[name] = math.min(1, (onKill[name] or 0) + probability)
 				because(name, line.source .. "\n" .. line.text, probability * policy.KillRate(context, "player"))
@@ -724,7 +726,7 @@ function Mechanics.ChargeGeneration(context)
 		for _, name in pairs(chargeNames) do
 			local whole = loss:match("^lose all " .. name:lower() .. " charges (.+)$")
 			local lossRate = whole == "on critical strike" and hits * (out.CritChance or 0) / 100
-				or whole == "when you block" and policy.Incoming(context.settings, out, context.env.configInput.enemyDamageType).blockRate
+				or whole == "when you block" and policy.BlockRate(context, out)
 			if lossRate then
 				loseAll[name] = (loseAll[name] or 0) + lossRate
 			elseif loses and loss:find(name:lower() .. " charge", 1, true) then losses[name] = true end
@@ -797,7 +799,7 @@ function Mechanics.ChargeGeneration(context)
 	for name, rate in pairs(filling) do fill[name] = (fill[name] or 0) + rate / math.max(rate, rates[name]) end
 	local blocks
 	if next(onBlock) then
-		blocks = policy.Incoming(context.settings, out, context.env.configInput.enemyDamageType).blockRate
+		blocks = policy.BlockRate(context, out)
 		for name, chance in pairs(onBlock) do
 			rates[name] = rates[name] + blocks * chance
 			if blocks * chance > 0 then because(name, string.format("%.2f blocks/s with %.1f%% chance per block.", blocks, chance * 100), 0) end
@@ -2308,8 +2310,8 @@ define(History, "conditionEnemyDebilitated", "boolean", "assisted", function(fac
 	if rate > 0 then
 		local expected, share = rate * duration, 100 * policy.Share(rate, duration)
 		local reason = table.concat(sources, "\n") .. string.format("\nAbout %.1f times per enemy while it lasts %gs.", expected, duration)
-		if expected >= context.settings.incomingEventThreshold then
-			return { known = true, reason = reason, about = { on = string.format("the enemy has it about %.0f%% of the time", share), share = share } }
+		if policy.Enough(context.settings, share / 100) then
+			return { known = true, reason = reason, about = { on = context.mapping and "each monster hits you often enough" or "the enemy hits you often enough", share = share } }
 		end
 		return { off = context.mapping and "each monster hits you too rarely" or "the enemy hits you too rarely", reason = reason, about = { share = share } }
 	end

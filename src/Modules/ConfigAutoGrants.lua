@@ -297,9 +297,10 @@ local function recentConditions(context)
 	for condition, rate in pairs({
 		BeenHitRecently = taken, HitRecently = hits, CritRecently = hits * m_min(100, out.CritChance or 0) / 100,
 		KilledRecently = policy.MainKillActor(env) == "player" and policy.KillRate(context, "player") or 0,
-		BlockedRecently = incoming.blockRate, SuppressedRecently = incoming.suppressionRate,
+		BlockedRecently = policy.BlockRate(context, (context.combatEnv or env).player.output), SuppressedRecently = incoming.suppressionRate,
 	}) do
-		local known = condition == "KilledRecently" and rate > 0 and policy.KillShare(context.pace, policy.recentWindow) or nil
+		local known = condition == "KilledRecently" and rate > 0 and policy.KillShare(context.pace, policy.recentWindow)
+			or condition == "BlockedRecently" and context.blocks and context.blocks.share or nil
 		if policy.Rate(context.settings, rate, nil, known).automatic then result[condition] = true end
 	end
 	local bleed = context.facts.SelfBleed()
@@ -481,7 +482,7 @@ function Grants.Rate(context, grant)
 				rate = 0
 				for _, kind in ipairs(incoming.categories) do rate = rate + kind.rate end
 			else
-				rate = event == "block" and incoming.blockRate or incoming.suppressionRate
+				rate = event == "block" and policy.BlockRate(context, (context.combatEnv or env).player.output) or incoming.suppressionRate
 			end
 		elseif event == "time" then
 			rate = 1 / grant.interval

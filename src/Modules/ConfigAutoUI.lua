@@ -955,7 +955,7 @@ function M.OpenSettings(config)
 	controls.intro = new("LabelControl"):LabelControl(anchor, { 16, 18, 0, 14 },
 		own and "^7How your fights go. PoB uses this for this build only." or "^7How your fights go. PoB uses this for all your builds.")
 
-	-- One choice for how careful PoB is, instead of five separate limits
+	-- One choice for how careful PoB is, instead of a percentage
 	label("preset", 44, "How sure must PoB be before it counts something?", simple)
 	controls.preset = new("DropDownControl"):DropDownControl(anchor, { 316, 44, 148, 20 }, { }, function(index)
 		local preset = preferences.presets[index]

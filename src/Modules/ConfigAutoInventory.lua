@@ -61,17 +61,11 @@ conditionLeechingLife conditionLeechingEnergyShield buffUnholyMight buffChaoticM
 buffElusive conditionEnemyCursed conditionEnemyMaimed conditionEnemyHindered conditionEnemyIntimidated]], nil, nil, STATE)
 rule("buffOnslaught", "A real Onslaught source; on-kill uses the kill rate.", "Confirm low-frequency on-kill sources.", STATE)
 rule("minionBuffOnslaught", "A real Onslaught source for the minion.", "Confirm upkeep on all minions.")
-for _, entry in ipairs({
-	{ "conditionBlockedRecently", "either attack/projectile block or spell block", "blockThreshold" },
-	{ "conditionBlockedAttackRecently", "attack/projectile block", "blockThreshold" },
-	{ "conditionBlockedSpellRecently", "spell/projectile-spell block", "blockThreshold" },
-	{ "conditionSuppressedRecently", "effective spell suppression", "suppressionThreshold" },
-}) do
-	rule(entry[1], function(values) return "Calculated " .. entry[2] .. " >= " .. values[entry[3]] .. "%." end,
-		function(values) return "Needs " .. values.incomingEventThreshold .. " expected events in 4s; confirm below." end)
-end
-rule("conditionBlockedHitFromUniqueEnemyInPast10Sec", function(values) return "Boss target, block >= " .. values.blockThreshold .. "% and "
-	.. values.incomingEventThreshold .. " expected blocks in 10s." end, "Confirm below either threshold.")
+rate("conditionBlockedRecently", "You block attacks or spells")
+rate("conditionBlockedAttackRecently", "You block attacks")
+rate("conditionBlockedSpellRecently", "You block spells")
+rate("conditionSuppressedRecently", "You suppress spells")
+rate("conditionBlockedHitFromUniqueEnemyInPast10Sec", "You block hits of a Boss target", 10)
 rule("BlockedPast10Sec", "Expected blocks over min(fight time, 10s).", "Confirm fewer than one block.")
 rule("multiplierHitsSuppressedRecently", "Expected suppressed spell hits in 4s.", "Confirm fewer than one suppression.")
 rate("conditionHitRecently", "The main skill hits", nil, STATE, " Or confirm a hit with another skill.")
@@ -237,8 +231,7 @@ local function ruleText(var, settings)
 	local entry = catalogue[var]
 	if not (entry and entry.condition) then return end
 	local values = settings and preferences.Normalize(settings) or preferences.Get(main)
-	local key = t_concat({ values.blockThreshold, values.suppressionThreshold, values.incomingEventThreshold,
-		values.effectUptime }, ":")
+	local key = values.effectUptime
 	resolved[key] = resolved[key] or { }
 	if not resolved[key][var] then resolved[key][var] = { condition = resolve(entry.condition, values), confirmation = resolve(entry.confirmation, values) } end
 	return resolved[key][var]

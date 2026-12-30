@@ -35,7 +35,7 @@ local behaviour = { conditionStationary = true, conditionMoving = true, conditio
 -- What an estimate relies on, in the words of the rule. The first match wins.
 local assumptions = {
 	{ "([%d.]+) applications/s", "You apply it about %s times per second." }, { "([%d.]+) mana/s spent", "You spend about %s Mana per second." },
-	{ "Calculated spell suppression chance%.\nChance ([%d.]+)%%", "You suppress %s%% of spells." },
+	{ "Calculated spell suppression chance: ([%d.]+)%%", "You suppress %s%% of spells." },
 	{ "so there are corpses", "The monsters you just killed leave corpses." }, { "Assumes regular use", "PoB assumes you use it regularly." },
 	{ "Buildup from your source", "It builds up during the fight." }, { "You keep hitting", "PoB assumes you keep hitting." },
 	{ "Keep channelling", "PoB assumes you keep channelling." }, { "enemy your Brand marks", "PoB assumes you hit the Branded enemy." },

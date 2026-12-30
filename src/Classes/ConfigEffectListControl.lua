@@ -91,7 +91,7 @@ local function results(row)
 	local lines = { }
 	row.side, row.sideGain = lines, row.gain
 	if row.gain and row.active then
-		table.insert(lines, "^x87DAC2" .. row.gain)
+		table.insert(lines, ((row.gain:match("^%-") or row.gain:match("^no more")) and "^xE08A7A" or "^x87DAC2") .. row.gain)
 	elseif row.gain then
 		table.insert(lines, "^xE9C686" .. row.gain)
 		table.insert(lines, "^xE9C686" .. effectTooltip.Missed(row):sub(#row.gain + 2))

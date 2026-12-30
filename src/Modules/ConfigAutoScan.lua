@@ -865,6 +865,30 @@ local function proposeSecondaryHits(ctx)
 	end
 end
 
+-- What you take after a block, when an item or passive changes your block chance then.
+-- https://poedb.tw/us/Mistwall  https://poedb.tw/us/Daressos_Courage
+local function blockStates(ctx, before)
+	local any, kinds
+	for name, mods in pairs(ctx.env.player.modDB.mods) do
+		for _, mod in ipairs(name:find("Block", 1, true) and mods or { }) do
+			for _, tag in ipairs(mod) do
+				if tag.type == "Condition" then
+					any = any or tag.var == "BlockedRecently"
+					kinds = kinds or tag.var == "BlockedAttackRecently" or tag.var == "BlockedSpellRecently"
+				end
+			end
+		end
+	end
+	if not any and not kinds then return end
+	local function after(attack, spell)
+		pause(true)
+		local env = detectionEnv(ctx.originalBuild, ctx.planned, { conditionBlockedRecently = true, conditionBlockedAttackRecently = attack, conditionBlockedSpellRecently = spell })
+		return policy.Incoming(ctx.settings, env.player.output, env.configInput.enemyDamageType)
+	end
+	local both = after(true, true)
+	return { before, kinds and after(true) or both, kinds and after(nil, true) or both, both }, kinds
+end
+
 -- Stage 3: recent hits with the main skill and frequent incoming events.
 local function proposeIncomingEvents(ctx)
 	local mainSkill, output, env = ctx.mainSkill, ctx.output, ctx.env
@@ -885,25 +909,38 @@ local function proposeIncomingEvents(ctx)
 	local incomingFacts = policy.Incoming(ctx.settings, output, env.configInput.enemyDamageType)
 	local attackBlock, spellBlock = incomingFacts.attackBlockChance, incomingFacts.spellBlockChance
 	local blockReason = string.format("Incoming attack block: %.1f%%, spell block: %.1f%%.", attackBlock, spellBlock)
-	local function incoming(var, chance, threshold, hitType, label, reason, window, eventRate)
-		if chance <= 0 or ctx.settings.incomingHitRate <= 0 or eventRate <= 0 then return end
-		local assumption = policy.Chance(ctx.settings, chance, threshold, hitType, m_min(ctx.seconds, window or policy.recentWindow), eventRate)
-		ctx.propose({ var = var, reason = reason, review = not assumption.automatic, label = label, assumption = assumption })
+	local states, kinds = blockStates(ctx, incomingFacts)
+	local rates, changes = incomingFacts, nil
+	if states then
+		rates = policy.Blocks(states)
+		ctx.blocks = rates
+		changes = kinds and string.format("For 4 seconds after you block an attack, you block %.0f%% of spells. After you block a spell, you block %.0f%% of attacks.",
+				states[2].spellBlockChance, states[3].attackBlockChance)
+			or string.format("For 4 seconds after a block, you block %.0f%% of attacks and %.0f%% of spells.", states[4].attackBlockChance, states[4].spellBlockChance)
 	end
-	incoming("conditionBlockedRecently", m_max(attackBlock, spellBlock), ctx.settings.blockThreshold,
-		"blockable hits", "Recent blocks from incoming hits", blockReason, nil, incomingFacts.blockRate)
-	incoming("conditionBlockedAttackRecently", attackBlock, ctx.settings.blockThreshold, "blockable attacks/projectiles", "Recent attack blocks",
-		blockReason, nil, incomingFacts.attackBlockRate)
-	incoming("conditionBlockedSpellRecently", spellBlock, ctx.settings.blockThreshold, "blockable spells", "Recent spell blocks", blockReason, nil,
-		incomingFacts.spellBlockRate)
-	incoming("conditionSuppressedRecently", output.EffectiveSpellSuppressionChance or output.SpellSuppressionChance or 0, ctx.settings.suppressionThreshold,
-		"suppressible spell hits", "Recent spell suppression", "Calculated spell suppression chance.", nil,
-			incomingFacts.suppressionRate)
+	local function incoming(var, name, rate, known, reason, on, window)
+		if rate <= 0 then return end
+		window = window or m_min(ctx.seconds, policy.recentWindow)
+		local assumption = policy.Rate(ctx.settings, rate, window, known)
+		local about = { on = assumption.automatic and on or nil, share = assumption.uptime * 100, data = { rate = rate, duration = window } }
+		if known then
+			if about.on then about.onMore = changes
+			else about.off, about.offMore = string.format("it is active only about %.0f%% of the time", about.share), changes end
+		end
+		ctx.propose({ var = var, reason = reason, review = not assumption.automatic, label = name, assumption = assumption, about = about })
+	end
+	local blocks, suppresses = "you block often enough", "you suppress spells often enough"
+	incoming("conditionBlockedRecently", "Recent blocks from incoming hits", rates.blockRate, rates.share, blockReason, blocks)
+	incoming("conditionBlockedAttackRecently", "Recent attack blocks", rates.attackBlockRate, rates.attackShare, blockReason, blocks)
+	incoming("conditionBlockedSpellRecently", "Recent spell blocks", rates.spellBlockRate, rates.spellShare, blockReason, blocks)
+	incoming("conditionSuppressedRecently", "Recent spell suppression", incomingFacts.suppressionRate, nil,
+		string.format("Calculated spell suppression chance: %.1f%%.", output.EffectiveSpellSuppressionChance or output.SpellSuppressionChance or 0), suppresses)
 	local target = env.configInput.enemyIsBoss
 	if target == "Boss" or target == "Pinnacle" or target == "Uber" then
-		incoming("conditionBlockedHitFromUniqueEnemyInPast10Sec", m_max(attackBlock, spellBlock), ctx.settings.blockThreshold,
-			attackBlock >= spellBlock and "blockable attacks from the unique target" or "blockable spells from the unique target",
-			"Blocked a unique target's hit in the past 10 seconds", blockReason .. "\nTarget: " .. target .. ".", 10, incomingFacts.blockRate)
+		incoming("conditionBlockedHitFromUniqueEnemyInPast10Sec", "Blocked a unique target's hit in the past 10 seconds", rates.blockRate, rates.longShare,
+			blockReason .. "\nTarget: " .. target .. ".", blocks, 10)
+	elseif rates.blockRate > 0 then
+		ctx.decline("conditionBlockedHitFromUniqueEnemyInPast10Sec", "most monsters are not Unique", "Turn it on to see your stats against a Unique enemy.", blockReason)
 	end
 end
 
@@ -995,7 +1032,7 @@ local function proposeElusive(ctx)
 			end
 		end
 	end
-	local blocks = policy.Incoming(ctx.settings, ctx.output, ctx.env.configInput.enemyDamageType).blockRate
+	local blocks = policy.BlockRate(ctx, ctx.output)
 	for _, line in ipairs(ctx.lines) do
 		local text = model.NormalizeLine(line.text)
 		local onKill = tonumber(text:match("^([%d%.]+)%% chance to gain elusive on kill$"))
@@ -2097,7 +2134,6 @@ end
 
 local function markerEvidence(entry)
 	if (entry.unresolved and not entry.derived) or entry.numeric then return end
-	if entry.assumption and entry.assumption.rule == "incoming-chance" then return end
 	if entry.derived then
 		return entry.sources and ("This comes from " .. entry.sources .. ".")
 			or entry.var:find("Enemy", 1, true) and "PoB already puts this on the enemy because of your build."
@@ -2217,7 +2253,7 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 			if applied[var] and not settings.showDetails and not entry.policyWarning then
 				if var == "multiplierRage" then
 					explanation = entry.reason
-				elseif entry.assumption and (entry.assumption.rule == "event-rate" or entry.assumption.rule == "incoming-chance") then
+				elseif entry.assumption and entry.assumption.rule == "event-rate" then
 					explanation = (evidence or entry.reason:match("^[^\n]*")) .. plainText.MeasuredReason(entry)
 				end
 			end
