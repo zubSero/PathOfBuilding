@@ -210,6 +210,7 @@ local function setRows(view, config)
 	view.custom = config.customModLines
 	list.list = sources.Collect(config, edited)
 	list.selIndex = nil
+	local fight = current and current.pace and sources.Fight(config, current)
 	-- Keep the last result while a changed build is being checked again, so
 	-- a card does not jump back and forth after every edit.
 	local results = view.impact.set == set and view.impact.results or { }
@@ -290,8 +291,14 @@ local function setRows(view, config)
 			row.unmeasured = result and "PoB can't calculate your build without this, so it can't say how much it adds." or nil
 		end
 		row.manual = row.configured and not set.autoActivity
+		row.life = sources.Life(config, row)
 		actions(row, set, edited)
 		effectTooltip.Describe(row, set, summary)
+		-- The line follows the length of the fight with your current damage
+		if row.calculation and row.calculation.rise and fight.bossTime then
+			local average, curve = model.Policy.RageFight(row.calculation.rise, fight.bossTime / (fight.phases + 1), fight)
+			row.calculation = setmetatable({ average = average, curve = curve }, { __index = row.calculation })
+		end
 		if selection == row.var then list.selIndex = index end
 	end
 	if view.set ~= set then list.scrollBar:SetOffset(0) end

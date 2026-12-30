@@ -371,9 +371,10 @@ end
 -- PoB needs a whole number, so use the average rounded to the nearest charge.
 -- `loseAll` is how often per second you lose every charge at once. You then have n
 -- again only when n gains arrive before the next loss.
-function Policy.Charges(rate, duration, cap, pace, loseAll)
+-- `steady` is the part of the rate that goes on during a phase, such as charges when you block.
+function Policy.Charges(rate, duration, cap, pace, loseAll, steady)
 	local average, shares, up, steps = 0, { }, { [0] = 1 }, 50
-	local function kept(window, n) return (1 - math.exp(-rate * window)) ^ n end
+	local function kept(window, n) return (1 - math.exp(-rate * window - (steady or 0) * (duration - window))) ^ n end
 	for n = 1, cap do
 		up[n] = kept(duration, n)
 		if pace.stretch then
@@ -413,7 +414,8 @@ end
 -- How long each kind of monster lives and how many of your hits it takes. Magic monsters
 -- have 148% more life and rare ones 390% more: https://poedb.tw/us/Monster
 -- Without hits, such as Righteous Fire, only the time is known.
--- Their own modifiers are left out. `helps` tells if an effect has time to work on it.
+-- Their own modifiers are left out. `helps` tells if an effect has time to work on it, and
+-- `helpsFrom` is the shortest life for which it does.
 local rarities = { { "Normal", 1 }, { "Magic", 2.48 }, { "Rare", 4.9 } }
 function Policy.Monsters(pace, speed, helps)
 	speed = speed or pace.speed
@@ -422,6 +424,14 @@ function Policy.Monsters(pace, speed, helps)
 	for index, rarity in ipairs(rarities) do
 		local time = m_max(pace.life * rarity[2] / pace.dps, pace.speed > 0 and 1 / pace.speed or 0)
 		list[index] = { name = rarity[1], life = pace.life * rarity[2], time = time, hits = speed > 0 and m_max(1, time * speed) or nil, helps = helps and helps(time) }
+	end
+	if helps and not list[1].helps and helps(60) then
+		local short, long = list[1].time, 60
+		for _ = 1, 20 do
+			local middle = (short + long) / 2
+			if helps(middle) then long = middle else short = middle end
+		end
+		list.helpsFrom = long
 	end
 	return list
 end
@@ -490,6 +500,33 @@ function Policy.SpentRage(rate, cap, minimum, spender)
 		if time > warmUp then total, samples = total + rage, samples + 1 end
 	end
 	return total / samples
+end
+
+-- Rage in a boss fight. It rises while you attack, `attack` seconds in one go, and drops in
+-- the phases once you gained none for `delay` seconds. Hits on you slow that drop. Returns the average while you attack,
+-- as PoB shows your damage at that time, and the line of the whole fight.
+-- https://poedb.tw/us/Rage
+function Policy.RageFight(rage, attack, pace)
+	local value, time, total, line = rage.minimum, 0, 0, { { 0, rage.minimum } }
+	local function go(seconds, change)
+		local limit = change > 0 and rage.cap or rage.minimum
+		local moving = change == 0 and seconds or m_min(seconds, (limit - value) / change)
+		local reached = value + change * moving
+		local area = moving * (value + reached) / 2 + (seconds - moving) * reached
+		if moving > 0 then t_insert(line, { time + moving, reached }) end
+		if seconds > moving then t_insert(line, { time + seconds, reached }) end
+		value, time = reached, time + seconds
+		return area
+	end
+	for part = 0, pace.phases do
+		if part > 0 then
+			local wait = m_min(rage.delay, pace.phaseTime)
+			go(wait, rage.regen)
+			go(pace.phaseTime - wait, rage.regen > 0 and rage.regen or -rage.drop)
+		end
+		total = total + go(attack, rage.gain)
+	end
+	return total / (attack * (pace.phases + 1)), { line = line, total = time, attack = attack, phases = pace.phases, phaseTime = pace.phaseTime }
 end
 
 -- Virulence drops one at a time, after 533ms with none and 12.5ms sooner for each
@@ -834,14 +871,14 @@ function M.ActiveFlasks(env, lifeOnly)
 	return result
 end
 -- The seconds of a boss fight that a flask covers when you use it whenever you can.
--- You start with full charges, and a boss gives none for kills.
+-- You start with full charges, and a boss gives none for kills. Also returns when it is active.
 -- https://poedb.tw/us/Flasks  https://poedb.tw/us/Enkindling_Orb
 function Policy.FlaskTime(flask, pace)
 	local total = pace.bossTime + pace.phases * pace.phaseTime
-	if flask.constant or flask.used <= 0 then return total, total end
-	-- You only crit and get hit while you fight
+	if flask.constant or flask.used <= 0 then return total, total, { { 0, total } } end
+	-- You only crit while you attack
 	local gain = flask.gain + flask.fightGain * pace.bossTime / total
-	local time, charges, covered = 0, flask.max, 0
+	local time, charges, covered, active = 0, flask.max, 0, { }
 	for _ = 1, 1000 do
 		if time >= total or flask.duration <= 0 then break end
 		if charges < flask.used then
@@ -850,11 +887,15 @@ function Policy.FlaskTime(flask, pace)
 		else
 			charges = m_min(flask.max, charges - flask.used + (flask.pauses and 0 or gain * flask.duration))
 			covered = covered + m_max(0, m_min(flask.duration, total - time))
+			local last = active[#active]
+			-- Used again at the moment it ends
+			if last and last[2] >= time then last[2] = m_min(total, time + flask.duration)
+			else t_insert(active, { time, m_min(total, time + flask.duration) }) end
 			time = time + flask.duration
 		end
 	end
 	-- After that many uses the rest of the fight looks the same
-	return m_min(total, time < total and time > 0 and gain > 0 and covered / time * total or covered), total
+	return m_min(total, time < total and time > 0 and gain > 0 and covered / time * total or covered), total, active
 end
 -- Expected counts are rounded down. Fewer than one expected event offers one
 -- only with confirmation. Returns amount, review, belowOne.

@@ -461,7 +461,7 @@ local function flaskSupply(ctx)
 				id = item.id, name = item.title or item.baseName, max = stats.chargesMax, pauses = pauses,
 				duration = stats.duration * calcLib.mod(db, nil, "FlaskDuration"),
 				used = stats.chargesUsed * calcLib.mod(db, nil, "FlaskChargesUsed") * (1 - m_min(100, db:Sum("BASE", nil, "FlaskChanceNotConsumeCharges")) / 100),
-				gain = gain * mod, fightGain = (crits * m_min(100, critChance) / 100 + perHit * ctx.facts.Incoming().rate) * mod,
+				gain = (gain + perHit * ctx.facts.Incoming().rate) * mod, fightGain = crits * m_min(100, critChance) / 100 * mod,
 				-- Mageblood keeps these on without using them. https://poedb.tw/us/Mageblood
 				constant = not (slot and slot.active) or item.rarity == "MAGIC"
 					and db:Sum("BASE", nil, "LeftActiveMagicUtilityFlasks") + db:Sum("BASE", nil, "RightActiveMagicUtilityFlasks") > 0,
@@ -2155,6 +2155,44 @@ local function withoutQuestions(text)
 	return (text:gsub("\n[^\n]*%?%f[\n%z]", ""):gsub("\nConfirm [^\n]*", ""))
 end
 
+-- The scan estimates Rage from your damage before the buffs of the setup. Count it again
+-- with the length of the fight in the finished setup.
+local function recountRage(build, pace, report, applied, input)
+	for _, entry in ipairs(report) do
+		local calculation = entry.assumption and entry.assumption.calculation
+		if entry.var == "multiplierRage" and applied.multiplierRage and calculation and calculation.rise then
+			local average, amount
+			-- Less Rage makes the fight longer, which gives more Rage again. The second time it is close enough
+			for _ = 1, 2 do
+				local env = withIsolatedCalc(function()
+					local env = build.calcsTab.calcs.initEnv(build, "CALCULATOR")
+					build.calcsTab.calcs.perform(env)
+					return env
+				end)
+				local attack = policy.BossTime(pace, env)
+				if not attack then break end
+				average, calculation.curve = policy.RageFight(calculation.rise, attack / (pace.phases + 1), pace)
+				amount = math.floor(average + 1e-8)
+				if amount == input.multiplierRage then break end
+				input.multiplierRage = amount
+				build.configTab:BuildModList()
+			end
+			if not average then return end
+			calculation.average, calculation.retained = average, amount
+			entry.reason = entry.reason:gsub("about %d+ on average during this fight", string.format("about %.0f on average during this fight", average))
+			if amount < 1 then
+				entry.value, entry.review, entry.selected = 1, true, false
+				entry.about = { off = "you keep less than one on average" }
+				applied.multiplierRage, input.multiplierRage = nil, nil
+				return
+			end
+			entry.value, applied.multiplierRage.value = amount, amount
+			entry.about.on = string.format("you keep about %d", amount)
+			return
+		end
+	end
+end
+
 -- Returns the draft config set, a summary for the setup popup, the report and
 -- the applied entries. The draft is not installed; the caller decides.
 function M.BuildSetup(build, base, mapping, settings, editedSet)
@@ -2210,6 +2248,9 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 		end
 	end
 	config:BuildModList()
+	if not scans[entries].damageSkill and edits.multiplierRage == nil then
+		recountRage(isolated, scans[entries].pace, report, applied, draft.input)
+	end
 	-- The question of the scan, when it fits on a card
 	local function asked(entry)
 		if entry.about and (entry.about.ask or entry.about.off) then return entry.about.ask end

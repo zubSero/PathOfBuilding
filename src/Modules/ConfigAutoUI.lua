@@ -37,6 +37,7 @@ local model = require("Modules.ConfigAutoModel")
 local preferences, plainText = model.Preferences, model.Text
 local optionsByName = model.optionsByName
 local effectTooltip = require("Modules.ConfigEffectTooltip")
+local charts = require("Modules.ConfigEffectChart")
 
 -- Debounce: the active setup regenerates, and a stale marker record is checked
 -- again, once the build has gone this many milliseconds without a rebuild, so a
@@ -707,12 +708,30 @@ local function paceChart(config, set, summary, y)
 	local pace, charges = require("Modules.ConfigAutoSources").Fight(config, summary), { }
 	for _, row in ipairs(summary) do
 		local name = row.var:match("^use(%a+)Charges$")
-		if name and row.calculation and row.calculation.shares then t_insert(charges, { name = name, calculation = row.calculation }) end
+		local calc = row.calculation
+		if name and calc and calc.average and calc.retained then
+			-- One full column shows nothing
+			local always = calc.shares and math.max(unpack(calc.shares)) >= 0.95
+			t_insert(charges, { name = name, maximum = row.about and row.about.data and row.about.data.limit or calc.retained,
+				calculation = always and setmetatable({ shares = false }, { __index = calc }) or calc })
+		end
+	end
+	local flasks, during = { }, { }
+	for _, row in ipairs(pace.bossTime and config.setupView.controls.effects.list or { }) do
+		if row.flasks then
+			for _, flask in ipairs(row.flasks) do if flask.share < 0.995 then t_insert(flasks, charts.FlaskBar(nil, flask, row.total)) end end
+		elseif row.var == "multiplierRage" and row.calculation and row.calculation.curve and row.maximum and not row.edited then
+			t_insert(during, charts.RageLine(row.calculation, row.maximum))
+		end
+	end
+	-- On a low screen the flasks are only on their own card
+	if 338 + charts.Height(during) + charts.Height(flasks) <= (main.screenH or 600) - 140 then
+		for _, flask in ipairs(flasks) do t_insert(during, flask) end
 	end
 	-- Without kills or charges there is only a short list of numbers to show.
-	local width, height = (pace.killTime or #charges > 0) and 700 or 340, pace.killTime and 464 or 210
+	local width, height = (pace.killTime or pace.bossTime or #charges > 0) and 700 or 340, pace.killTime and 464 or pace.bossTime and 338 + charts.Height(during) or 210
 	return new("ConfigPaceControl"):ConfigPaceControl({ "TOPLEFT", nil, "TOPLEFT" }, { 20, y, width, height }, pace, charges,
-		scanner.SetupValueLabel("enemyIsBoss", set.input, set.placeholder)), width, height
+		scanner.SetupValueLabel("enemyIsBoss", set.input, set.placeholder), during), width, height
 end
 
 -- The name and the short reason of a setting, the same as on its card.
@@ -817,6 +836,19 @@ function M.OpenDetails(config)
 		if row.var == "enemyIsBoss" and set.input.enemyIsBoss == "None" then row.value = "Regular enemy" end
 		describeRow(config, set, row)
 	end
+	-- A checkbox and its own number are one setting to you
+	local byVar = { }
+	for _, row in ipairs(rows) do byVar[row.var] = row end
+	for _, row in ipairs(rows) do
+		local parent = optionsByName[row.var] and byVar[optionsByName[row.var].ifOption]
+		if parent and parent ~= row and parent.name == row.name and parent.changed and row.changed and parent.status == row.status then
+			parent.merged = true
+			-- Without the checkbox its number does nothing
+			if parent.manual == "Off" then row.manual = "Off" end
+			if parent.value == "Off" then row.value = "Off" end
+		end
+	end
+	for index = #rows, 1, -1 do if rows[index].merged then table.remove(rows, index) end end
 	local order = { Outdated = 1, Edited = 2, Activity = 3, Estimated = 5, Calculated = 6, ["Left out"] = 8 }
 	table.sort(rows, function(a, b)
 		local first, second = order[a.status] or 7, order[b.status] or 7
@@ -939,7 +971,7 @@ function M.OpenSettings(config)
 	local settings, own = preferences.ForSetup(config, set), config.autoSavedSettings ~= nil
 	local controls, anchor, fields = { }, { "TOPLEFT", nil, "TOPLEFT" }, { }
 	local advanced, popup = false, nil
-	local rowHeight, footerY = 25, 208
+	local rowHeight, footerY = 25, 300
 	local function simple() return not advanced end
 	local function expert() return advanced end
 	local function label(key, y, text, shown)
@@ -988,6 +1020,15 @@ function M.OpenSettings(config)
 	for index, key in ipairs(commonFields) do
 		number(common[key], 48 + index * rowHeight, simple)
 		common[key] = nil
+	end
+
+	-- What these numbers mean, drawn while you type
+	controls.picture = new("Control"):Control(anchor, { 16, 184, 448, 78 })
+	controls.picture.shown = simple
+	function controls.picture:Draw()
+		local x, y = self:GetPos()
+		charts.Pack(tonumber(controls.mappingPackSize.buf), tonumber(controls.mappingMonstersPerHit.buf), x, y, self.width)
+		charts.Limit(tonumber(controls.effectUptime.buf), x, y + 28, self.width)
 	end
 
 	local y = 44

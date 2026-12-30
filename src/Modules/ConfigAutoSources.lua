@@ -674,6 +674,16 @@ function M.Fight(config, summary)
 	return pace
 end
 
+-- The Life bar for a card about Low Life: from which part it counts, and how much is not reserved
+function M.Life(config, row)
+	if row.var == "conditionEnemyLowLife" then return { enemy = true, low = data.misc.LowPoolThreshold * 100, free = 100 } end
+	local env = config.build.calcsTab.mainEnv
+	local out = env and env.player.output
+	if row.var ~= "conditionLowLife" or not out or (out.Life or 0) <= 1 then return end
+	local low, free = out.LowLifePercentage or data.misc.LowPoolThreshold * 100, 100 * (out.LifeUnreserved or 0) / out.Life
+	return { low = low, free = free, held = row.active and free > low }
+end
+
 -- One card for the flasks you use in a boss fight, the one that covers least first.
 function M.Flasks(config, summary)
 	local pace = #(summary.flasks or { }) > 0 and M.Fight(config, summary)
@@ -682,8 +692,8 @@ function M.Flasks(config, summary)
 	for _, flask in ipairs(summary.flasks) do
 		-- You can delete a flask before the next scan
 		if config.build.itemsTab.items[flask.id] then
-			local time, total = model.Policy.FlaskTime(flask, pace)
-			t_insert(row.flasks, { name = flask.name, id = flask.id, time = time, share = time / total })
+			local time, total, active = model.Policy.FlaskTime(flask, pace)
+			t_insert(row.flasks, { name = flask.name, id = flask.id, time = time, share = time / total, active = active })
 			row.total = total
 		end
 	end

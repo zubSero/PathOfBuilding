@@ -145,7 +145,7 @@ local function drawEffect(tree, x, y, w, h, row, hover, action)
 		end
 		text(left + 19, ly, 14, colour .. "Count effects that need a kill", row.textWidth - 19)
 	end
-	local bar = row.share and not row.meter and row.about.share / 100
+	local bar = not row.meter and row.timeShare
 	for i, line in ipairs(results(row)) do
 		DrawString(right, y + ((row.meter or bar) and 37 or 31) + (i - 1) * lineHeight, "RIGHT_X", 14, "VAR", line)
 	end
@@ -155,16 +155,21 @@ local function drawEffect(tree, x, y, w, h, row, hover, action)
 		DrawImage(nil, right - 64, y + 30, 62, 4)
 		SetDrawColor(charts.counts)
 		DrawImage(nil, right - 64, y + 30, m_floor(62 * m_min(1, bar)), 4)
+		if row.countsFrom then
+			SetDrawColor("^7")
+			DrawImage(nil, right - 64 + m_floor(62 * row.countsFrom), y + 28, 1, 8)
+		end
 	end
 	if row.meter then
-		local steps = row.maximum <= 10 and row.maximum or 1
+		local maximum = row.maximum or row.atMost
+		local steps = maximum <= 10 and maximum or 1
 		local size = m_floor(64 / steps)
 		for i = 1, steps do
 			local px = right - (steps - i + 1) * size
 			SetDrawColor(0.23, 0.25, 0.26)
 			DrawImage(nil, px, y + 30, size - 2, 4)
 			SetDrawColor(tint)
-			DrawImage(nil, px, y + 30, (size - 2) * m_min(1, m_max(0, row.amount * steps / row.maximum - i + 1)), 4)
+			DrawImage(nil, px, y + 30, (size - 2) * m_min(1, m_max(0, row.amount * steps / maximum - i + 1)), 4)
 		end
 	end
 end
@@ -213,7 +218,7 @@ function EffectList:Layout(width, height)
 			if row.column == 0 and group.size > 0 then y = y + group.rowHeight + gap end
 			if row.column == 0 then group.rowHeight = 0 end
 			row.x, row.width, row.y = cell * row.column, cell - 10, y
-			row.meter = row.amount and row.maximum and row.maximum > 0 and not row.percent
+			row.meter = row.amount and (row.maximum or row.atMost or 0) > 0 and not row.percent
 			local side = results(row)
 			local sideWidth = 96
 			for _, line in ipairs(side) do sideWidth = m_max(sideWidth, DrawStringWidth(14, "VAR", line)) end
@@ -224,7 +229,7 @@ function EffectList:Layout(width, height)
 				for _, line in ipairs(wrap(row.second, row.textWidth, "^xAAAFB3")) do table.insert(row.lines, line) end
 				if row.linkLine == 2 then row.linkFrom, row.linkTo = row.linkTo + 1, #row.lines end
 			end
-			local count = m_max(#row.lines + (row.killToggle and 1 or 0), #side + ((row.meter or row.share) and 0.4 or 0))
+			local count = m_max(#row.lines + (row.killToggle and 1 or 0), #side + ((row.meter or row.timeShare) and 0.4 or 0))
 			group.rowHeight = m_max(group.rowHeight, 70, m_floor(39 + count * lineHeight))
 			for before = index - row.column, index do self.list[before].height = group.rowHeight end
 			group.size, self.visible = group.size + 1, index

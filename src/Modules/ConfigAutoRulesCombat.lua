@@ -797,11 +797,12 @@ function Mechanics.ChargeGeneration(context)
 	end
 	-- "Gain up to your maximum number of" fills you up at once, like a gain that rolls it
 	for name, rate in pairs(filling) do fill[name] = (fill[name] or 0) + rate / math.max(rate, rates[name]) end
-	local blocks
+	-- The boss also hits you in the phases in which you can't hit it
+	local blocks, steady = nil, { }
 	if next(onBlock) then
 		blocks = policy.BlockRate(context, out)
 		for name, chance in pairs(onBlock) do
-			rates[name] = rates[name] + blocks * chance
+			rates[name], steady[name] = rates[name] + blocks * chance, blocks * chance
 			if blocks * chance > 0 then because(name, string.format("%.2f blocks/s with %.1f%% chance per block.", blocks, chance * 100), 0) end
 		end
 	end
@@ -841,7 +842,7 @@ function Mechanics.ChargeGeneration(context)
 			return order[a] < order[b]
 		end)
 	end
-	return rates, reasons, losses, lossesAtMaximum, bursts, blocks, onBlock, missing, fill, loseAll
+	return rates, reasons, losses, lossesAtMaximum, bursts, blocks, onBlock, missing, fill, loseAll, steady
 end
 
 function Mechanics.Detect(context)
@@ -881,7 +882,7 @@ function Mechanics.Detect(context)
 		assumption.calculation = calculation
 		emit(var, reason, review, countLabel(context, var, amount), amount, requires, assumption, nil, nil, about)
 	end
-	local chargeRates, chargeReasons, losses, lossesAtMaximum, chargeBursts, blocks, onBlock, chargeMissing, chargeFill, loseAll = Mechanics.ChargeGeneration(context)
+	local chargeRates, chargeReasons, losses, lossesAtMaximum, chargeBursts, blocks, onBlock, chargeMissing, chargeFill, loseAll, steadyRates = Mechanics.ChargeGeneration(context)
 	local rageHitAmount, rageCritAmount, rageHitInterval, corrosionChance = 0, 0, 0.5, 0
 	local rageReasons, rageMissing, rageLinked, rageOther, rageOtherEvents = { }, { }, { }, 0, 0
 	-- https://poedb.tw/us/Rage_Support
@@ -957,7 +958,7 @@ function Mechanics.Detect(context)
 		local consumes = losses[charge] and not discharge or bypassing
 		local retainedCap = lossesAtMaximum[charge] and math.max(minimum, cap - 1) or cap
 		local generated, generation = 0
-		if rate > 0 then generated, generation = policy.Charges(rate, duration, retainedCap - minimum, context.pace, loseAll[charge]) end
+		if rate > 0 then generated, generation = policy.Charges(rate, duration, retainedCap - minimum, context.pace, loseAll[charge], steadyRates[charge]) end
 		if generation and chargeFill[charge] then
 			-- One gain that fills you up counts for as long as the charges last
 			local full = 1 - math.exp(-rate * math.min(1, chargeFill[charge]) * duration)
@@ -1100,17 +1101,25 @@ function Mechanics.Detect(context)
 		local gainRate = math.min(rageHitRate + linkedRate, 1 / rageHitInterval)
 		local events = (ragePerHit > 0 and gainRate or linkedRate) + rageOtherEvents
 		-- With fewer gains you lose the Rage of one gain before the next one comes
-		local rare = (out.InherentRageLoss or 10) > 0 and rageRate > 0 and rageRegen == 0 and events * delay < 1
-		-- You lose Rage only after the delay without a gain: https://poedb.tw/us/Rage
+		-- You lose Rage only after the delay without a gain or a Hit on you: https://poedb.tw/us/Rage
+		local taken = facts.Incoming().rate
+		local rare = (out.InherentRageLoss or 10) > 0 and rageRate > 0 and rageRegen == 0 and (events + taken) * delay < 1
 		-- During a boss fight it rises to the maximum when you gain more than you lose.
-		local loss = rageRegen > 0 and 0 or (out.InherentRageLoss or 10) * math.exp(-gainRate * delay)
+		local loss = rageRegen > 0 and 0 or (out.InherentRageLoss or 10) * math.exp(-(gainRate + taken) * delay)
 		local full = not context.mapping and not rare and not spender and rageRate > loss
 		local amount = full and rageCap or math.min(rageCap, rageMinimum + rageRate * seconds)
 		if rare then amount = math.min(rageCap, rageMinimum + rageRate * (delay + rageRate / events / 2 / (out.InherentRageLoss or 10))) end
 		local fullAfter = full and math.ceil((rageCap - rageMinimum) / (rageRate - loss))
 		local kept = not rare and spender and policy.SpentRage(rageRate * context.pace.fighting, rageCap, rageMinimum, spender)
 		if kept then amount, full, fullAfter = context.mapping and math.min(amount, kept) or kept, false end
-		local buildUp = kept and string.format("about %.0f on average after what you spend", amount)
+		local attack, curve, rise = full and context.pace.tier and policy.BossTime(context.pace, env), nil
+		if attack then
+			rise = { gain = rageRate - loss, regen = rageRegen, drop = (out.InherentRageLoss or 10) * math.exp(-taken * delay), delay = delay, minimum = rageMinimum, cap = rageCap }
+			amount, curve = policy.RageFight(rise, attack / (context.pace.phases + 1), context.pace)
+			kept = amount
+		end
+		local buildUp = curve and string.format("about %.0f on average during this fight, full after about %gs", amount, fullAfter)
+			or kept and string.format("about %.0f on average after what you spend", amount)
 			or rare and string.format("about %.0f on average, because you lose it between two gains", amount) or full and string.format("full after about %gs", fullAfter)
 			or string.format("counted for %gs", seconds)
 		stacks("multiplierRage", amount,
@@ -1119,7 +1128,7 @@ function Mechanics.Detect(context)
 					rageMinimum, rageCap, rageHitInterval), false, nil, {
 				seconds = seconds, rate = rageRate, minimum = rageMinimum, interval = rageHitInterval,
 				hits = rageHitRate, perHit = ragePerHit, regen = rageRegen, spending = spender and not kept or nil, frequent = not rare,
-				fullAfter = fullAfter, average = kept or nil,
+				fullAfter = fullAfter, average = kept or nil, curve = curve, rise = rise,
 				unit = "Rage", retained = kept and math.floor(kept) or nil,
 			}, { on = string.format("you keep about %d", math.floor(amount + 1e-8)), data = { rate = rageRate, unit = "Rage", limit = rageCap } })
 	end

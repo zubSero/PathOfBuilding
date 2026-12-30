@@ -586,7 +586,7 @@ function Advanced.Detect(context)
 			local assumption, about = kept(interval > 0 and 1 / interval or 0, out.Duration or 0, "you keep using " .. source.activeEffect.grantedEffect.name, nil,
 				interval > 0 and math.min(1, (out.Duration or 0) / interval) or nil)
 			assumption.area = true
-			return source.activeEffect.grantedEffect.name, assumption, about
+			return source.activeEffect.grantedEffect.name, assumption, about, interval > 0 and 1 / interval or 0
 		end
 	end
 	for _, rule in ipairs(Advanced.ailments) do
@@ -608,8 +608,8 @@ function Advanced.Detect(context)
 				if usesEstimate then assumption, about = kept(frequency, output[ailment .. "Duration"] or 0, "your hits keep it up", nil,
 					policy.EveryHit(chance, rate, output[ailment .. "Duration"] or 0), "your hits apply it often enough") end
 				local reason = guaranteed > 0 and ("Your build applies " .. ailment .. " of at least " .. guaranteed .. "% to the enemy.") or ""
-				local travelName
-				if not usesEstimate then travelName, assumption, about = travelSource(ailment, guaranteed) end
+				local travelName, travelRate
+				if not usesEstimate then travelName, assumption, about, travelRate = travelSource(ailment, guaranteed) end
 				if travelName then
 					reason = reason .. " It comes from " .. travelName .. ", which you use again before its area is gone."
 				end
@@ -647,6 +647,11 @@ function Advanced.Detect(context)
 					local assumption = policy.Rate(context.settings, frequency, math.min(seconds, 4))
 					emit(rule.recent, reason .. "\nNeeds an application within 4s.", not assumption.automatic,
 						"Recently applied " .. ailment .. " with your main skill", nil, nil, assumption)
+				elseif rule.recent and travelName then
+					local assumption = policy.Rate(context.settings, travelRate, math.min(seconds, 4))
+					emit(rule.recent, reason .. "\nNeeds an application within 4s.", not assumption.automatic,
+						"Recently applied " .. ailment .. " with " .. travelName, nil, nil, assumption, nil, nil,
+						assumption.automatic and { on = "you keep using " .. travelName } or nil)
 				end
 			end
 		end

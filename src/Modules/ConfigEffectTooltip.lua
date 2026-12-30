@@ -252,7 +252,11 @@ local function basis(row)
 	if about.onMore then return about.onMore end
 	if about.share and about.share < 99.5 then return fmt("It is active about %.0f%% of the time.", about.share) end
 	if row.var == "multiplierRage" and calc and calc.rate and calc.rate > 0 then return fmt("You gain about %s Rage per second.", times(calc.rate)) end
+	if calc and calc.average and calc.rate and calc.rate > 0 then
+		return calc.rate >= 1 and fmt("You gain about %s per second.", times(calc.rate)) or fmt("You gain one about every %ss.", times(1 / calc.rate))
+	end
 	if calc and calc.average then return fmt("You keep about %.1f on average.", calc.average) end
+	if row.events and not row.amountVar and row.events.expected >= 5 then return "It is active almost all the time." end
 	if row.events then return fmt("This happens about %s.", often(row.events)) end
 	return ""
 end
@@ -395,7 +399,12 @@ local function sentences(row, omitted)
 	end
 	local why = (row.configured and "Turned on, but " or "Off because ") .. omitted .. (omitted:match("%?$") and "" or ".")
 	if row.options and first then return why, named(first) .. " gives one random " .. row.title:gsub("^Random ", "") .. ".", 2 end
-	if first then return why, relation(row, first, true) .. "." .. more, 2 end
+	if first then
+		local how = relation(row, first, true)
+		-- The first sentence already named it
+		if how:find("can cause it$") and omitted:find(first.name, 1, true) then return why, "" end
+		return why, how .. "." .. more, 2
+	end
 	return why, row.manualValue and "It was on before Auto-configure." or row.omission or ""
 end
 
@@ -447,6 +456,13 @@ function M.Describe(row, set, summary)
 	row.assumed = info and info.assumed and info.status == "Estimated" and row.configured and not row.atMinimum
 	row.estimated = info and not row.assumed and info.status == "Estimated" and row.configured and not row.atMinimum
 	row.about = aboutOf(row)
+	local most = row.about.data and row.about.data.limit
+	if most and not row.maximum and row.amount and not row.percent and row.amount <= most and tonumber(row.value) then
+		row.atMost, row.value = most, row.value .. " / " .. number(most)
+	end
+	-- Another setting can also turn an effect on, such as You've Killed Recently
+	local from = set.autoSettings and set.autoSettings.effectUptime
+	row.countsFrom = from and row.about.share and not row.edited and (row.active or false) == (row.about.share >= from) and from / 100 or nil
 	nameSource(row)
 	local first = row.sources[1]
 	if first and first.condition == "KilledRecently" then
@@ -471,6 +487,7 @@ function M.Describe(row, set, summary)
 	row.second = row.second:gsub("^%l", string.upper):gsub("^(%^x%x%x%x%x%x%x)(%l)", function(colour, letter) return colour .. letter:upper() end)
 	-- Settings that are true part of the time add up, so always say how much
 	local share = row.about.share and row.about.share < 99.5 and fmt("%.0f%%", row.about.share)
+	row.timeShare = share and not (row.amountVar and not row.percent) and row.about.share / 100 or nil
 	row.share = share and not (row.first .. row.second):find(share, 1, true) and "About " .. share .. " of the time" or nil
 	if row.second == row.omission then row.omission = nil end
 	-- The same reason for a list that already says what is off
@@ -586,6 +603,7 @@ local function explainResult(row, line)
 		end
 	end
 	if row.unmeasured then line(row.unmeasured) end
+	if row.active and not row.edited and not row.manual and row.gain and row.gain:match("^%-") then line("This lowers your result, but it happens in your fights.") end
 	if row.kept then
 		line(fmt("Without the setting your build still keeps %s%s.", number(row.kept), row.percent and "%" or ""), muted)
 	elseif row.anyway then
@@ -599,7 +617,9 @@ local function explainResult(row, line)
 	elseif row.active and (row.manual or row.edited) and row.amountVar and not row.requested then
 		line(row.percent and "PoB uses the configured default effect." or "With no amount entered, PoB uses the maximum.")
 	end
-	for text in (row.omission or row.active and row.other and row.reason or ""):gmatch("[^\n]+") do
+	-- The charts and the sources already show the rest of the reason
+	local shown = row.about.on or row.events
+	for text in (row.omission or row.active and row.other and not shown and row.reason or ""):gmatch("[^\n]+") do
 		line(plainText.Plain((text:gsub("Combat assumption: ", ""))), not row.active and row.configured and amber or nil)
 	end
 end

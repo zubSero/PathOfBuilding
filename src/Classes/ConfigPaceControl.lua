@@ -28,11 +28,12 @@ local function count(value)
 	return formatNumSep(fmt(value < 100 and value % 1 ~= 0 and "%.1f" or "%.0f", value))
 end
 
--- `pace` and `charges` come from the setup summary of the scan.
-function PaceControl:ConfigPaceControl(anchor, rect, pace, charges, target)
+-- `pace` and `charges` come from the setup summary of the scan. `during` has charts of what
+-- comes and goes in a boss fight, on the same time scale as its life.
+function PaceControl:ConfigPaceControl(anchor, rect, pace, charges, target, during)
 	self:Control(anchor, rect)
 	self:TooltipHost()
-	self.pace, self.charges, self.target = pace, charges, target
+	self.pace, self.charges, self.target, self.during = pace, charges, target, during
 	return self
 end
 
@@ -68,6 +69,47 @@ function PaceControl:DrawCycle(x, y, w)
 		"From your last attack on one pack to the first on the next.")
 	text(x, barY + 30, 14, muted .. "0s")
 	text(x + w, barY + 30, 14, muted .. seconds(total), "RIGHT_X")
+end
+
+-- The life of the boss over time. It stays level in the phases in which you can't hit it.
+function PaceControl:DrawBossFight(x, y, w)
+	local pace = self.pace
+	local parts = pace.phases + 1
+	local attack, total = pace.bossTime / parts, pace.bossTime + pace.phases * pace.phaseTime
+	text(x, y, 16, title .. "Life of the boss")
+	local top, h = y + 26, 60
+	local function legend(right, colour, label)
+		local size = DrawStringWidth(14, "VAR", label)
+		text(right - size, y, 14, "^7" .. label)
+		box(colour, right - size - 15, y + 3, 10, 10)
+		return right - size - 32
+	end
+	local next = pace.phases > 0 and legend(x + w, idleColour, "You can't hit it") or x + w
+	legend(next, fightColour, "Attacking")
+	local function at(time) return m_floor(x + w * time / total) end
+	local function level(life) return top + h * (1 - life) end
+	for part = 1, parts do
+		local start = (part - 1) * (attack + pace.phaseTime)
+		local from, to = 1 - (part - 1) / parts, 1 - part / parts
+		local x1, x2 = at(start), m_max(at(start) + 1, at(start + attack))
+		SetDrawColor(fightColour)
+		DrawImageQuad(nil, x1, level(from), x2, level(to), x2, top + h, x1, top + h)
+		self:Zone(x1, top, m_max(6, x2 - x1), h, "Attacking: " .. seconds(attack), fmt("From %.0f%% to %.0f%% of its life.", from * 100, to * 100),
+			fmt("%s life, and you deal %s damage per second.", count(pace.life), count(pace.dps)))
+		if part < parts then
+			local x3 = at(start + attack + pace.phaseTime)
+			box(idleColour, x2 + 1, level(to), x3 - x2 - 2, h * to)
+			local label = seconds(pace.phaseTime)
+			if DrawStringWidth(14, "VAR", label) + 8 < x3 - x2 then
+				text((x2 + x3) / 2, level(to) - 16, 14, fmt("^7%.0f%%", to * 100), "CENTER_X")
+			end
+			self:Zone(x2 + 1, top, x3 - x2 - 2, h, "You can't hit it: " .. seconds(pace.phaseTime),
+				"The boss leaves or can't be damaged. Charges and buffs can run out here.", "PoB assumes the number and length of these pauses.")
+		end
+	end
+	box(charts.grid, x, top + h, w, 1)
+	text(x, top + h + 4, 14, muted .. "0s")
+	text(x + w, top + h + 4, 14, muted .. seconds(total), "RIGHT_X")
 end
 
 -- Horizontal bars on one scale, with the value that counts highlighted.
@@ -126,9 +168,11 @@ end
 
 -- Share of the fight spent at each number of charges.
 function PaceControl:DrawCharges(x, y, w, h)
-	text(x, y, 16, title .. "Charges you have" .. muted .. (self.pace.tier and "  (taller = more of the time you attack)" or "  (taller = more of the time)"))
+	local columns = false
+	for _, charge in ipairs(self.charges) do columns = columns or charge.calculation.shares end
+	text(x, y, 16, title .. "Charges you have" .. muted .. (not columns and "" or self.pace.tier and "  (taller = more of the time you attack)" or "  (taller = more of the time)"))
 	if #self.charges == 0 then
-		text(x, y + 28, 14, muted .. "No charges depend on this estimate.")
+		text(x, y + 28, 14, muted .. "Your build gains no Charges here.")
 		return
 	end
 	local slot = m_floor(w / #self.charges)
@@ -139,11 +183,13 @@ function PaceControl:DrawCharges(x, y, w, h)
 		-- Three kinds of charges leave room for one short title each
 		text(sx, y + 20, 14, fmt("^7%s: %d", charge.name, calc.retained))
 		text(sx, y + 36, 14, fmt("%saverage %.1f", muted, calc.average))
-		charts.Columns(calc, 1, sx, top, slot - 14, bottom - top + 18, function(zx, zy, zw, zh, amount, share)
+		if not calc.shares then
+			charts.Meter(calc.retained, charge.maximum, sx, top, slot - 14)
+		else charts.Columns(calc, 1, sx, top, slot - 14, bottom - top + 18, function(zx, zy, zw, zh, amount, share)
 			self:Zone(zx, zy, zw, zh, fmt("%d %s: %.0f%% of the time", amount, charge.name, share * 100),
 				fmt("%s Charges last %gs.", calc.rate > 1 and fmt("%.1f gains per second.", calc.rate) or fmt("One gain every %s.", seconds(1 / calc.rate)), calc.duration),
 				fmt("You have a different number at each moment. PoB needs one, so it uses the average: %d.", calc.retained))
-		end)
+		end) end
 	end
 end
 
@@ -210,6 +256,11 @@ function PaceControl:Draw(viewPort)
 		local parts = pace.bossTime and fmt("%s of attacking", seconds(pace.bossTime)) .. (pace.phases > 0 and fmt(" and %d phases of %ds.", pace.phases, pace.phaseTime) or ".") or "This setup deals no damage."
 		text(x, y + 28, 14, muted .. parts)
 		y = y + 58
+		if pace.bossTime then
+			self:DrawBossFight(x, y, w)
+			charts.Draw(self.during, x, y + 116, w)
+			y = y + 128 + charts.Height(self.during)
+		end
 	end
 	if pace.killTime or #self.charges > 0 then
 		self:DrawCharges(x, y, half, 152)
