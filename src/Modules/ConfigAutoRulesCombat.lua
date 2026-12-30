@@ -1174,7 +1174,7 @@ function Mechanics.Detect(context)
 		end
 		if main.skillFlags.attack and corrosionChance > 0 then
 			local rate = hits * math.min(100, corrosionChance) / 100
-			local sustained = policy.Rate(context.settings, rate, math.min(seconds, 4)).automatic
+			local sustained = policy.Rate(context.settings, rate, math.min(seconds, 4)).uptime >= 0.95
 			stacks("multiplierCorrosionStackCount", rate * math.min(seconds, sustained and seconds or 4),
 				"Corrosion on hit: " .. corrosionChance .. "% chance.", not sustained, nil, nil,
 				not sustained and { off = "you don't apply it often enough", share = 100 * policy.Share(rate, 4) } or nil)
@@ -1371,46 +1371,37 @@ function Timeline.Detect(context)
 	local kills = policy.KillRate(context, "player")
 	if not model.OwnDamage(main) or kills <= 0 then return end
 	local reason = "Regular kills: " .. kills .. " kill/s with " .. name .. "."
-	local function killEvent(var, detail, rare, window)
-		local assumption = policy.Rate(context.settings, kills, math.min(seconds, window or 4))
-		emit(var, reason .. "\n" .. detail, rare or not assumption.automatic, StripEscapes(context.options[var].label), nil, nil, assumption, nil, nil,
-			rare and { off = "you don't apply it often enough" } or nil)
+	-- `chance`: how likely a monster has the effect when it dies. One of the pack is enough.
+	local function killEvent(var, detail, chance, window)
+		window = window or 4
+		local share = policy.KillShare(context.pace, window) or policy.Share(kills, window)
+		local assumption = policy.Rate(context.settings, kills * chance, window, share * (1 - (1 - chance) ^ math.max(1, context.pace.packSize or 1)))
+		emit(var, reason .. "\n" .. detail, not assumption.automatic, StripEscapes(context.options[var].label), nil, nil, assumption)
 	end
-	killEvent("conditionKilledLast3Seconds", "Uses this setting's three-second window.", false, 3)
+	killEvent("conditionKilledLast3Seconds", "Uses this setting's three-second window.", 1, 3)
 	local ownHit = context.selfHit and enabled
 	local hits = ownHit and policy.HitRate(context, out) or 0
-	local function applying(name) return model.AilmentRate(env, out, hits, name) end
-	local poison = applying("Poison")
-	if poison > 0 then
-		killEvent("conditionKilledPoisonedLast2Seconds", "Your hits Poison enemies before they die.",
-			not policy.Refresh(context.settings, poison, out.PoisonDuration or 0, seconds).automatic, 2)
+	-- One of the hits that a monster takes has to apply it
+	local function carries(name)
+		local rate = model.AilmentRate(env, out, hits, name)
+		if rate <= 0 then return 0 end
+		local _, taken = policy.MonsterShare(context.pace, rate, hits)
+		return 1 - (1 - math.min(1, rate / hits)) ^ (taken or 1)
 	end
-	local dotReview, hasDot = true, false
-	if (out.TotalDot or 0) > 0 and not main.skillFlags.hit then hasDot, dotReview = true, false end
-	for _, ailment in ipairs({ "Poison", "Ignite", "Bleed" }) do
-		local rate = applying(ailment)
-		if rate > 0 then
-			hasDot = true
-			if policy.Refresh(context.settings, rate, out[ailment .. "Duration"] or 0, seconds).automatic then dotReview = false end
-		end
-	end
-	if hasDot then
-		killEvent("conditionKilledAffectedByDoT", "Your damage over time affects enemies before they die.", dotReview)
-	end
-	local freeze = applying("Freeze")
-	if freeze > 0 then
-		killEvent("conditionShatteredEnemyRecently", "Your hits Freeze enemies before they die.",
-			not policy.Rate(context.settings, freeze, math.min(seconds, 4)).automatic)
-	end
-	local shock = applying("Shock")
+	local poison = carries("Poison")
+	if poison > 0 then killEvent("conditionKilledPoisonedLast2Seconds", "Your hits Poison enemies before they die.", poison, 2) end
+	local dot = (out.TotalDot or 0) > 0 and not main.skillFlags.hit and 1 or math.max(poison, carries("Ignite"), carries("Bleed"))
+	if dot > 0 then killEvent("conditionKilledAffectedByDoT", "Your damage over time affects enemies before they die.", dot) end
+	local freeze = carries("Freeze")
+	if freeze > 0 then killEvent("conditionShatteredEnemyRecently", "Your hits Freeze enemies before they die.", freeze) end
+	local shock = carries("Shock")
 	if shock > 0 then
 		local window = math.min(seconds, 4)
-		local expected = math.min(kills, shock) * window
-		local review = expected < 1 or not policy.Refresh(context.settings, shock, out.ShockDuration or 0, seconds).automatic
-		local about = review and { off = "you don't Shock often enough", share = expected < 1 and 100 * expected or nil }
+		local expected = kills * shock * window
+		local review = expected < 1
+		local about = review and { off = "you don't Shock often enough", share = 100 * expected }
 			or { on = string.format("you kill about %.0f in 4s", expected) }
-		-- Each new enemy is Shocked once before it dies
-		local assumption = policy.Scenario("You kill Shocked enemies at the lower of your Shock and kill rates.")
+		local assumption = policy.Scenario("Your hits Shock enemies before they die.")
 		for _, var in ipairs({ "multiplierShockedEnemyKilledRecently", "multiplierShockedNonShockedEnemyRecently" }) do
 			value(var, math.max(1, expected),
 				reason .. "\nYour hits Shock; counts enemies, not hits.", review, assumption, copyTable(about))
@@ -1882,7 +1873,8 @@ for _, var in ipairs({ "conditionStunnedEnemyRecently", "conditionHitsAlwaysStun
 		if not applied then return end
 		local window = math.min(facts.seconds, 4)
 		local rate = applied.conditional and math.min(applied.rate, 1 / window) or applied.rate
-		local assumption = policy.Rate(facts.context.settings, rate, window)
+		-- Only enemies on full Life: each new monster is one
+		local assumption = policy.Rate(facts.context.settings, rate, window, applied.conditional and rate > 0 and policy.KillShare(facts.context.pace, window) or nil)
 		if applied.conditional and not facts.context.mapping then
 			return { off = "it only works on enemies on full Life", reason = applied.reason }
 		end
@@ -2125,7 +2117,7 @@ define(History, "conditionEnemyTaunted", "boolean", "assisted", function(facts)
 	-- A Taunt lasts 3 seconds. Some bosses can't be Taunted, or only once every 8 seconds.
 	-- https://poedb.tw/us/Taunt
 	local use = source and source.warcry and policy.Warcry(source.warcry, 1, 3)
-	if use and not facts.context.mapping then
+	if source and not facts.context.mapping then
 		return { off = "some bosses can't be Taunted, or only every 8s", reason = source.reason }
 	elseif use then
 		return { reason = source.reason, known = use.automatic, assumption = use, about = warcryAbout(use) }
@@ -2461,7 +2453,8 @@ for _, entry in ipairs({ { "multiplierChilledByYouSeconds", "Chill", "conditionE
 				* enemy:More(nil, "SelfChillDuration", "SelfAilmentDuration", "SelfElementalAilmentDuration")
 			duration = data.nonDamagingAilment.Chill.duration * math.max(0, (1 + inc / 100) * more)
 		end
-		if duration > 0 and policy.Refresh(facts.context.settings, application.rate, duration, facts.seconds).automatic then
+		if duration > 0 and policy.Refresh(facts.context.settings, application.rate, duration, facts.seconds).uptime >= 0.95 then
+			-- One unbroken stretch, so it may hardly ever run out
 			return {
 				known = true, elapsed = math.min(facts.seconds, enemyTime(facts.context) / 2), duration = duration, upkeep = true, requires = { parent },
 				reason = application.reason

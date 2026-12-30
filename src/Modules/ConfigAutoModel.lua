@@ -27,7 +27,7 @@ end
 
 -- Rule and explanation text, keyed by the setting or rule group it belongs to.
 local prose = {
-	eventRate = "About %.1f times in %.1fs; needs %g.",
+	eventRate = "About %.1f times in %.1fs. Active about %.0f%% of the time.",
 	chargeAverage = "You gain a charge about every %.1fs and each lasts %gs, so you have about %.1f on average.",
 	incomingChance = "Chance %.1f%%; needs %g%% and %g incoming hits.",
 	incomingScenario = "PoB assumes the enemy (%s) hits you %g times per second%s.",
@@ -84,8 +84,8 @@ local prose = {
 	blockRecently = "PoB needs at least %g%% %s block and about %g blocks in %g seconds. Average fights use %g%% attacks.",
 	suppressedRecently = "PoB needs at least %g%% spell suppression and about %g suppressed hits. Average fights use %g%% spells.",
 	charges = "How many charges do you keep?",
-	recentEvents = "PoB counts this when it happens at least %g times in 4 seconds.",
-	effectRefresh = " PoB counts it when you apply it at least %g times while one lasts.",
+	recentEvents = "PoB counts this when it is true at least %g%% of the time.",
+	effectRefresh = " PoB counts it when it is active at least %g%% of the time.",
 }
 
 -- User preferences for the scanner, kept separate from build calculations.
@@ -96,12 +96,10 @@ Preferences.fields = {
 		help = "Block chance you need before PoB assumes that you block." },
 	{ key = "suppressionThreshold", label = "Recent suppression: turn on at", unit = "%", default = 50, min = 0, max = 100,
 		help = "Suppression chance you need before PoB assumes that you suppress." },
-	{ key = "expectedEventThreshold", label = "Recent events: number needed", unit = "events", default = 3, min = 1, max = 20,
-		help = "How often something must happen in 4 seconds before PoB counts it." },
 	{ key = "incomingEventThreshold", label = "Recent block/suppress: events needed", unit = "events", default = 1, min = 0, max = 20,
 		help = "Blocks or suppressed hits PoB must also expect in that time." },
-	{ key = "effectRefreshThreshold", label = "Temporary effects: applications needed", unit = "events", default = 3, min = 1, max = 20,
-		help = "How often you must apply an effect while one lasts." },
+	{ key = "effectUptime", label = "Effects and recent events: turn on at", unit = "%", default = 50, min = 1, max = 100,
+		help = "How much of the time it must be active before PoB counts it. \"Recently\" lasts 4 seconds." },
 	{ key = "mappingHitRate", group = "pace", label = "Enemy hits at you in a pack", unit = "/ second", default = 10, min = 0, max = 100,
 		help = "Attacks and spells from whole packs." },
 	{ key = "mappingPackSize", group = "pace", label = "Monsters in a pack", unit = "monsters", default = 12, min = 0, max = 100,
@@ -200,14 +198,13 @@ function Preferences.SaveNode(values)
 	for key, value in pairs(saved) do node.attrib[key] = tostring(value) end
 	return node
 end
-Preferences.normalRefresh = 3
 Preferences.presets = {
-	{ label = "Careful", values = { blockThreshold = 75, suppressionThreshold = 75, expectedEventThreshold = 5, incomingEventThreshold = 2,
-		effectRefreshThreshold = 5 } },
-	{ label = "Normal", values = { blockThreshold = 50, suppressionThreshold = 50, expectedEventThreshold = 3, incomingEventThreshold = 1,
-		effectRefreshThreshold = Preferences.normalRefresh } },
-	{ label = "Optimistic", values = { blockThreshold = 25, suppressionThreshold = 25, expectedEventThreshold = 1, incomingEventThreshold = 0,
-		effectRefreshThreshold = 1 } },
+	{ label = "Careful", values = { blockThreshold = 75, suppressionThreshold = 75, incomingEventThreshold = 2,
+		effectUptime = 80 } },
+	{ label = "Normal", values = { blockThreshold = 50, suppressionThreshold = 50, incomingEventThreshold = 1,
+		effectUptime = 50 } },
+	{ label = "Optimistic", values = { blockThreshold = 25, suppressionThreshold = 25, incomingEventThreshold = 0,
+		effectUptime = 25 } },
 }
 
 -- Combat modelling policy: source evidence and expected combat events are
@@ -359,15 +356,22 @@ function Policy.MainKillActor(env)
 	if (output.TotalDPS or 0) + (output.TotalDotDPS or output.TotalDot or 0) > 0 then return actor end
 end
 
-function Policy.Rate(settings, rate, window, threshold)
+-- PoB can only turn something on or off, so it counts when it is active for enough of the time.
+function Policy.Enough(settings, share) return share * 100 >= settings.effectUptime - 1e-6 end
+
+-- "Recently" is an effect of 4 seconds that every new event renews. `known` is the share
+-- of the time when the events do not come at random moments.
+function Policy.Rate(settings, rate, window, known)
 	window = window or Policy.recentWindow
-	threshold = threshold or settings.expectedEventThreshold
-	local expected = m_max(0, rate or 0) * window
+	local expected, uptime = m_max(0, rate or 0) * window, known or Policy.Share(rate, window)
 	return {
-		rule = "event-rate", window = window, expected = expected, threshold = threshold,
-		automatic = expected >= threshold,
-		description = string.format(prose.eventRate, expected, window, threshold),
+		rule = "event-rate", window = window, expected = expected, uptime = uptime, automatic = Policy.Enough(settings, uptime),
+		description = string.format(prose.eventRate, expected, window, uptime * 100),
 	}
+end
+-- Kills come a whole pack at a time, with the trip to the next pack in between
+function Policy.KillShare(pace, window)
+	return pace.killTime and m_min(1, (pace.killTime + window) / (pace.killTime + pace.travel)) or nil
 end
 
 -- Gaining a charge refreshes every charge of that type, so a stack is lost only
@@ -546,19 +550,22 @@ function Policy.Share(rate, duration, once)
 	return 1 - math.exp(-rate * duration)
 end
 
-function Policy.Refresh(settings, rate, duration, seconds)
-	local result = Policy.Rate(settings, rate, m_min(duration or 0, seconds or math.huge), settings.effectRefreshThreshold)
+-- The same for an effect with its own duration, such as Blind. `known` is for a cooldown
+-- or a 100% chance on every hit.
+function Policy.Refresh(settings, rate, duration, seconds, known)
+	local result = Policy.Rate(settings, rate, m_min(duration or 0, seconds or math.huge), known or Policy.Share(rate, duration))
 	result.effectRefresh = true
 	return result
 end
 
--- An effect that is up at least 80% of the time also counts, unless you asked for a
--- careful estimate. With a 100% chance every hit renews it, so luck plays no part.
-function Policy.Kept(settings, rate, duration, seconds, certain)
-	local result = Policy.Refresh(settings, rate, duration, seconds)
-	result.uptime = certain and m_min(1, rate * duration) or Policy.Share(rate, duration)
-	result.automatic = result.automatic or result.uptime >= 0.8 and settings.effectRefreshThreshold <= Preferences.normalRefresh
-	return result
+-- The share when every hit applies the effect: known when `chance` is 100%, otherwise nil.
+function Policy.EveryHit(chance, rate, duration)
+	return chance > 99.999 and m_min(1, rate * duration) or nil
+end
+
+-- "Keep" is only true for an effect that is almost always active
+function Policy.Wording(share, keep, often)
+	return share >= 0.95 and keep or often
 end
 
 function Policy.Chance(settings, chance, threshold, incoming, window, eventRate)
@@ -1662,7 +1669,7 @@ local function describe(info, option, settings)
 	elseif has(var,"BeenHit") or has(var,"Taken") or has(var,"StunnedRecently") or has(var,"Suppressed") or var == "BlockedPast10Sec" then
 		return "From your defences and how often enemies hit you."
 	elseif has(var,"Recently") or has(var,"Past") or has(var,"Last") then
-		return string.format(prose.recentEvents, settings.expectedEventThreshold)
+		return string.format(prose.recentEvents, settings.effectUptime)
 	elseif has(var,"Intensity") or has(var,"ResonanceCount") then
 		return "The average while you keep using your main skill."
 	elseif has(var,"Stacks") or has(var,"Stages") or has(var,"multiplier") or option
@@ -1686,7 +1693,7 @@ local refreshVars = {
 local function explain(info, option, settings)
 	local text = describe(info, option, settings)
 	if refreshVars[info.var] then
-		text = text .. string.format(prose.effectRefresh, settings.effectRefreshThreshold)
+		text = text .. string.format(prose.effectRefresh, settings.effectUptime)
 	end
 	if info.var == "conditionHitRecently" or info.var == "conditionCritRecently" or info.var == "conditionHitSpellRecently"
 		or info.var == "multiplierSkillUsedRecently" or info.var == "multiplierChannelling" or info.var == "multiplierLifeSpentRecently"
@@ -1740,7 +1747,7 @@ function Text.MeasuredReason(entry)
 		local text = ""
 		if assumption.stunChance then text = string.format("\nEach hit has a %g%% chance to Stun.", assumption.stunChance) end
 		text = text .. string.format("\nAbout %.1f times in %g seconds.", assumption.expected, assumption.window)
-		if not assumption.automatic and assumption.threshold then text = text .. string.format(" PoB needs %g to assume it happens.", assumption.threshold) end
+		if assumption.uptime then text = text .. string.format(" Active about %.0f%% of the time.", assumption.uptime * 100) end
 		return text
 	elseif assumption.spending then
 		local spending = assumption.spending

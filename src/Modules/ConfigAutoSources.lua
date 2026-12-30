@@ -420,7 +420,7 @@ end
 
 -- Counters that describe the effect itself instead of what it does.
 local function counters(row)
-	local kind = row.var:match("^use(%a+)Charges$")
+	local kind = row.var:match("^use(%a+)Charges$") or row.var:match("^minionsUse(%a+)Charges$")
 	if kind then
 		return { [kind .. "Charges"] = true, ["Removable" .. kind .. "Charges"] = true, TotalCharges = true, RemovableTotalCharges = true }
 	end
@@ -448,9 +448,13 @@ local function sameResults(before, after, ignored)
 	return true
 end
 
+local function amountOf(row, env, name)
+	local actor = env[row.actor == "minion" and "minion" or "player"]
+	return actor and actor.output[name]
+end
 local function isActive(row, env)
 	if row.other then return false end
-	if row.stat then return (env.player.output[row.stat] or 0) > 0 end
+	if row.stat then return (amountOf(row, env, row.stat) or 0) > 0 end
 	if row.multiplier then return env.player.modDB:Sum("BASE", nil, row.multiplier) > 0 end
 	-- Without a known state, assume the effect does not depend on the setting.
 	if not row.flag or not env[row.actor] then return true end
@@ -523,7 +527,7 @@ local function namesOf(row)
 	if row.percent then names["Multiplier:" .. row.name .. "Effect"] = true end
 	if row.exposure then names[row.name:gsub(" ", "")] = true end
 	-- What the build always keeps
-	local kind = row.var:match("^use(%a+)Charges$")
+	local kind = row.var:match("^use(%a+)Charges$") or row.var:match("^minionsUse(%a+)Charges$")
 	if kind then
 		names[kind .. "ChargesMin"], names[row.stat .. "Min"], names["HaveMaximum" .. kind .. "Charges"] = true, true, true
 		names["Minimum" .. kind .. "ChargesIsMaximum" .. kind .. "Charges"] = true
@@ -627,8 +631,9 @@ function M.Impact(config, row, group)
 		if not off and not own and isActive(row, env) then
 			-- The build can keep a smaller number by itself, such as its minimum charges
 			local name = row.stat or row.percent and "Current" .. row.name
-			local amount = name and env.player.output[name]
-			kept = amount and amount < (calcBase[name] or 0) and amount or nil
+			local amount = name and amountOf(row, env, name)
+			local before = row.actor == "minion" and calcBase.Minion or calcBase
+			kept = amount and amount < (before[name] or 0) and amount or nil
 			own, env = true, without(calcs, row, measure)
 		end
 		if not off and isActive(row, env) then return end
@@ -977,6 +982,15 @@ function M.Collect(config, edited)
 		local count, resolved = model.Policy.EffectiveCharges(env, kind)
 		count = count or 0
 		effect("use" .. kind .. "Charges", resolved .. " Charges", count > 0, count, out[resolved .. "ChargesMax"], "override" .. kind .. "Charges").stat = resolved .. "Charges"
+	end
+	for _, kind in ipairs({ "Siphoning", "Challenger", "Blitz" }) do
+		local stat = kind .. "Charges"
+		effect("use" .. stat, kind .. " Charges", (out[stat] or 0) > 0, out[stat] or 0, out[stat .. "Max"], "override" .. stat).stat = stat
+	end
+	for _, kind in ipairs(env.minion and model.Policy.chargeTypes or { }) do
+		local stat, minion = kind .. "Charges", env.minion.output
+		local row = effect("minionsUse" .. stat, "Minion " .. kind .. " Charges", (minion[stat] or 0) > 0, minion[stat] or 0, minion[stat .. "Max"], "minionsOverride" .. stat)
+		row.stat, row.actor = stat, "minion"
 	end
 	effect("multiplierRage", "Rage", (out.Rage or 0) > 0, out.Rage or 0, out.MaximumRage, "multiplierRage").stat = "Rage"
 	effect("buffFortification", "Fortification", db:GetCondition("Fortified"), out.FortificationStacks or 0,

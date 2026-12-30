@@ -45,7 +45,7 @@ end
 local function rate(names, event, window, method, extra)
 	window = window or policy.recentWindow
 	rule(names, function(values)
-		return event .. ". Automatic when expected events in " .. window .. "s is at least " .. values.expectedEventThreshold .. "."
+		return event .. ". Automatic from " .. values.effectUptime .. "% of the time, with a window of " .. window .. "s."
 	end, "Confirm the event below that threshold." .. (extra or ""), method)
 end
 local function resolve(text, values) return type(text) == "function" and text(values) or text end
@@ -217,7 +217,7 @@ for _, ailment in ipairs({ { "Chill", "Chilled", "conditionEnemyChilledEffect" }
 	{ "Scorch", "Scorched", "conditionScorchedEffect" }, { "Brittle", "Brittle", "conditionBrittleEffect" },
 	{ "Sap", "Sapped", "conditionSapEffect" } }) do
 	local base = "A " .. ailment[1] .. " source or applying hit."
-	rule("conditionEnemy" .. ailment[2], function(values) return base .. " Automatic at " .. values.effectRefreshThreshold .. " applications." end,
+	rule("conditionEnemy" .. ailment[2], function(values) return base .. " Automatic from " .. values.effectUptime .. "% of the time." end,
 		"Confirm low or crit-only rates.")
 	rule(ailment[3], base .. " Uses the stronger effect.", "Confirm crit-only effects.")
 	if ailment[1] == "Chill" or ailment[1] == "Shock" then rate("condition" .. ailment[2] .. "EnemyRecently", base .. " Main-skill hits only") end
@@ -237,8 +237,8 @@ local function ruleText(var, settings)
 	local entry = catalogue[var]
 	if not (entry and entry.condition) then return end
 	local values = settings and preferences.Normalize(settings) or preferences.Get(main)
-	local key = t_concat({ values.expectedEventThreshold, values.blockThreshold, values.suppressionThreshold, values.incomingEventThreshold,
-		values.effectRefreshThreshold }, ":")
+	local key = t_concat({ values.blockThreshold, values.suppressionThreshold, values.incomingEventThreshold,
+		values.effectUptime }, ":")
 	resolved[key] = resolved[key] or { }
 	if not resolved[key][var] then resolved[key][var] = { condition = resolve(entry.condition, values), confirmation = resolve(entry.confirmation, values) } end
 	return resolved[key][var]

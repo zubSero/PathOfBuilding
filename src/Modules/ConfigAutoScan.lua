@@ -644,25 +644,30 @@ local function proposeEntry(ctx, spec)
 		and (var:match("^conditionEnemy") or var == "conditionChampionIntimidate") then
 		local rate = assumption.expected / m_max(0.001, m_min(assumption.window, ctx.seconds))
 		local share, hits = policy.MonsterShare(ctx.pace, rate, assumption.hitRate)
-		if share < 0.5 then
+		if not policy.Enough(ctx.settings, share) then
 			review = true
 			reason = reason .. string.format("\nA monster only takes about %.1f of your hits, so this comes too late.", hits)
 			assumption.automatic = false
 			assumption.calculation = assumption.calculation or { }
-			local monsters = policy.Monsters(ctx.pace, assumption.hitRate, function(time) return policy.MonsterShare(ctx.pace, rate, assumption.hitRate, time) >= 0.5 end)
+			local monsters = policy.Monsters(ctx.pace, assumption.hitRate, function(time) return policy.Enough(ctx.settings, (policy.MonsterShare(ctx.pace, rate, assumption.hitRate, time))) end)
 			assumption.calculation.monsters = monsters
 			about.on, about.onMore, about.share, about.data = nil, nil, nil, nil
 			about.off, about.offMore = "monsters die before it helps", policy.TooFast(monsters)
 		end
 	end
+	-- Counted as always active, so show how much of the time that really is
+	if assumption and assumption.rule == "event-rate" and assumption.uptime > 0 and (assumption.effectRefresh or assumption.uptime < 0.95) and not about.off and not about.ask then
+		about.share = about.share or 100 * assumption.uptime
+	end
 	if review and assumption and not about.off and not about.ask then
 		if assumption.answer then about.off = assumption.answer
+		elseif assumption.effectRefresh and not assumption.automatic then
+			about.off = assumption.uptime < 0.005 and "your build almost never gives it" or string.format("it is active only about %.0f%% of the time", assumption.uptime * 100)
+			about.offMore = string.format("PoB counts it when it is active at least %g%% of the time.", ctx.settings.effectUptime)
 		elseif assumption.rule == "event-rate" and assumption.expected and not assumption.automatic then
 			local expected, window = assumption.expected, assumption.window
-			about.share = about.share or 100 * (assumption.uptime or policy.Share(window > 0 and expected / window or 0, window))
-			about.off = assumption.effectRefresh and "you don't apply it often enough" or "it happens too rarely"
-			about.offMore = string.format(assumption.effectRefresh and "You apply it about %.1f times while it lasts, and PoB needs %g." or "It happens about %.1f times in "
-				.. string.format("%g", window) .. "s, and PoB needs %g.", expected, assumption.threshold)
+			about.off = "it happens too rarely"
+			about.offMore = string.format("It happens about %.1f times in %gs. PoB counts it when it is true at least %g%% of the time.", expected, window, ctx.settings.effectUptime)
 		end
 	end
 	if existing and review then
@@ -672,8 +677,14 @@ local function proposeEntry(ctx, spec)
 	local selected = not review
 	if requires then
 		local kept = { }
+		-- A parent that nothing in this build uses has no proposal, such as Poisoned next to
+		-- the number of Poisons. That only matters when this setting is hidden without it.
+		local listed = type(option.ifOption) == "table" and option.ifOption or { option.ifOption }
 		for _, parent in ipairs(requires) do
-			if found[parent] or not ctx.derived[parent] then t_insert(kept, parent) end
+			if found[parent] or not ctx.derived[parent]
+				and (isValueInArray(listed, parent) or visibility.isRelevantForBuild(optionsByName[parent], ctx.snapshot)) then
+				t_insert(kept, parent)
+			end
 		end
 		requires = kept[1] and kept or nil
 	end
@@ -695,9 +706,9 @@ local function proposeEntry(ctx, spec)
 	return found[var]
 end
 -- Recent-activity proposal from a per-second rate over the fight window.
-local function proposeRecent(ctx, var, rate, reason, label, evidence)
+local function proposeRecent(ctx, var, rate, reason, label, evidence, known)
 	if rate <= 0 then return end
-	local assumption = policy.Rate(ctx.settings, rate, m_min(ctx.seconds, policy.recentWindow))
+	local assumption = policy.Rate(ctx.settings, rate, m_min(ctx.seconds, policy.recentWindow), known)
 	ctx.propose({ var = var, reason = reason, review = not assumption.automatic, label = label, assumption = assumption, about = { evidence = evidence } })
 end
 
@@ -1123,8 +1134,12 @@ local function proposeMainSkillEffects(ctx)
 		local chance, duration = text:match("^([%d%.]+)%% chance to gain onslaught for ([%d%.]+) seconds on kill$")
 		local kills = killActor == "player" and policy.KillRate(ctx, killActor) or 0
 		if kills > 0 and chance and tonumber(chance) > 0 then
-			ctx.propose({ var = "buffOnslaught", reason = line.source .. "\n" .. line.text, label = "Onslaught from your kills",
-				assumption = policy.Refresh(ctx.settings, kills * m_min(100, tonumber(chance)) / 100, tonumber(duration), ctx.seconds) })
+			-- PoB already turns it on after a kill, so only add it when it hardly ever ends
+			local onslaught = policy.Refresh(ctx.settings, kills * m_min(100, tonumber(chance)) / 100, tonumber(duration), ctx.seconds)
+			onslaught.answer = onslaught.automatic and "PoB already turns it on after a kill" or nil
+			onslaught.automatic = onslaught.uptime >= 0.95
+			ctx.propose({ var = "buffOnslaught", review = not onslaught.automatic, reason = line.source .. "\n" .. line.text, label = "Onslaught from your kills",
+				assumption = onslaught })
 		end
 	end
 	local name = mainSkill.activeEffect.grantedEffect.name
@@ -1160,15 +1175,14 @@ local function proposeMainSkillEffects(ctx)
 		local var = killActor == "player" and "conditionKilledRecently" or killActor == "totem" and "conditionTotemsKilledRecently"
 			or "conditionMinionsKilledRecently"
 		proposeRecent(ctx, var, policy.KillRate(ctx, killActor), string.format("One pack takes %.1fs to kill and %.1fs to reach.",
-			ctx.pace.killTime or 0, ctx.pace.travel or 0), StripEscapes(optionsByName[var].label))
+			ctx.pace.killTime or 0, ctx.pace.travel or 0), StripEscapes(optionsByName[var].label), nil, policy.KillShare(ctx.pace, policy.recentWindow))
 	end
 	for _, element in ipairs({ "Fire", "Cold", "Lightning" }) do
 		if activity > 0 and mainSkill.skillFlags.hit and mainSkill.skillFlags["apply" .. element .. "Exposure"] then
 			-- Exposure lasts 4 seconds: https://poedb.tw/us/Exposure
 			local chance = m_min(100, mainSkill.skillModList:Sum("BASE", mainSkill.skillCfg, element .. "ExposureChance"))
-			local assumption = policy.Refresh(ctx.settings, policy.RawHitRate(output) * activity * chance / 100, 4, ctx.seconds)
-			assumption.uptime = 1 - math.exp(-assumption.expected)
-			if chance >= 100 then assumption.automatic = true end
+			local assumption = policy.Refresh(ctx.settings, policy.RawHitRate(output) * activity * chance / 100, 4, ctx.seconds,
+				chance >= 100 and m_min(1, policy.RawHitRate(output) * activity * 4) or nil)
 			ctx.propose({ var = "conditionEnemy" .. element .. "Exposure", reason = string.format("Main skill: %s. %g%% chance to apply %s Exposure on hit.",
 				name, chance, element), review = not assumption.automatic, label = element .. " Exposure from your main skill", assumption = assumption })
 		end
@@ -1309,7 +1323,6 @@ local function proposeAuxiliarySkills(ctx)
 					local chance = m_min(100, stats["minion_grant_puppet_master_buff_to_parent_on_hit_%"] or 0)
 					local hits = probe and probe.minion and policy.RawHitRate(probe.minion.output) * m_max(1, probe.player.output.ActiveMinionLimit or 1) or 0
 					local assumption = policy.Refresh(ctx.settings, hits * chance / 100, (stats.puppet_master_base_duration_ms or 0) / 1000, ctx.seconds)
-					assumption.uptime = 1 - math.exp(-assumption.expected)
 					ctx.propose({ var = "feedingFrenzyFeedingFrenzyActive", review = not assumption.automatic, label = "Feeding Frenzy from " .. name, assumption = assumption,
 						reason = string.format("%s, supported by Feeding Frenzy.\n%.1f hits per second, %g%% chance per hit.\nActive about %.0f%% of the time.",
 							name, hits, chance, assumption.uptime * 100) })
@@ -1375,7 +1388,8 @@ local function proposeMainSkillAilments(ctx)
 			local out = hitter.output
 			local each = out[ailment[1] .. "Chance"] or out[ailment[1] .. "ChancePerHit"] or 0
 			if hitter.skill.skillFlags.hit and each > 0 and (out[ailment[1] .. "DPS"] or 0) > 0 then
-				local result = policy[each >= 100 and "Kept" or "Refresh"](ctx.settings, each / 100 * hitter.hits, out[ailment[1] .. "Duration"] or 0, ctx.seconds, true)
+				local duration = out[ailment[1] .. "Duration"] or 0
+				local result = policy.Refresh(ctx.settings, each / 100 * hitter.hits, duration, ctx.seconds, each >= 100 and m_min(1, hitter.hits * duration) or nil)
 				if hitter.link then result.hitRate = hitter.hits end
 				if not assumption or result.automatic and not assumption.automatic
 					or result.automatic == assumption.automatic and result.expected > assumption.expected then
@@ -2222,7 +2236,7 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 			-- Keep only the numbers used by this decision. Hovering never
 			-- reruns the scan or tries to recover inputs from formatted text.
 			local events = rate and rate.rule == "event-rate"
-				and { expected = rate.expected, seconds = rate.window, threshold = rate.threshold }
+				and { expected = rate.expected, seconds = rate.window, rare = not policy.Enough(settings, rate.uptime) or nil }
 			t_insert(summary, { var = var, label = StripEscapes(option.label):gsub("[?:]$", ""),
 				value = M.SetupValueLabel(var, draft.input, draft.placeholder), status = status, reason = explanation,
 				assumed = rate and (rate.rule == "combat-scenario" or rate.rule == "skill-use"), question = asked(entry), about = entry.about,

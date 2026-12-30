@@ -77,7 +77,7 @@ describe("TestConfigAuto", function()
 
 	it("uses parsed triggers without turning a conditional source into a guaranteed buff", function()
 		-- https://poedb.tw/us/Disintegrator and https://poedb.tw/us/Garb_of_the_Ephemeral
-		equip("25% chance to gain a Siphoning Charge when you use a Skill\nAdds 20 to 26 Physical Damage to Attacks and Spells per Siphoning Charge"
+		equip("+4 to Maximum Siphoning Charges\n25% chance to gain a Siphoning Charge when you use a Skill\nAdds 20 to 26 Physical Damage to Attacks and Spells per Siphoning Charge"
 			.. "\nGain a Divine Charge on Hit\nYou gain Divinity for 10 seconds on reaching maximum Divine Charges")
 		-- https://poedb.tw/us/Elusive
 		equip("10% chance to gain Elusive on Critical Strike\n2000% increased Critical Strike Chance", "Rawhide Boots")
@@ -85,8 +85,9 @@ describe("TestConfigAuto", function()
 		assert.is_true(found.buffElusive.review)
 		assert.is_false(found.buffElusive.selected)
 		local charges, divinity = assert(found.useSiphoningCharges), assert(found.buffDivinity)
-		assert.is_true(charges.review)
-		assert.is_false(charges.selected)
+		-- You rarely have all of them, so the average counts and not the maximum
+		assert.is_true(charges.selected)
+		assert.are.equal(2, found.overrideSiphoningCharges.value)
 		assert.is_truthy(charges.reason:find("Auto Source", 1, true))
 		-- Every tenth hit gives it for 10 seconds, which is more than half of the time but not all of it
 		assert.is_true(divinity.selected)

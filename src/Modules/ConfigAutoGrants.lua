@@ -299,10 +299,11 @@ local function recentConditions(context)
 		KilledRecently = policy.MainKillActor(env) == "player" and policy.KillRate(context, "player") or 0,
 		BlockedRecently = incoming.blockRate, SuppressedRecently = incoming.suppressionRate,
 	}) do
-		if policy.Rate(context.settings, rate).automatic then result[condition] = true end
+		local known = condition == "KilledRecently" and rate > 0 and policy.KillShare(context.pace, policy.recentWindow) or nil
+		if policy.Rate(context.settings, rate, nil, known).automatic then result[condition] = true end
 	end
 	local bleed = context.facts.SelfBleed()
-	if bleed and policy.Kept(context.settings, bleed.rate, bleed.duration, context.seconds).automatic then result.Bleeding = true end
+	if bleed and policy.Refresh(context.settings, bleed.rate, bleed.duration, context.seconds).automatic then result.Bleeding = true end
 	context.recentConditions = result
 	return result
 end
@@ -698,7 +699,6 @@ function Grants.Detect(context)
 				if rate or why then
 					for _, effect in ipairs(grant.effects) do
 						local source = line.source .. "\n" .. part
-						-- PoB turns some of these on by itself, such as Onslaught after a kill
 						for _, mod in ipairs(line.mods or { }) do
 							if mod.name:match("^Condition:") and not (mod[1] and mod[1].var == "CriticalStrike") then native[effect[2]] = true end
 						end
@@ -781,14 +781,17 @@ function Grants.Detect(context)
 			context.suggest(var, table.concat(entry.sources, "\n") .. string.format("\n%.2f applications per second, about %.1f on average, maximum %d.",
 				entry.rate, m_min(cap, entry.expected), cap), amount < 1, effect[3] .. ": " .. m_max(1, amount), m_max(1, amount), nil, assumption, nil, nil, about)
 		elseif entry.rate > 0 then
-			local assumption = policy[native[var] and "Refresh" or "Kept"](context.settings, entry.rate, duration, context.seconds)
-			assumption.uptime = m_max(entry.steady, policy.Share(entry.rate, duration))
-			assumption.automatic = assumption.automatic or not native[var] and entry.steady >= 0.8
+			local assumption = policy.Refresh(context.settings, entry.rate, duration, context.seconds, m_max(entry.steady, policy.Share(entry.rate, duration)))
+			-- PoB turns some of these on by itself, such as Onslaught after a kill
+			if native[var] then
+				assumption.answer = assumption.automatic and "PoB already turns it on when you gain it" or nil
+				assumption.automatic = assumption.uptime >= 0.95
+			end
 			local share = 100 * assumption.uptime
 			context.suggest(var, table.concat(entry.sources, "\n") .. string.format(context.mapping and var:match("^conditionEnemy")
 				and "\nAn enemy that stays alive has it about %.0f%% of the time." or "\nActive about %.0f%% of the time.", share), not assumption.automatic, effect[3], nil, nil,
-				assumption, nil, nil, { on = assumption.automatic and string.format("%s about %.0f%% of the time", var:match("^conditionEnemy") and "the enemy has it" or
-					var:match("^minion") and "each minion has it" or "you have it", share) or nil, share = share, data = { rate = entry.rate, duration = duration, share = share } })
+				assumption, nil, nil, { on = assumption.automatic and (var:match("^conditionEnemy") and "the enemy gets it often enough" or
+					var:match("^minion") and "your minions gain it often enough" or "you gain it often enough") or nil, share = share, data = { rate = entry.rate, duration = duration, share = share } })
 		end
 		for _, declined in ipairs(entry.declined) do
 			local about = declined.about

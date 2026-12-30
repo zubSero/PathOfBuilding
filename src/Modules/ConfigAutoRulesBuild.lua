@@ -555,16 +555,14 @@ function Advanced.Detect(context)
 	local selfHit = context.selfHit and not env.minion
 	local seconds = policy.FightSeconds(context)
 	-- What an effect that depends on chance needs is PoB's own rule, policy.Refresh
-	local function kept(perSecond, duration, on, onMore, window)
-		local assumption = policy.Refresh(context.settings, perSecond, duration, window or seconds)
-		local share = policy.Share(perSecond, duration)
+	local function kept(perSecond, duration, on, onMore, known, often)
+		local assumption = policy.Refresh(context.settings, perSecond, duration, seconds, known)
+		local share = assumption.uptime
 		local about = { share = share * 100, data = { rate = perSecond, duration = duration ~= math.huge and duration or nil } }
-		if assumption.automatic then about.on, about.onMore = on, onMore
+		if assumption.automatic then about.on, about.onMore = policy.Wording(share, on, often or on), onMore
 		else
-			about.off = perSecond <= 0 and "your hits never give it" or share >= 0.5 and "you don't apply it often enough"
-				or string.format("it is active only about %.0f%% of the time", share * 100)
-			about.offMore = share >= 0.5 and string.format("You apply it about %.1f times while it lasts, and PoB needs %g.", assumption.expected, assumption.threshold)
-				or "Turn it on to see your damage while it is active."
+			about.off = perSecond <= 0 and "your hits never give it" or string.format("it is active only about %.0f%% of the time", share * 100)
+			about.offMore = "Turn it on to see your damage while it is active."
 		end
 		return assumption, about
 	end
@@ -585,7 +583,8 @@ function Advanced.Detect(context)
 			local probe = context.probeSkill(source)
 			local out = probe and probe.player.output or { }
 			local interval = out.Cooldown or out.Time or 0
-			local assumption, about = kept(interval > 0 and 1 / interval or 0, out.Duration or 0, "you keep using " .. source.activeEffect.grantedEffect.name)
+			local assumption, about = kept(interval > 0 and 1 / interval or 0, out.Duration or 0, "you keep using " .. source.activeEffect.grantedEffect.name, nil,
+				interval > 0 and math.min(1, (out.Duration or 0) / interval) or nil)
 			assumption.area = true
 			return source.activeEffect.grantedEffect.name, assumption, about
 		end
@@ -606,7 +605,8 @@ function Advanced.Detect(context)
 			if magnitude > 0 then
 				local usesEstimate = estimate > guaranteed
 				local assumption, about
-				if usesEstimate then assumption, about = kept(frequency, output[ailment .. "Duration"] or 0, "your hits keep it up") end
+				if usesEstimate then assumption, about = kept(frequency, output[ailment .. "Duration"] or 0, "your hits keep it up", nil,
+					policy.EveryHit(chance, rate, output[ailment .. "Duration"] or 0), "your hits apply it often enough") end
 				local reason = guaranteed > 0 and ("Your build applies " .. ailment .. " of at least " .. guaranteed .. "% to the enemy.") or ""
 				local travelName
 				if not usesEstimate then travelName, assumption, about = travelSource(ailment, guaranteed) end
@@ -667,7 +667,7 @@ function Advanced.Detect(context)
 		and not env.enemy.modDB:Flag(nil, "FreezeImmune", "ElementalAilmentImmune") then
 		local frequency = (output.FreezeChance or 0) / 100 * rate * output.FreezeCanApply
 		local reason = name .. " can freeze for at least 0.3s."
-		local assumption, about = kept(frequency, 0.3, "your hits keep freezing it")
+		local assumption, about = kept(frequency, 0.3, "your hits keep freezing it", nil, policy.EveryHit(output.FreezeChance, rate, 0.3), "your hits Freeze it often enough")
 		emit("conditionEnemyFrozen", reason, not assumption.automatic, "Enemy frozen by your main damage source", nil, nil, assumption, nil, nil, about)
 		if selfHit then
 			local assumption = policy.Rate(context.settings, frequency, math.min(seconds, 4))
@@ -690,11 +690,11 @@ function Advanced.Detect(context)
 			context.decline("conditionEnemyPoisoned", "PoB has no hit rate for " .. name, nil, reason)
 		else
 			local window = math.min(seconds, output.PoisonDuration)
-			local assumption, about = kept(poisonStacks / window, window, "your hits keep it Poisoned")
+			local assumption, about = kept(poisonStacks / window, window, "your hits keep it Poisoned", nil, nil, "your hits Poison it often enough")
 			emit("conditionEnemyPoisoned", reason, not assumption.automatic, "Enemy poisoned by your main damage source", nil, nil, assumption, nil, nil, about)
 			if assumption.automatic then
 				emit("multiplierPoisonOnEnemy", reason, false, "Poison stacks from your main source: " .. amount, amount, { "conditionEnemyPoisoned" },
-					policy.Scenario("Keep using your Poison skill."), nil, nil, { on = "your hits keep it Poisoned", onMore = "PoB assumes you keep hitting." })
+					policy.Scenario("Keep using your Poison skill."), nil, nil, { on = about.on, onMore = "PoB assumes you keep hitting." })
 			else
 				context.decline("multiplierPoisonOnEnemy", about.off, about.offMore, reason, { share = about.share })
 			end
@@ -778,7 +778,8 @@ function Advanced.Detect(context)
 			end
 			if applied["Close Combat"] then
 				-- 2 seconds, on hit. https://poedb.tw/us/Close_Combat_Support
-				local assumption, about = kept(use.hits or 0, 2, "your hits with " .. sourceName .. " keep it up")
+				local assumption, about = kept(use.hits or 0, 2, "your hits with " .. sourceName .. " keep it up", nil, policy.EveryHit(100, use.hits or 0, 2),
+					"your hits with " .. sourceName .. " give it often enough")
 				about = unused(use, sourceName) or about
 				emit("closeCombatCombatRush", source, about.on == nil, nil, nil, nil, assumption, nil, nil, about)
 			end
@@ -849,7 +850,7 @@ function Advanced.Detect(context)
 	end
 	local bleed = context.facts.SelfBleed()
 	if bleed then
-		local assumption = policy.Kept(context.settings, bleed.rate, bleed.duration, context.seconds)
+		local assumption = policy.Refresh(context.settings, bleed.rate, bleed.duration, context.seconds)
 		assumption.effectRefresh = nil
 		local share = 100 * assumption.uptime
 		emit("conditionBleeding", bleed.reason, not assumption.automatic, "Bleeding", nil, nil, assumption, nil, nil,
@@ -861,26 +862,42 @@ function Advanced.Detect(context)
 		local kind, share = trigger.name, (trigger.chance or 100) / 100
 		-- `duration` is how long it lasts, `perSecond` how often you gain it
 		local function gain(var, perSecond, duration, on, onMore)
-			local assumption, about = kept(perSecond, duration, on, onMore, duration)
+			local assumption, about = kept(perSecond, duration, on, onMore)
 			emit(var, trigger.source, not assumption.automatic, nil, nil, nil, assumption, nil, nil, about)
 			return assumption.automatic
 		end
-		-- PoeDb gives no duration for Siphoning and Blitz Charges, so they have to
-		-- refresh within the 4 seconds of "Recently"
+		-- PoB counts the maximum of these charges, so enter the average when that is lower
+		local function charges(use, override, perSecond, duration, cap, onMore)
+			if perSecond <= 0 then return end
+			if (cap or 0) <= 0 then return context.decline(use, "your maximum is 0", nil, trigger.source) end
+			local amount, assumption = policy.Charges(perSecond, duration, cap, context.pace)
+			assumption.calculation = { rate = perSecond, duration = duration, average = assumption.average, retained = amount, minimum = 0, shares = assumption.shares }
+			local about = { onMore = amount >= 1 and onMore or nil, data = { rate = perSecond, duration = duration, limit = cap },
+				on = amount >= 1 and string.format("you keep about %d", amount) or nil, off = amount < 1 and string.format("you keep only %.1f on average", assumption.average) or nil }
+			emit(use, trigger.source, amount < 1, nil, nil, nil, assumption, nil, nil, about)
+			if amount >= 1 and amount < cap then emit(override, trigger.source, false, nil, amount, { use }, assumption, nil, nil, copyTable(about)) end
+		end
+		local minions = env.minion and env.minion.output or { }
+		local function minionCharges(perSecond, duration, onMore)
+			charges("minionsUse" .. trigger.charge .. "Charges", "minionsOverride" .. trigger.charge .. "Charges", perSecond, duration,
+				minions[trigger.charge .. "ChargesMax"] or data.characterConstants["max_" .. trigger.charge:lower() .. "_charges"], onMore)
+		end
 		if kind == "SiphoningOnSkillUse" and selfCast then
-			gain("useSiphoningCharges", model.UseRate(context, main, mainOutput) * share, policy.recentWindow, "you keep using skills", "PoB counts your maximum.")
+			-- PoeDb gives no duration, so they count for the 4 seconds of "Recently"
+			charges("useSiphoningCharges", "overrideSiphoningCharges", model.UseRate(context, main, mainOutput) * share, policy.recentWindow, mainOutput.SiphoningChargesMax)
 		elseif kind == "BlitzOnCrit" and context.selfHit and (mainOutput.CritChance or 0) > 0 then
-			gain("useBlitzCharges", ownRate * mainOutput.CritChance / 100, policy.recentWindow, "your Critical Strikes keep them up", "PoB counts your maximum.")
+			-- 5 seconds. https://poedb.tw/us/Blitz_Charge
+			charges("useBlitzCharges", "overrideBlitzCharges", ownRate * mainOutput.CritChance / 100, 5, mainOutput.BlitzChargesMax)
 		elseif (kind == "ChallengerOnHit" or kind == "ChallengerOnKill") and (kind == "ChallengerOnKill") ~= (context.build.configTab.input.bloodSandStance == "SAND") then
 			-- Hits need Blood Stance and kills need Sand Stance. https://poedb.tw/us/Arena_Challenger
 			context.decline("useChallengerCharges", kind == "ChallengerOnKill" and "kills only give them in Sand Stance" or "hits only give them in Blood Stance", nil, trigger.source)
 		elseif kind == "ChallengerOnHit" and context.selfHit then
 			-- From Rare and Unique enemies. 10 seconds. https://poedb.tw/us/Arena_Challenger
 			if context.mapping then context.decline("useChallengerCharges", "it needs hits on a Rare or Unique enemy", nil, trigger.source)
-			else gain("useChallengerCharges", ownRate * share, 10, "you keep hitting the boss", "PoB counts your maximum. You gain them in Blood Stance.") end
+			else charges("useChallengerCharges", "overrideChallengerCharges", ownRate * share, 10, mainOutput.ChallengerChargesMax, "You gain them in Blood Stance.") end
 		elseif kind == "ChallengerOnKill" and policy.KillRate(context, "player") > 0
 			and policy.MainKillActor(env) == "player" then
-			gain("useChallengerCharges", policy.KillRate(context, "player"), 10, "you keep killing monsters", "PoB counts your maximum. You gain them in Sand Stance.")
+			charges("useChallengerCharges", "overrideChallengerCharges", policy.KillRate(context, "player"), 10, mainOutput.ChallengerChargesMax, "You gain them in Sand Stance.")
 		elseif kind == "HerEmbrace" and context.selfHit and (mainOutput.IgniteDPS or 0) > 0 then
 			-- 3 seconds. https://poedb.tw/us/Oni-Goroshi
 			gain("buffHerEmbrace", ownRate * math.min(100, mainOutput.IgniteChance or 0) / 100, 3, "you keep Igniting enemies")
@@ -913,10 +930,9 @@ function Advanced.Detect(context)
 				settle(context, "multiplierPoisonOnSelf", trigger.source .. "\nUses your poisons, capped at 100.", { on = on }, count, { "conditionPoisoned" })
 			end
 		elseif kind == "GrantChargeOnHit" and otherMinion and context.selfHit then
-			gain("minionsUse" .. trigger.charge .. "Charges", ownRate * share, mainOutput[trigger.charge .. "ChargesDuration"] or 10,
-				"your hits give your minions " .. trigger.charge .. " Charges", "PoB counts their maximum.")
+			minionCharges(ownRate * share, mainOutput[trigger.charge .. "ChargesDuration"] or 10, "Your hits give them to your minions.")
 		elseif kind == "MinionChargeOnHit" and env.minion and rate > 0 then
-			gain("minionsUse" .. trigger.charge .. "Charges", rate * share, 10, "their hits give them " .. trigger.charge .. " Charges", "PoB counts their maximum.")
+			minionCharges(rate * share, 10, "Their own hits give them these charges.")
 		end
 	end
 end
@@ -1366,10 +1382,11 @@ function Ground.Detect(context)
 	if ownHit and (out.ChillHitEffectEstimate or 0) > 0 and not model.AilmentImmune(env, "Chill") then
 		local rate = model.AilmentRate(env, out, policy.HitRate(context, out), "Chill")
 		if rate > 0 then
-			local assumption = policy.Refresh(context.settings, rate, out.ChillDuration or 0, policy.FightSeconds(context))
-			local share = 100 * policy.Share(rate, out.ChillDuration or 0)
+			local hits, duration = policy.HitRate(context, out), out.ChillDuration or 0
+			local assumption = policy.Refresh(context.settings, rate, duration, policy.FightSeconds(context), policy.EveryHit(100 * rate / hits, hits, duration))
+			local share = 100 * assumption.uptime
 			emit("conditionEnemyChilledByYourHits", "Your own hits Chill the enemy.", not assumption.automatic,
-				"Enemy chilled by your main skill's own hits", nil, nil, assumption, nil, nil, { share = share, on = assumption.automatic and "your hits keep it Chilled" or nil,
+				"Enemy chilled by your main skill's own hits", nil, nil, assumption, nil, nil, { share = share, on = assumption.automatic and policy.Wording(assumption.uptime, "your hits keep it Chilled", "your hits Chill it often enough") or nil,
 					off = not assumption.automatic and "your hits Chill it too rarely" or nil })
 		end
 	end
@@ -1612,11 +1629,13 @@ decision("conditionEnemyBlinded", text.conditionEnemyBlinded.condition,
 		chance = math.max(chance, raw or 0)
 	end
 	if chance <= 0 or facts.env.enemy.modDB:Flag(nil, "Condition:CannotBeBlinded", "BlindImmune", "UnaffectedByBlind") then return end
-	local rate = policy.HitRate(facts.context, facts.env.player.output) * math.min(100, chance) / 100
+	local hits = policy.HitRate(facts.context, facts.env.player.output)
+	local rate = hits * math.min(100, chance) / 100
 	-- Blind lasts 4 seconds. https://poedb.tw/us/Blind
-	local assumption = policy.Refresh(facts.context.settings, rate, 4, facts.seconds)
+	local assumption = policy.Refresh(facts.context.settings, rate, 4, facts.seconds, policy.EveryHit(chance, hits, 4))
 	return { value = true, review = not assumption.automatic, assumption = assumption, reason = "Your hits have " .. chance .. "% chance to Blind.",
-		about = { on = assumption.automatic and "your hits keep it Blinded" or nil, share = 100 * policy.Share(rate, 4), data = { rate = rate, duration = 4 } } }
+		about = { on = assumption.automatic and policy.Wording(assumption.uptime, "your hits keep it Blinded", "your hits Blind it often enough") or nil,
+			share = 100 * assumption.uptime, data = { rate = rate, duration = 4 } } }
 end, false, "boolean", "automatic")
 -- Clearing a user's explicit override is a deliberate choice: always a review row.
 decision("overrideBuffBlinded", text.overrideBuffBlinded.condition, text.overrideBuffBlinded.confirmation, function(facts)
@@ -2230,7 +2249,7 @@ cycle("buffConflux", text.buffConflux.condition, { { "CHILLING", "gain chilling 
 		if chance then
 			local rate = policy.KillRate(facts.context, "player") * chance / 100
 			local about = { share = 100 * policy.Share(rate, tonumber(duration)), data = { rate = rate, duration = tonumber(duration) } }
-			if policy.Refresh(facts.context.settings, rate, tonumber(duration), tonumber(duration)).automatic then about.on = "your kills keep it up"
+			if policy.Refresh(facts.context.settings, rate, tonumber(duration), tonumber(duration)).automatic then about.on = policy.Wording(about.share / 100, "your kills keep it up", "your kills give it often enough")
 			else about.off = "you kill too slowly to keep it up" end
 			return { value = "ALL", reason = line.source, about = about }
 		end

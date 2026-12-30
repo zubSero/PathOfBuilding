@@ -202,8 +202,8 @@ local function omission(row, set)
 			return fmt("you keep only %.1f on average", calc.average), fmt("You would keep only %.1f %s on average.", calc.average, calc.unit or "charges")
 		end
 	end
-	if events and events.expected < events.threshold then
-		return fmt("it happens only %s", often(events)), fmt("PoB counts it when it happens at least %g times in %ss.", events.threshold, number(events.seconds))
+	if events and events.rare then
+		return fmt("it happens only %s", often(events)), "That is too rare to count."
 	end
 	-- Only you can answer these
 	if about.ask then
@@ -384,7 +384,7 @@ local function sentences(row, omitted)
 		if row.was == "Off" then return "On because " .. (first and relation(row, first) or "PoB assumes it") .. ".", "It was off before Auto-configure.", first and 1 end
 		if about.on then
 			local how = basis(row)
-			if how == "" and first then return "On because " .. about.on .. ".", relation(row, first) .. "." .. more, 2 end
+			if how == "" and first then return "On because " .. about.on .. ".", relation(row, first):gsub("^of ", "It comes from ") .. "." .. more, 2 end
 			return "On because " .. about.on .. ".", how
 		end
 		if not first then return "On because " .. (origins[row.var] or "your build provides it") .. ".", basis(row) end
@@ -576,7 +576,7 @@ local function explainResult(row, line)
 			line(fmt("Mapping assumes %s kills in %gs.", number(row.kills.expected), row.kills.seconds))
 		end
 		line("It is on because You've Killed Recently is on in this setup.")
-		if row.events and row.events.expected < row.events.threshold then
+		if row.events and row.events.rare then
 			line(fmt("It happens only about %s, so it is not always active.", often(row.events)), amber)
 		end
 	elseif row.active and row.percent and (row.manual or row.edited) and row.requested then
