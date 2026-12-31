@@ -240,8 +240,14 @@ local function probeConfig(ctx, overrides)
 end
 -- Neutral environment calculated with `skill` as the main skill; nil when the
 -- skill cannot be selected. One probe per skill.
-local function probeSkill(ctx, skill)
-	if ctx.skillProbes[skill] ~= nil then return ctx.skillProbes[skill] or nil end
+-- `minionSkill` picks another skill of its minion than the one selected in the gem
+local function probeSkill(ctx, skill, minionSkill)
+	local probes = ctx.skillProbes
+	if minionSkill then
+		ctx.minionProbes[minionSkill] = ctx.minionProbes[minionSkill] or { }
+		probes = ctx.minionProbes[minionSkill]
+	end
+	if probes[skill] ~= nil then return probes[skill] or nil end
 	pause(true)
 	local probeBuild = setmetatable({ }, { __index = ctx.snapshot })
 	for index, group in ipairs(ctx.originalBuild.skillsTab.socketGroupList) do
@@ -254,12 +260,18 @@ local function probeSkill(ctx, skill)
 		if candidate.activeEffect.srcInstance == skill.activeEffect.srcInstance
 			and candidate.activeEffect.grantedEffect.id == skill.activeEffect.grantedEffect.id then
 			probe.player.mainSkill = candidate
-			calcs.perform(probe)
-			ctx.skillProbes[skill] = probe
+			-- The calculation reads the minion's skill from the gem, so the gem has this one only during it
+			local gem = candidate.activeEffect.srcInstance
+			local selected = gem.skillMinionSkill
+			gem.skillMinionSkill = minionSkill or selected
+			local ok, message = pcall(calcs.perform, probe)
+			gem.skillMinionSkill = selected
+			if not ok then error(message, 0) end
+			probes[skill] = probe
 			return probe
 		end
 	end
-	ctx.skillProbes[skill] = false
+	probes[skill] = false
 end
 
 -- ============================================================================
@@ -656,8 +668,11 @@ local function proposeEntry(ctx, spec)
 		end
 	end
 	-- Counted as always active, so show how much of the time that really is
-	if assumption and assumption.rule == "event-rate" and assumption.uptime > 0 and (assumption.effectRefresh or assumption.uptime < 0.95) and not about.off and not about.ask then
+	if assumption and assumption.rule == "event-rate" and assumption.uptime > 0 and not about.off and not about.ask then
 		about.share = about.share or 100 * assumption.uptime
+	end
+	if assumption and assumption.note and assumption.rule ~= "event-rate" and not about.on and not about.onMore and not (assumption.calculation and assumption.calculation.average) then
+		about.onMore = assumption.note
 	end
 	if review and assumption and not about.off and not about.ask then
 		if assumption.answer then about.off = assumption.answer
@@ -734,6 +749,23 @@ local function damageSkill(build, planned, env, snapshot)
 	return best, bestEnv, bestSnapshot
 end
 
+local function addHelpers(ctx)
+	function ctx.propose(spec) return proposeEntry(ctx, spec) end
+	-- Rule modules keep the positional form; in-file callers use propose().
+	function ctx.suggest(var, reason, review, label, value, requires, assumption, choices, activation, about)
+		return ctx.propose({ var = var, reason = reason, review = review, label = label, value = value,
+			requires = requires, assumption = assumption, choices = choices, activation = activation, about = about })
+	end
+	-- PoB knows why this does not count. The card says so instead of asking.
+	-- `extra` adds other fields of `about`, such as share, only and data.
+	function ctx.decline(var, off, offMore, reason, extra)
+		local option, about = optionsByName[var], { off = off, offMore = offMore }
+		for key, value in pairs(extra or { }) do if about[key] == nil then about[key] = value end end
+		return ctx.propose({ var = var, reason = reason or off:gsub("^%l", string.upper) .. ".", review = true,
+			value = about.value or option and option.type ~= "check" and 1 or nil, about = about })
+	end
+end
+
 -- Stage 1: neutral environment, main-skill facts and the proposal helpers.
 local function newScanContext(build, mapping, seconds, planned, settings, charges)
 	seconds = tonumber(seconds) or 4
@@ -753,7 +785,7 @@ local function newScanContext(build, mapping, seconds, planned, settings, charge
 		-- build; they are reported and marked, never written, since a manual
 		-- checkbox would keep forcing the condition after its source is removed.
 		found = { }, derived = { }, derivedFrom = { },
-		skillProbes = { [mainSkill] = env }, configProbes = { },
+		skillProbes = { [mainSkill] = env }, minionProbes = { }, configProbes = { },
 		combatEnv = env, -- replaced by calculateCombat once conditions are established
 	}
 	registerMainOutput(ctx, env)
@@ -761,21 +793,10 @@ local function newScanContext(build, mapping, seconds, planned, settings, charge
 	ctx.hitRate = policy.HitRate(ctx, env.player.output)
 	ctx.selfHit = mainSkill.skillFlags.hit and playerUsesSkill(mainSkill) and ctx.activity > 0
 	ctx.lines, ctx.flaskLines = M.SourceLines(env), M.FlaskLines(env)
-	function ctx.propose(spec) return proposeEntry(ctx, spec) end
-	-- Rule modules keep the positional form; in-file callers use propose().
-	function ctx.suggest(var, reason, review, label, value, requires, assumption, choices, activation, about)
-		return ctx.propose({ var = var, reason = reason, review = review, label = label, value = value,
-			requires = requires, assumption = assumption, choices = choices, activation = activation, about = about })
-	end
-	-- PoB knows why this does not count. The card says so instead of asking.
-	-- `extra` adds other fields of `about`, such as share, only and data.
-	function ctx.decline(var, off, offMore, reason, extra)
-		local option, about = optionsByName[var], { off = off, offMore = offMore }
-		for key, value in pairs(extra or { }) do if about[key] == nil then about[key] = value end end
-		return ctx.propose({ var = var, reason = reason or off:gsub("^%l", string.upper) .. ".", review = true,
-			value = about.value or option and option.type ~= "check" and 1 or nil, about = about })
-	end
-	function ctx.probeSkill(skill) return probeSkill(ctx, skill) end
+	addHelpers(ctx)
+	-- Your main skill and the skills it works together with
+	function ctx.Hitters() return grants.Hitters(ctx) end
+	function ctx.probeSkill(skill, minionSkill) return probeSkill(ctx, skill, minionSkill) end
 	function ctx.probeConfig(overrides) return probeConfig(ctx, overrides) end
 	ctx.pace = policy.Pace(ctx)
 	settings.incomingHitRate, settings.incomingUnblockable = ctx.pace.incoming, ctx.pace.unblockable
@@ -909,6 +930,7 @@ local function proposeIncomingEvents(ctx)
 	local incomingFacts = policy.Incoming(ctx.settings, output, env.configInput.enemyDamageType)
 	local attackBlock, spellBlock = incomingFacts.attackBlockChance, incomingFacts.spellBlockChance
 	local blockReason = string.format("Incoming attack block: %.1f%%, spell block: %.1f%%.", attackBlock, spellBlock)
+	local blockText = string.format("You block %.1f%% of attacks and %.1f%% of spells.", attackBlock, spellBlock)
 	local states, kinds = blockStates(ctx, incomingFacts)
 	local rates, changes = incomingFacts, nil
 	if states then
@@ -924,7 +946,7 @@ local function proposeIncomingEvents(ctx)
 		local assumption = policy.Rate(ctx.settings, rate, window, known)
 		local about = { on = assumption.automatic and on or nil, share = assumption.uptime * 100, data = { rate = rate, duration = window } }
 		if known then
-			if about.on then about.onMore = changes
+			if about.on then about.onMore = changes or blockText
 			else about.off, about.offMore = string.format("it is active only about %.0f%% of the time", about.share), changes end
 		end
 		ctx.propose({ var = var, reason = reason, review = not assumption.automatic, label = name, assumption = assumption, about = about })
@@ -1047,19 +1069,20 @@ local function proposeElusive(ctx)
 	local duration, effect = elusiveTime(ctx)
 	local share = policy.Share(gains, duration, true)
 	local data = { rate = gains, duration = duration, share = share * 100 }
-	if share >= 0.5 then
+	local enough = policy.Enough(ctx.settings, share)
+	if enough then
 		local assumption = policy.Scenario("You gain it again soon after it ends.")
 		assumption.uptime = share
 		local average = math.floor(effect * share + 0.5)
 		ctx.propose({ var = "buffElusive", label = "Elusive", assumption = assumption,
 			reason = t_concat(reasons, "\n") .. string.format("\nOne Elusive lasts %.1fs and you gain it again after about %.1fs.", duration, 1 / gains),
-			about = { on = "you gain it often enough", onMore = string.format("You have it about %.0f%% of the time.", share * 100), share = share * 100, data = data } })
+			about = { on = "you gain it often enough", onMore = string.format("It fades, and you have it about %.0f%% of the time. PoB counts the average.", share * 100), share = share * 100, averaged = true, data = data } })
 		ctx.propose({ var = "overrideBuffElusive", label = "Average effect of Elusive: " .. average, value = average, requires = { "buffElusive" }, assumption = assumption,
 			reason = string.format("Elusive starts strong and fades. Its average effect is %.0f%%, and you have it about %.0f%% of the time.", effect, share * 100),
 			about = { on = "Elusive fades and is not always up", share = share * 100, data = data } })
 	elseif gains > 0 then
 		ctx.decline("buffElusive", string.format("you have it only about %.0f%% of the time", share * 100),
-			"PoB counts it when you have it at least half of the time.", t_concat(reasons, "\n"), { share = share * 100, data = data })
+			string.format("PoB counts it when you have it at least %g%% of the time.", ctx.settings.effectUptime), t_concat(reasons, "\n"), { share = share * 100, data = data })
 	elseif moving and ctx.mapping then
 		ctx.decline("buffElusive", "you travel with another skill", "Only while you also use " .. moving .. ".", nil, { only = moving })
 	elseif moving then
@@ -1358,7 +1381,7 @@ local function proposeAuxiliarySkills(ctx)
 					-- https://poedb.tw/us/Feeding_Frenzy_Support
 					local stats, probe = calcLib.buildSkillInstanceStats(effect, effect.grantedEffect), ctx.probeSkill(skill)
 					local chance = m_min(100, stats["minion_grant_puppet_master_buff_to_parent_on_hit_%"] or 0)
-					local hits = probe and probe.minion and policy.RawHitRate(probe.minion.output) * m_max(1, probe.player.output.ActiveMinionLimit or 1) or 0
+					local hits = probe and probe.minion and ctx.facts.MinionHitRate(skill) * m_max(1, probe.player.output.ActiveMinionLimit or 1) or 0
 					local assumption = policy.Refresh(ctx.settings, hits * chance / 100, (stats.puppet_master_base_duration_ms or 0) / 1000, ctx.seconds)
 					ctx.propose({ var = "feedingFrenzyFeedingFrenzyActive", review = not assumption.automatic, label = "Feeding Frenzy from " .. name, assumption = assumption,
 						reason = string.format("%s, supported by Feeding Frenzy.\n%.1f hits per second, %g%% chance per hit.\nActive about %.0f%% of the time.",
@@ -1369,7 +1392,7 @@ local function proposeAuxiliarySkills(ctx)
 					local element = probe and probe.minion and exposureType(probe.minion.output)
 					if element then
 						-- Every hit applies it. https://poedb.tw/us/Elemental_Army_Support
-						local hits = policy.RawHitRate(probe.minion.output) * m_max(1, probe.player.output.ActiveMinionLimit or 1)
+						local hits = ctx.facts.MinionHitRate(skill) * m_max(1, probe.player.output.ActiveMinionLimit or 1)
 						ctx.propose({ var = "elementalArmyExposureType", reason = "Enabled minion skill: " .. name
 							.. ", supported by Elemental Army. Its minion mostly deals " .. element:lower() .. " damage.",
 							label = element .. " Exposure from your Elemental Army minion", value = element, assumption = policy.Refresh(ctx.settings, hits, 4, ctx.seconds) })
@@ -1380,38 +1403,34 @@ local function proposeAuxiliarySkills(ctx)
 	end
 end
 
-local burningSkills = {
-	RighteousFire = true, RighteousFireAltX = true,
-	ScorchingRay = true, ScorchingRayAltX = true,
-}
 local function proposeBurningTarget(ctx)
 	local ignite = ctx.found.conditionEnemyIgnited
 	if ctx.derived.conditionEnemyBurning or (ignite and ignite.selected)
 		or not visibility.isRelevantForBuild(optionsByName.conditionEnemyBurning, ctx.snapshot) then return end
+	local other
 	for _, skill in ipairs(ctx.env.player.activeSkillList) do
-		local effect = skill.activeEffect.grantedEffect
-		if burningSkills[effect.id] and playerUsesSkill(skill) and events.IsDirect(skill)
-			and (skill ~= ctx.mainSkill or ctx.activity > 0) then
+		local effect, main = skill.activeEffect.grantedEffect, skill == ctx.mainSkill
+		if skill.skillTypes[SkillType.CausesBurning] and not skill.minion
+			and (main and ctx.activity > 0 or not main and playerUsesSkill(skill) and events.IsDirect(skill)) then
 			local probe = ctx.probeSkill(skill)
 			if probe and (probe.player.output.FireDot or 0) > 0 then
 				local use = ctx.facts.Use(skill)
 				if use.kind == "main" or use.kind == "linked" then
-					ctx.propose({ var = "conditionEnemyBurning", label = effect.name .. " burns the enemy", reason = "Enabled skill: " .. effect.name .. ".",
+					return ctx.propose({ var = "conditionEnemyBurning", label = effect.name .. " burns the enemy", reason = "Enabled skill: " .. effect.name .. ".",
 						assumption = policy.Scenario("You keep the enemy in " .. effect.name .. "."), about = { on = effect.name .. " burns it" } })
 				elseif effect.id:match("^RighteousFire") then
 					if advanced.Reaches(ctx, advanced.Radius(ctx, skill)) then
-						ctx.propose({ var = "conditionEnemyBurning", label = effect.name .. " burns the enemy", reason = "Enabled skill: " .. effect.name .. ".",
+						return ctx.propose({ var = "conditionEnemyBurning", label = effect.name .. " burns the enemy", reason = "Enabled skill: " .. effect.name .. ".",
 							assumption = policy.Scenario("You fight close enough for " .. effect.name .. "."), about = { on = "the enemy is inside your " .. effect.name } })
-					else
-						ctx.decline("conditionEnemyBurning", "your enemy is outside your " .. effect.name)
 					end
+					other = other or { "your enemy is outside your " .. effect.name }
 				else
-					ctx.decline("conditionEnemyBurning", "your main skill doesn't burn it", "Only while you also use " .. effect.name .. ".", nil, { only = effect.name })
+					other = other or { "your main skill doesn't burn it", "Only while you also use " .. effect.name .. ".", nil, { only = effect.name } }
 				end
-				return
 			end
 		end
 	end
+	if other then ctx.decline("conditionEnemyBurning", unpack(other, 1, 4)) end
 end
 
 -- Stage 6: damaging ailments inflicted by the main skill's hits.
@@ -1664,7 +1683,7 @@ local function detect(build, mapping, seconds, planned, settings)
 	scans[suggestions] = { build = build, mapping = mapping, seconds = ctx.seconds, pace = ctx.pace, report = report, signature = "",
 		damageSkill = ctx.originalBuild ~= build and ctx.mainSkill.activeEffect.grantedEffect.name or nil,
 		damageGroup = ctx.originalBuild ~= build and ctx.originalBuild.mainSocketGroup or nil, noDamage = noDamage(ctx.env),
-		flasks = ctx.pace.tier and flaskSupply(ctx) or { }, tooWeak = ctx.tooWeak or { }, settings = settings, outputRevision = build.outputRevision, source = sourceStamp(build) }
+		flasks = ctx.pace.tier and flaskSupply(ctx) or { }, tooWeak = ctx.tooWeak or { }, context = ctx, settings = settings, outputRevision = build.outputRevision, source = sourceStamp(build) }
 	return suggestions, report
 end
 -- Returns suggestions (proposals the user can select) and the full report.
@@ -2193,6 +2212,47 @@ local function recountRage(build, pace, report, applied, input)
 	end
 end
 
+-- The scan compares your Energy Shield with the hits before the buffs of the setup. Compare
+-- them again in the finished setup, without the settings that follow from it.
+local shieldVars = { "conditionFullEnergyShield", "conditionHaveEnergyShield", "conditionFullLife" }
+local function recountShield(build, ctx, report, applied, draft, base, editedSet, settings)
+	local entries, before = { }, { }
+	for _, entry in ipairs(report) do
+		if entry.about and isValueInArray(shieldVars, entry.var) and not (editedSet and editedSet.autoOverrides or { })[entry.var]
+			and not profiles.KeepsSetting(entry.var, settings) then entries[entry.var] = entry end
+	end
+	local hit = next(entries) and ctx.facts.SingleHit()
+	if not hit or hit.esLost <= 0 then return end
+	for var in pairs(entries) do before[var], draft.input[var] = draft.input[var], nil end
+	build.configTab:BuildModList()
+	local again = setmetatable({ found = { } }, { __index = ctx })
+	addHelpers(again)
+	withIsolatedCalc(function()
+		local env = build.calcsTab.calcs.initEnv(build, "CALCULATOR")
+		build.calcsTab.calcs.perform(env)
+		-- Your main skill does no damage, so the scan looked at another skill
+		if ctx.originalBuild.mainSocketGroup ~= build.mainSocketGroup then env.damageOutput = ctx.env.player.output end
+		again.env, again.combatEnv = env, env
+		again.facts = model.Facts(again)
+		resources.Detect(again)
+		advanced.Life(again)
+	end)
+	for var, entry in pairs(entries) do
+		local fresh = again.found[var]
+		if fresh then
+			fresh.assessment, fresh.settings, fresh.current = entry.assessment, entry.settings, entry.current
+			wipeTable(entry)
+			for key, value in pairs(fresh) do entry[key] = value end
+			approveSetup({ entry }, base, editedSet)
+			applied[var] = nil
+			applySelected(build.configTab, { entry }, applied)
+		else
+			draft.input[var] = before[var]
+		end
+	end
+	build.configTab:BuildModList()
+end
+
 -- Returns the draft config set, a summary for the setup popup, the report and
 -- the applied entries. The draft is not installed; the caller decides.
 function M.BuildSetup(build, base, mapping, settings, editedSet)
@@ -2248,6 +2308,8 @@ function M.BuildSetup(build, base, mapping, settings, editedSet)
 		end
 	end
 	config:BuildModList()
+	recountShield(isolated, scans[entries].context, report, applied, draft, base, editedSet, settings)
+	scans[entries].context = nil
 	if not scans[entries].damageSkill and edits.multiplierRage == nil then
 		recountRage(isolated, scans[entries].pace, report, applied, draft.input)
 	end

@@ -10,16 +10,13 @@ local model = require("Modules.ConfigAutoModel")
 local PaceControl = newClass("ConfigPaceControl", "Control", "TooltipHost")
 
 -- Chart colours checked for colour blindness and contrast on the popup background.
-local fightColour, travelColour, idleColour = charts.counts, "^x3987E5", charts.idle
-local title, muted = "^xE9C686", "^xB3BABF"
+local colours, text, heading = charts.colours, charts.Text, charts.Heading
+local fightColour, travelColour, idleColour = colours.counts, "^x3987E5", colours.idle
+local muted = colours.label
 
 local function box(colour, x, y, w, h)
 	SetDrawColor(colour)
 	DrawImage(nil, x, y, w, h)
-end
-local function text(x, y, size, label, align)
-	SetDrawColor(1, 1, 1)
-	DrawString(x, y, align or "LEFT", size, "VAR", label)
 end
 local function seconds(value)
 	return fmt(value < 1 and "%.2fs" or "%.1fs", value)
@@ -49,8 +46,8 @@ end
 function PaceControl:DrawCycle(x, y, w)
 	local pace = self.pace
 	local total = pace.killTime + pace.travel
-	text(x, y, 16, title .. "One pack, then the next")
 	local legend = x + w - 150
+	heading(x, y, w - 160, "One pack, then the next")
 	box(fightColour, legend, y + 3, 10, 10)
 	text(legend + 15, y, 14, "^7Killing")
 	box(travelColour, legend + 78, y + 3, 10, 10)
@@ -76,7 +73,6 @@ function PaceControl:DrawBossFight(x, y, w)
 	local pace = self.pace
 	local parts = pace.phases + 1
 	local attack, total = pace.bossTime / parts, pace.bossTime + pace.phases * pace.phaseTime
-	text(x, y, 16, title .. "Life of the boss")
 	local top, h = y + 26, 60
 	local function legend(right, colour, label)
 		local size = DrawStringWidth(14, "VAR", label)
@@ -85,7 +81,7 @@ function PaceControl:DrawBossFight(x, y, w)
 		return right - size - 32
 	end
 	local next = pace.phases > 0 and legend(x + w, idleColour, "You can't hit it") or x + w
-	legend(next, fightColour, "Attacking")
+	heading(x, y, legend(next, fightColour, "Attacking") - x, "Life of the boss")
 	local function at(time) return m_floor(x + w * time / total) end
 	local function level(life) return top + h * (1 - life) end
 	for part = 1, parts do
@@ -107,7 +103,7 @@ function PaceControl:DrawBossFight(x, y, w)
 				"The boss leaves or can't be damaged. Charges and buffs can run out here.", "PoB assumes the number and length of these pauses.")
 		end
 	end
-	box(charts.grid, x, top + h, w, 1)
+	box(colours.grid, x, top + h, w, 1)
 	text(x, top + h + 4, 14, muted .. "0s")
 	text(x + w, top + h + 4, 14, muted .. seconds(total), "RIGHT_X")
 end
@@ -127,7 +123,7 @@ end
 
 function PaceControl:DrawTravel(x, y, w)
 	local pace, mover, blink = self.pace, self.pace.mover, self.pace.blink
-	text(x, y, 16, title .. fmt("Reaching the next pack, %s metres away", count(pace.distance)))
+	heading(x, y, w, "To the next pack", fmt("%s metres away", count(pace.distance)))
 	local bars = { { name = "Walking", value = pace.walkTime, fmt("Walking: %.1f metres per second", pace.walkSpeed),
 		"How fast you run, with your boots, passives and buffs." } }
 	if mover then
@@ -146,7 +142,7 @@ end
 function PaceControl:DrawMonsters(x, y, w)
 	local pace = self.pace
 	local action = pace.speed > 0 and 1 / pace.speed or 0
-	text(x, y, 16, title .. "How long monsters live")
+	heading(x, y, w, "How long monsters live")
 	local monsters, dies = model.Policy.Monsters(pace), "Normal monsters survive a hit."
 	if action == 0 then
 		dies = nil
@@ -157,10 +153,13 @@ function PaceControl:DrawMonsters(x, y, w)
 	elseif monsters[1].time <= action then
 		dies = "Only normal monsters die in one hit."
 	end
-	charts.Monsters(monsters, x, y + 26, w, function(zx, zy, zw, zh, monster)
-		self:Zone(zx, zy, zw, zh, fmt("%s monster: %s life", monster.name, count(monster.life)),
+	local rows = charts.Monsters(monsters)
+	charts.Align(rows, w)
+	for index, monster in ipairs(monsters) do
+		rows[index].draw(x, y + 8 + index * 18, w)
+		self:Zone(x, y + 8 + index * 18, w, 18, fmt("%s monster: %s life", monster.name, count(monster.life)),
 			fmt("You deal %s damage per second, before extra buffs.", count(pace.dps)), "Modifiers of magic and rare monsters are not counted.")
-	end)
+	end
 	y = y + 34 + #monsters * 18
 	text(x, y, 14, muted .. (dies and fmt("You hit once every %s.", seconds(action)) or "Your skill deals damage without hits."))
 	if dies then text(x, y + 18, 14, muted .. dies) end
@@ -170,7 +169,7 @@ end
 function PaceControl:DrawCharges(x, y, w, h)
 	local columns = false
 	for _, charge in ipairs(self.charges) do columns = columns or charge.calculation.shares end
-	text(x, y, 16, title .. "Charges you have" .. muted .. (not columns and "" or self.pace.tier and "  (taller = more of the time you attack)" or "  (taller = more of the time)"))
+	heading(x, y, w, "Charges you have", columns and "taller = more of the time" or nil)
 	if #self.charges == 0 then
 		text(x, y + 28, 14, muted .. "Your build gains no Charges here.")
 		return
@@ -195,7 +194,7 @@ end
 
 function PaceControl:DrawNumbers(x, y, w)
 	local pace = self.pace
-	text(x, y, 16, title .. "Numbers used")
+	heading(x, y, w, "Numbers used")
 	local rows = { { "Enemy hits at you", fmt("%.1f/s", pace.incoming), "Assumed" } }
 	if pace.tier then
 		rows = {

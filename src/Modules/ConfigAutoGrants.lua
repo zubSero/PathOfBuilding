@@ -89,6 +89,8 @@ local triggers = {
 	{ "when you hit a (%a+) enemy", "hit", "against %1 enemies" },
 	{ "on hit", "hit" },
 	{ "on block", "block" },
+	{ "when you block attack damage", "blockAttack" },
+	{ "when you block spell damage", "blockSpell" },
 	{ "when you block", "block" },
 	{ "when you suppress t?h?e?i?r? ?spell damage", "suppress" },
 	{ "when you are hit", "beenHit" },
@@ -364,14 +366,25 @@ end
 function Grants.Hitters(context)
 	if context.hitters then return context.hitters end
 	local env, main, result = context.env, context.mainSkill, { }
+	local counted = { [main] = true }
 	if main.skillFlags.hit and model.SkillEnabled(main) and not main.minion then
 		t_insert(result, { skill = main, hits = policy.HitRate(context, env.player.output), output = env.player.output, own = context.selfHit })
 	end
 	for _, skill in ipairs(model.ActiveSkills(env)) do
-		if skill ~= main and skill.skillFlags.hit and not skill.minion and not skill.skillFlags.totem and not skill.skillFlags.trap and not skill.skillFlags.mine then
+		if not counted[skill] and skill.skillFlags.hit and not skill.minion and not skill.skillFlags.totem and not skill.skillFlags.trap and not skill.skillFlags.mine then
 			local use = context.facts.Use(skill)
 			if use.kind == "linked" and use.hits > 0 then
-				t_insert(result, { skill = skill, hits = use.hits, output = use.output, own = true, link = use.link })
+				local output = use.output
+				-- It needs Souls, so most of the time you use the normal version. https://poedb.tw/us/Vaal_Lightning_Strike
+				if skill.skillTypes[SkillType.Vaal] then
+					local name = skill.activeEffect.grantedEffect.name:gsub("^Vaal ", "")
+					for _, normal in ipairs(model.ActiveSkills(env)) do
+						local probe = normal.activeEffect.grantedEffect.name == name and context.facts.Probe(normal)
+						if probe then skill, output = normal, probe.player.output break end
+					end
+				end
+				if not counted[skill] then t_insert(result, { skill = skill, hits = use.hits, output = output, own = true, link = use.link }) end
+				counted[skill] = true
 			end
 		end
 	end
@@ -476,13 +489,16 @@ function Grants.Rate(context, grant)
 			local created = context.found.minionsConditionCreatedRecently
 			if created and not created.review then return 1, nil, true end
 			why = { off = "it needs minions that are at most 4 seconds old", share = created and created.about and created.about.share }
-		elseif event == "block" or event == "suppress" or event == "beenHit" then
+		elseif event == "block" or event == "blockAttack" or event == "blockSpell" or event == "suppress" or event == "beenHit" then
 			local incoming = policy.Incoming(settings, (context.combatEnv or env).player.output, env.configInput.enemyDamageType)
 			if event == "beenHit" then
 				rate = 0
 				for _, kind in ipairs(incoming.categories) do rate = rate + kind.rate end
 			else
-				rate = event == "block" and policy.BlockRate(context, (context.combatEnv or env).player.output) or incoming.suppressionRate
+				-- `blocks` also knows that your chance can change after a block
+				local blocks = context.blocks or incoming
+				rate = event == "block" and blocks.blockRate or event == "blockAttack" and blocks.attackBlockRate
+					or event == "blockSpell" and blocks.spellBlockRate or incoming.suppressionRate
 			end
 		elseif event == "time" then
 			rate = 1 / grant.interval
@@ -500,7 +516,8 @@ function Grants.Rate(context, grant)
 				if cooldown > 0 then rate = m_max(rate, 1 / cooldown) end
 			end
 			-- https://poedb.tw/us/Autoexertion
-			if rate == 0 then return nil, silent and grant.charges and { off = "Autoexertion stops your Warcries from giving you Charges" } or nil end
+			if rate == 0 then return nil, silent and grant.charges and { off = "Autoexertion stops your Warcries from giving you Charges",
+				offMore = "Use the Warcry yourself to get them." } or nil end
 		elseif event == "mana" or event == "life" then
 			rate = (out[event == "mana" and "ManaPerSecondCost" or "LifePerSecondCost"] or 0) * policy.Activity(context, out) / grant.spent
 		elseif event == "ailment" then
@@ -637,16 +654,16 @@ local function fortification(context, lines)
 		end
 		gains = hits * fighting + perPack * m_max(1, packs)
 		enough = gains >= m_min(cap, 3 * m_max(1, pace.volleyTime * pace.speed))
-		assumption = policy.Scenario("Hits on normal monsters give a lot of Fortification.")
+		assumption = policy.Scenario("Hits on normal monsters give a lot of Fortification.", "PoB assumes hits on normal monsters give a lot of it.")
 		off = string.format("only %.1f hits give it before you reach the next pack", gains)
 	else
 		enough = gains >= cap
-		assumption = policy.Scenario("Each hit gives at least 1 Fortification.")
+		assumption = policy.Scenario("Each hit gives at least 1 Fortification.", "PoB assumes each hit gives at least 1. Very weak hits can give none.")
 		off = string.format("each hit has to give about %.0f to stay at %g", math.ceil(cap / gains), cap)
 	end
 	context.suggest("buffFortification", string.format("%s\nAbout %.1f hits that Fortify still last out of %gs, for a maximum of %g.", reason, gains, duration, cap), not enough,
 		"Fortification", nil, nil, assumption, nil, nil, { off = not enough and off or nil, on = enough and "your hits give it often enough" or nil,
-			onMore = enough and string.format("About %.0f of them still count at any moment.", gains) or nil, data = { hits = gains, duration = duration, limit = cap } })
+			onMore = enough and string.format("About %.0f of your hits still count at any moment.", gains) or nil, data = { hits = gains, duration = duration, limit = cap } })
 end
 
 -- Focus is yours to use, and nothing in a build tells how often you do.
@@ -681,6 +698,8 @@ function Grants.Detect(context)
 			found[var] = entry
 			t_insert(order, var)
 		end
+		-- Some bosses can't be Taunted, or only once every 8 seconds: https://poedb.tw/us/Taunt
+		if var == "conditionEnemyTaunted" and not context.mapping then why = why or { off = "some bosses can't be Taunted, or only every 8s" } end
 		if why or not rate or not duration then
 			t_insert(entry.declined, { source = source, about = Grants.Worded(why or { off = "PoB has no source for how long it lasts" }, source) })
 		elseif rate > 0 then
@@ -739,7 +758,7 @@ function Grants.Detect(context)
 					elseif skill.minion then
 						local probe = facts.Probe(skill)
 						if probe and probe.minion then
-							rate = (use.kind == "main" and policy.HitRate(context, probe.minion.output) or policy.RawHitRate(probe.minion.output))
+							rate = facts.MinionHitRate(skill) * (use.kind == "main" and policy.Activity(context, probe.minion.output, "hit") or 1)
 								* m_max(1, probe.player.output.ActiveMinionLimit or 1) * chance / 100
 						end
 					elseif use.kind == "main" or use.kind == "linked" then
@@ -773,11 +792,13 @@ function Grants.Detect(context)
 			local about = { data = { rate = entry.rate, duration = duration, limit = cap, monsters = monsters } }
 			if amount >= 1 then
 				about.on = string.format("you keep about %d on the enemy", amount)
+				local rare = monsters and m_min(cap, math.floor(reached(m_max(1, monsters[3].time * speed)) + 0.5)) or amount
+				if rare > amount then about.onMore = string.format("Rare monsters live longer: about %d there.", rare) end
 			else
 				about.off = hits and "monsters die before it helps" or "you keep less than one on average"
 				about.offMore = hits and policy.TooFast(monsters) or nil
 			end
-			local assumption = policy.Scenario("You keep hitting the enemy.")
+			local assumption = policy.Scenario("You keep hitting the enemy.", "PoB assumes you keep hitting.")
 			assumption.automatic = amount >= 1
 			context.suggest(var, table.concat(entry.sources, "\n") .. string.format("\n%.2f applications per second, about %.1f on average, maximum %d.",
 				entry.rate, m_min(cap, entry.expected), cap), amount < 1, effect[3] .. ": " .. m_max(1, amount), m_max(1, amount), nil, assumption, nil, nil, about)

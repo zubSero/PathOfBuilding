@@ -8,7 +8,6 @@ local mechanics = require("Modules.ConfigAutoRulesCombat").Mechanics
 local scan = require("Modules.ConfigAutoScan")
 local grants = require("Modules.ConfigAutoGrants")
 local rules = require("Modules.ConfigAutoRulesBuild")
-local effectTooltip = require("Modules.ConfigEffectTooltip")
 local ailments, guided = rules.Advanced.ailments, rules.Guided
 local plainText = model.Text
 local t_insert = table.insert
@@ -27,6 +26,7 @@ local ailmentTexts = {
 	Scorch = { "Enemy Scorched", "-%g%% Resistances" },
 	Brittle = { "Enemy Brittle", "+%g%% base crit chance" },
 	Sap = { "Enemy Sapped", "Deals %g%% less damage" },
+	Elusive = { "Elusive", "%g%% effect" },
 	Bleed = { "Enemy Bleeding" }, Poison = { "Enemy Poisoned" }, Ignite = { "Enemy Ignited" }, Freeze = { "Enemy Frozen" },
 	["Fire Exposure"] = { "Enemy Fire Exposure" }, ["Cold Exposure"] = { "Enemy Cold Exposure" }, ["Lightning Exposure"] = { "Enemy Lightning Exposure" },
 }
@@ -228,7 +228,8 @@ local function identify(build, source, mods, skills)
 	elseif node then
 		if node.x and node.y then source.nodeId, source.target = node.id, "Tree" end
 		source.location = node.type
-		source.place = node.ascendancyName and "passive in your ascendancy"
+		source.place = node.ascendancyName and (source.count and source.count .. " passives" or "passive") .. " in your ascendancy"
+			or source.count and source.count .. " passives on your tree"
 			or (node.type == "Keystone" and "keystone" or node.type == "Mastery" and "mastery" or "passive") .. " on your tree"
 		source.sprite = node.sprites and node.sprites[node.type:lower() .. "Active"]
 	elseif id == "Custom" or id:match("^Custom:") then
@@ -296,6 +297,11 @@ end
 -- encounter. A higher maximum is useful context but cannot grant a charge.
 -- https://poedb.tw/us/Swagger  https://poedb.tw/us/Savagery  https://poedb.tw/us/Rage
 local function stackSources(build, env, rows, lines)
+	local function from(source, line)
+		-- Several passives can have the same name
+		if line.nodeId and source.nodeId and source.nodeId ~= line.nodeId then source.count = (source.count or 1) + 1 end
+		source.nodeId, source.itemId = line.nodeId, line.itemId
+	end
 	local db, output = env.player.modDB, env.player.output
 	local rage = rows.multiplierRage
 	for _, line in ipairs(lines) do
@@ -309,12 +315,12 @@ local function stackSources(build, env, rows, lines)
 		elseif amount then
 			source = add(rage, line.name, "+" .. amount .. " Rage on " .. qualifier, nil, line.location, line.text)
 		end
-		if source then source.nodeId, source.itemId = line.nodeId, line.itemId end
+		if source then from(source, line) end
 	end
 	for _, found in ipairs(grants.FortifySources(env, lines)) do
 		local line = found.line
 		local source = add(rows.buffFortification, line.name, found.kill and "After a kill" or terms(line.text) or "When you hit", found.kill and "KilledRecently" or nil, line.location, line.text)
-		source.nodeId, source.itemId = line.nodeId, line.itemId
+		from(source, line)
 	end
 	if #rage.sources == 0 then modifierSources(build, rage, db, "Condition:CanGainRage") end
 	-- https://poedb.tw/us/Kingmaker
@@ -424,6 +430,7 @@ local function counters(row)
 	if kind then
 		return { [kind .. "Charges"] = true, ["Removable" .. kind .. "Charges"] = true, TotalCharges = true, RemovableTotalCharges = true }
 	end
+	if row.var == "buffElusive" then return { ElusiveEffectMod = true } end
 	return { [row.var == "multiplierRage" and "Rage" or row.var == "buffFortification" and "FortificationStacks" or "Current" .. row.name] = true }
 end
 
@@ -705,7 +712,6 @@ function M.Flasks(config, summary)
 	for _, flask in ipairs(row.flasks) do
 		local source = { name = flask.name, itemId = flask.id }
 		identify(config.build, source, { }, { })
-		source.trigger = plainText.FlaskTime(flask, row.total)
 		t_insert(row.sources, source)
 	end
 	return row
@@ -729,8 +735,7 @@ function M.FlaskImpact(config, row, summary)
 			if control.selItemId == item.id and slot:match("^Flask") then active[control], control.active = control.active or false, false end
 		end
 		for _, entry in ipairs(summary) do
-			local source = entry.about and entry.about.flask or effectTooltip.FromSentences(entry).flask
-			if source and source:sub(1, #item.name) == item.name and input[entry.var] and saved[entry.var] == nil then
+			if entry.about and entry.about.flask == item.name and input[entry.var] and saved[entry.var] == nil then
 				saved[entry.var], input[entry.var] = input[entry.var], nil
 			end
 		end
@@ -847,7 +852,7 @@ end
 
 -- What the rule of a setting names as its source
 local function namedSource(entry)
-	return entry.about and entry.about.evidence or effectTooltip.FromSentences({ reason = entry.reason }).evidence
+	return entry.about and entry.about.evidence or entry.reason:match("^[^\n]*")
 end
 
 -- Find that source in the build.
@@ -862,7 +867,7 @@ local function scanSource(row, evidence, lines, skills)
 	end
 	local best
 	for name, skill in pairs(skills) do
-		if evidence:find(name, 1, true) and (not best or #name > #best) and skill.activeEffect.grantedEffect.name == name then best = name end
+		if evidence:find(name, 1, true) and (not best or #name > #best or #name == #best and name < best) and skill.activeEffect.grantedEffect.name == name then best = name end
 	end
 	if best then add(row, best, nil, nil, nil, nil, skills[best]) end
 end
@@ -939,9 +944,13 @@ function M.Others(config, edited, summary, rows)
 			row.reason, row.changed = checked.reason, changed or nil
 			row.answer, row.question, row.about = checked.answer, checked.question, checked.about
 			if changed then
-				-- Without a number PoB assumes that all your Totems are up
-				if var == "TotemsSummoned" then changed.now = changed.now or "your maximum" end
-				row.value = changed.now and changed.now:gsub("^your m", "M") or "Not set"
+				row.value = changed.now or "Not set"
+				-- Without a number PoB counts all your Totems, so nothing is left out
+				if var == "TotemsSummoned" and not changed.now and (env.player.output.TotemsSummoned or 0) > 0 then
+					row.always, row.active, row.changed, row.amount = true, true, nil, env.player.output.TotemsSummoned
+					row.maximum, row.value = row.amount, row.amount .. " / " .. row.amount
+					row.about = { on = "PoB counts all the Totems you can have", onMore = "You had " .. changed.before .. " before. Enter a lower number if you don't keep them all up." }
+				end
 			end
 			if row.reason then
 				scanSource(row, namedSource(checked), lines, skills)
@@ -975,7 +984,7 @@ function M.Others(config, edited, summary, rows)
 	return list
 end
 
-function M.Collect(config, edited)
+function M.Collect(config, edited, summary)
 	local build = config.build
 	local env = build.calcsTab.mainEnv
 	if not env or not env.player.output then return { } end
@@ -1030,6 +1039,13 @@ function M.Collect(config, edited)
 		local row = effect("conditionEnemy" .. stat, element .. " Exposure", enemy:GetCondition("Has" .. stat))
 		row.exposure, row.actor, row.flag = env.enemy.output[stat], "enemy", "Has" .. stat
 		if row.exposure then
+			-- With curses and other effects on the enemy, before Penetration
+			local resist, names = element .. "Resist", { element .. "Resist", "ElementalResist" }
+			if not enemy:Override(nil, resist) and not db:Flag(nil, "Enemy" .. resist .. "EqualToYours") then
+				local total, scale = enemy:Sum("BASE", nil, unpack(names)), math.max(calcLib.mod(enemy, nil, unpack(names)), 0)
+				local function limit(value) return math.max(math.min(value * scale, data.misc.EnemyMaxResist), data.misc.ResistFloor) end
+				row.resist = { before = limit(total - row.exposure), after = limit(total) }
+			end
 			for _, entry in ipairs(enemy:Tabulate("BASE", nil, stat)) do
 				if entry.mod.source == "Config" then row.configExposure = entry.value end
 				if entry.mod.source == env.enemy.output[stat .. "Source"] then
@@ -1042,6 +1058,8 @@ function M.Collect(config, edited)
 		modifierSources(build, row, db, stat .. "Chance", "When you hit")
 		if #row.sources == 0 and mainName and skill.skillFlags["apply" .. stat] then add(row, mainName, "When you hit", nil, nil, nil, skill) end
 	end
+	local elusive = effect("buffElusive", "Elusive", db:GetCondition("Elusive"), round(out.ElusiveEffectMod or 0), nil, "overrideBuffElusive")
+	elusive.percent = true
 	for var, spec in pairs(model.Conditions) do
 		if env[spec.actor] and (var:match("^buff") or spec.actor ~= "player" or var == "conditionFullLife" or var == "conditionLeeching") then
 			local actorDB = env[spec.actor].modDB
@@ -1097,6 +1115,9 @@ function M.Collect(config, edited)
 		local var = row.var
 		row.configured = not not (config.input[var] and config.input[var] ~= 0)
 		row.edited = edited and (edited(var) or edited(row.amountVar))
+		-- A skill that works together with your main skill can be the one that applies it
+		local about = summary and summary[var] and summary[var].about
+		if about and about.hitter and skills[about.hitter] then add(row, about.hitter, "When you hit", nil, nil, nil, skills[about.hitter]) end
 		row.requested = row.configured and config.input[row.amountVar] or nil
 		if row.requested == 0 then row.requested = nil end
 		if row.active or row.configured or row.edited or #row.sources > 0 then

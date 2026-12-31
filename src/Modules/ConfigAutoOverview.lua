@@ -116,7 +116,8 @@ local function status(config, ui)
 	local count = state and state.updated or 0
 	local update = narrow and "Updates by itself." or "Updates by itself when you change your build."
 	if count > 0 then update = narrow and "Updated." or string.format("Updated for your current build: %d setting%s changed.", count, count == 1 and "" or "s") end
-	return (target and ("Enemy: " .. target .. ". ") or "") .. update
+	-- The boss is in the list next to your damage
+	return (target and set.autoActivity == "maps" and set.input.enemyIsBoss ~= "None" and ("Enemy: " .. target .. ". ") or "") .. update
 end
 
 local function caption(x, y, height, text, width, align)
@@ -208,7 +209,7 @@ local function setRows(view, config)
 	local summary = { }
 	for _, entry in ipairs(current or { }) do summary[entry.var] = entry end
 	view.custom = config.customModLines
-	list.list = sources.Collect(config, edited)
+	list.list = sources.Collect(config, edited, summary)
 	list.selIndex = nil
 	local fight = current and current.pace and sources.Fight(config, current)
 	-- Keep the last result while a changed build is being checked again, so
@@ -241,7 +242,8 @@ local function setRows(view, config)
 	local random = { }
 	for _, row in ipairs(view.others) do
 		local result = results[row.var]
-		if result and (result.off or false) == not row.configured then
+		if row.always then table.insert(list.list, row)
+		elseif result and (result.off or false) == not row.configured then
 			row.gain, row.also, row.small, row.gains = result.text, result.also, result.small, result.gains
 			-- A choice that only costs damage is not something you miss.
 			local worse = not row.configured and row.choice and (result.change or 0) < 0
@@ -286,7 +288,7 @@ local function setRows(view, config)
 		row.tooWeak = current and current.tooWeak[row.var]
 		row.estimate = current and baseline and row.edited and estimateFor(row, current, baseline) or nil
 		local result = results[row.var]
-		if row.active and not row.flasks and not row.gain and not row.small then
+		if row.active and not row.flasks and not row.always and not row.gain and not row.small then
 			row.measuring = not result
 			row.unmeasured = result and "PoB can't calculate your build without this, so it can't say how much it adds." or nil
 		end
@@ -325,7 +327,7 @@ local function checkImpact(view, config)
 			if row.flasks or not row.other and option and (row.active or row.configured and row.noImpact
 				or not row.configured and (option.type == "check" or row.on)) then queue(row) end
 		end
-		for _, row in ipairs(view.others) do queue(row) end
+		for _, row in ipairs(view.others) do if not row.always then queue(row) end end
 	end
 	local row = table.remove(impact.queue, 1)
 	if not row then return end
@@ -626,37 +628,12 @@ function M.OpenEffect(config, ui, row, action)
 	local canEdit = row.canEdit or row.killToggle
 	if not canEdit and not row.canRestore and #row.targets == 0 then return end
 	local controls, anchor = { }, { "TOPLEFT", nil, "TOPLEFT" }
-	local width = math.min(510, (main.screenW or 550) - 32)
-	local top = 26
-	local y = top
-	local function label(text, colour)
-		for _, line in ipairs(ui.WrapParagraphs(text, 16, width - 36)) do
-			table.insert(controls, new("LabelControl"):LabelControl(anchor, { 18, y, 0, 16 }, (colour or "^7") .. line))
-			y = y + 20
-		end
-	end
-	local amount, var = row.amountVar, row.var
+	local width = math.min(560, (main.screenW or 600) - 32)
+	local left, inner = 18, width - 36
+	local colours = charts.colours
+	local amount, var = canEdit and row.amountVar, row.var
 	local minimum = row.minimum or 0
 	local checked = not not (row.killToggle and row.killed or row.configured)
-	-- Say why the effect counts or not before asking for a change
-	label(StripEscapes(row.first))
-	if row.second and row.second ~= "" then label(StripEscapes(row.second), muted) end
-	if row.share then label(row.share .. ".", muted) end
-	if row.omission and not row.killToggle then label(row.omission, muted) end
-	local shown = effectTooltip.Charts(row)
-	for _, text in ipairs(shown.texts) do label(text) end
-	if row.estimate then label(row.estimate, muted) end
-	if #shown > 0 then
-		local size = { width - 36, charts.Height(shown) }
-		controls.charts = new("Control"):Control(anchor, { 18, y + 8, size[1], size[2] })
-		function controls.charts:Draw()
-			local x, top = self:GetPos()
-			charts.Draw(shown, x, top, size[1])
-		end
-		y = y + size[2] + 12
-	end
-	for _, line in ipairs(effectTooltip.Explain(row)) do label(line, muted) end
-	y = y + 8
 	-- An unchecked option can still have an old count in the full form.
 	-- PoB stores a distance in tenths of a metre
 	local scale = row.scale or 1
@@ -666,6 +643,64 @@ function M.OpenEffect(config, ui, row, action)
 		if value and row.scale then value = round(value * scale) end
 		if value and (row.percent or value % 1 == 0) and value >= minimum and (not row.maximum or value <= row.maximum) then return value end
 	end
+	local function changed()
+		if not canEdit then return false end
+		if amount then
+			local value = number()
+			return value ~= nil and (value ~= original or value == 0 and row.configured)
+		end
+		return not not controls.value.state ~= checked
+	end
+
+	-- The reason, the result, your own choice, the calculation and the sources, always in
+	-- this order. A part without anything to say is not there.
+	local list = { }
+	local function line(text, colour, size) charts.Lines(list, text, inner, colour, size) end
+	local shown = effectTooltip.Charts(row, inner, amount and {
+		amount = function() return controls.value and number() or row.amount or 0 end, stale = changed,
+		least = 84 + (row.maximum and 60 or 48) })
+	local tiles, notes = charts.Sum(row)
+	-- How long monsters live is the whole answer
+	if shown.monsters then tiles, notes = { }, { } end
+	-- A chart, the calculation or the source itself says the same below
+	local quoted = row.active and row.linkLine == 1 and #row.targets > 0 and effectTooltip.Quote(row, row.sources[1])
+	if not quoted and row.first ~= row.measured or #shown == 0 and #tiles == 0 then line(StripEscapes(row.first), "^7", 16) end
+	if row.linkLine ~= 2 and row.second and row.second ~= "" and row.second ~= row.measured then line(StripEscapes(row.second), muted) end
+	if #list > 0 then table.insert(list, charts.Space(4)) end
+	local field = shown.field and #list + shown.field
+	for _, item in ipairs(shown) do table.insert(list, item) end
+	if amount and original ~= row.amount then
+		line("You entered " .. original .. (row.overCap and ", but your build can only have " .. row.maximum .. "." or ". PoB counts " .. row.amount .. "."), amber)
+	end
+	if row.estimate then line(row.estimate, muted) end
+	if canEdit and not amount then
+		if #shown > 0 then table.insert(list, charts.Space(2)) end
+		table.insert(list, charts.Space(20))
+		field = #list
+		if row.killToggle then line("This counts for every bonus in this setup that needs a kill.", muted)
+		elseif row.list and checked then line("Untick it to go back to PoB's own choice.", muted)
+		elseif row.changed then line("Tick it to use what you had before Auto-configure.", muted) end
+	end
+	local extra = effectTooltip.Notes(row, inner, shown)
+	if #tiles + #notes + #extra > 0 then
+		table.insert(list, charts.Space(4))
+		if #tiles > 0 then
+			table.insert(list, { height = 20, draw = function(x, y, w) charts.Heading(x, y, w, "How PoB counts it") end })
+			charts.Tiles(list, tiles, inner)
+		end
+		for _, text in ipairs(notes) do line(text, muted) end
+		for _, item in ipairs(extra) do table.insert(list, item) end
+	end
+	local top = 24
+	local height = charts.Height(list)
+	controls.body = new("Control"):Control(anchor, { left, top, inner, height })
+	function controls.body:Draw()
+		local x, y = self:GetPos()
+		charts.Draw(list, x, y, inner)
+	end
+	local fieldY = top
+	for index = 1, (field or 1) - 1 do fieldY = fieldY + charts.Height({ list[index] }) end
+
 	local function apply()
 		if config.configSets[config.activeConfigSetId] ~= set then return end
 		if row.killToggle then
@@ -687,65 +722,58 @@ function M.OpenEffect(config, ui, row, action)
 		commitEdit(config, ui, set)
 		main:ClosePopup()
 	end
-	if canEdit and amount then
-		if original ~= row.amount then label("You entered " .. original .. (row.overCap and ", but your build can only have " .. row.maximum .. "." or ". PoB counts " .. row.amount .. "."), amber) end
-		local range = row.maximum and (minimum .. " to " .. row.maximum) or (minimum .. " or more")
-		local suffix = row.percent and "% effect in your fights" or row.scale and "metres in your fights" or row.title .. " in your fights"
-		controls.value = new("EditControl"):EditControl(anchor, { 18, y, 76, 22 }, tostring(original and original / scale), nil, (row.percent or row.scale) and "^%d%." or "%D", 10)
+	if amount then
+		local suffix = row.scale and "metres" or (row.percent and "% " or "") .. (row.maximum and "of " .. row.maximum / scale or "")
+		local x = left + inner - 84 - (row.maximum and 60 or 48) + 12
+		controls.value = new("EditControl"):EditControl(anchor, { x, fieldY - 3, 76, 20 }, tostring(original and original / scale), nil, (row.percent or row.scale) and "^%d%." or "%D", 10)
 		controls.value.enterFunc = function() controls.apply:Click() end
+		controls.value.tooltipText = row.maximum and "From " .. minimum / scale .. " to " .. row.maximum / scale .. "." or "At least " .. minimum / scale .. "."
 		local onKey = controls.value.OnKeyDown
 		function controls.value:OnKeyDown(key, doubleClick)
 			if key == "ESCAPE" then main:ClosePopup(); return end
 			return onKey(self, key, doubleClick)
 		end
-		controls.value:SelectAll()
-		controls.hint = new("LabelControl"):LabelControl(anchor, { 106, y + 3, 0, 16 }, function()
-			return (number() and "^7" or colorCodes.WARNING) .. suffix .. "  (" .. range .. ")"
-		end)
-		y = y + 38
-	elseif canEdit then
-		local title = row.killToggle and "You've Killed Recently" or row.options and "Count " .. row.name or row.changed and "Use " .. row.changed.before
-			or row.list and "Use " .. row.value or "This is active in my fights"
-		controls.value = new("CheckBoxControl"):CheckBoxControl(anchor, { 18, y, 20 }, title, nil, nil, checked)
-		controls.value.labelRight = true
-		if row.killToggle then
-			y = y + 24
-			label("This counts for every bonus in this setup that needs a kill.", muted)
-			y = y + 12
-		else
-			y = y + 24
-			label(checked and (row.list and "Untick it to go back to PoB's own choice." or "Untick it to leave this out of your damage and defences in this setup.")
-				or row.changed and "Tick it to use what you had before Auto-configure." .. (row.gain and " That gives " .. row.gain .. "." or "")
-				or "Tick it to count this in your damage and defences in this setup." .. (row.gain and " That gives " .. row.gain .. "." or ""), muted)
-			y = y + 12
+		-- The field has the focus, but the wheel is for the sources unless you point at the field
+		local onKeyUp = controls.value.OnKeyUp
+		function controls.value:OnKeyUp(key)
+			if key:match("^WHEEL") and not self:IsMouseOver() then
+				if controls.scrollBar then controls.scrollBar:Scroll(key == "WHEELUP" and -1 or 1) end
+				return self
+			end
+			return onKeyUp(self, key)
 		end
+		controls.value:SelectAll()
+		controls.hint = new("LabelControl"):LabelControl(anchor, { x + 82, fieldY, 0, 14 }, function()
+			return (number() and "^7" or colorCodes.WARNING) .. suffix
+		end)
+	elseif canEdit then
+		controls.value = new("CheckBoxControl"):CheckBoxControl(anchor, { left, fieldY - 1, 20 }, row.killToggle and "You've Killed Recently" or row.options and "Count " .. row.name
+			or row.changed and "Use " .. row.changed.before or row.list and "Use " .. row.value or "Count this in my fights", nil, nil, checked)
+		controls.value.labelRight = true
+	end
+	local y = top + height + 8
+	if #row.targets > 0 then
+		y = y + preview.Add(controls, anchor, row, config.build, left, y, inner, (main.screenH or 720) - y - 80, function(source)
+			main:ClosePopup()
+			openSource(config, source)
+		end) + 6
 	end
 	if canEdit then
 		controls.apply = new("ButtonControl"):ButtonControl(anchor, { width - 208, y, 88, 22 }, "Apply", apply)
-		controls.apply.enabled = function()
-			if amount then
-				local value = number()
-				return value ~= nil and (value ~= original or value == 0 and row.configured)
-			end
-			return not not controls.value.state ~= checked
-		end
+		controls.apply.shown, controls.apply.enabled = changed, changed
 	end
 	if row.canRestore then
-		controls.restore = new("ButtonControl"):ButtonControl(anchor, { 18, y, 140, 22 }, "Use automatic", function()
+		controls.restore = new("ButtonControl"):ButtonControl(anchor, { left, y, 140, 22 }, "Use automatic", function()
 			main:ClosePopup()
-			local reset = { var, amount }
+			local reset = { var, row.amountVar }
 			for child in pairs(row.with or { }) do table.insert(reset, child) end
 			ui.Select(config, set.autoActivity, reset, true)
 		end)
 		controls.restore.tooltipText = "Forget your own choice for this effect and let PoB decide again. Your other changes stay."
 	end
-	controls.close = new("ButtonControl"):ButtonControl(anchor, { width - 106, y, 88, 22 }, canEdit and "Cancel" or "Close", function() main:ClosePopup() end)
-	local height = preview.Add(controls, anchor, row, config.build, width, top, y + 40, function(source)
-		main:ClosePopup()
-		openSource(config, source)
-	end)
-	main:OpenPopup(width, height, row.title .. "   " .. row.value, controls, canEdit and "apply" or "close",
-		canEdit and amount and "value", "close")
+	controls.close = new("ButtonControl"):ButtonControl(anchor, { width - 106, y, 88, 22 }, function() return changed() and "Cancel" or "Close" end, function() main:ClosePopup() end)
+	main:OpenPopup(width, y + 36, row.title .. "   " .. row.value, controls, canEdit and "apply" or "close",
+		amount and "value", "close", controls.scrollBar and function() end)
 end
 
 return M

@@ -29,7 +29,7 @@ end
 local prose = {
 	eventRate = "About %.1f times in %.1fs. Active about %.0f%% of the time.",
 	chargeAverage = "You gain a charge about every %.1fs and each lasts %gs, so you have about %.1f on average.",
-	incomingScenario = "PoB assumes the enemy (%s) hits you %g times per second%s.",
+	incomingScenario = "PoB assumes the enemy (%s) hits you %s times per second%s.",
 	calculationModes = {
 		condition = "Uses your fight settings.",
 		explanation = "PoB uses the average here, not a peak or a lucky case.",
@@ -102,7 +102,7 @@ Preferences.fields = {
 		help = "You cover it on foot or with your travel skills." },
 	{ key = "bossHitsPerSecond", group = "pace", label = "Enemy hits at you in boss fights", unit = "/ second", default = 2, min = 0, max = 100,
 		help = "Attacks and spells from the boss." },
-	{ key = "incomingAttackShare", group = "pace", label = "Attacks among incoming hits (Average)", unit = "%", default = 50, min = 0, max = 100,
+	{ key = "incomingAttackShare", group = "pace", label = "Enemy hits that are attacks", unit = "%", default = 50, min = 0, max = 100,
 		help = "The rest are spell hits." },
 	{ key = "incomingDamageEventRate", group = "pace", label = "Lunaris damage events each second", unit = "/ second", default = 1, min = 0,
 		max = 100, help = "Damage events for Aspect of Lunaris." },
@@ -683,8 +683,9 @@ function Policy.Incoming(settings, output, category)
 	return result
 end
 
-function Policy.Scenario(description)
-	return { rule = "combat-scenario", automatic = true, description = "Combat assumption: " .. description }
+-- `note` says on the card what PoB assumes, when the rule has nothing better to say
+function Policy.Scenario(description, note)
+	return { rule = "combat-scenario", automatic = true, description = "Combat assumption: " .. description, note = note }
 end
 
 function Policy.SkillUse(cooldown, activity)
@@ -692,7 +693,7 @@ function Policy.SkillUse(cooldown, activity)
 	cooldown = type(cooldown) == "number" and activity > 0 and m_max(0, cooldown) / activity or nil
 	return {
 		rule = "skill-use", cooldown = cooldown, window = Policy.recentWindow,
-		automatic = cooldown ~= nil and cooldown <= Policy.recentWindow,
+		automatic = cooldown ~= nil and cooldown <= Policy.recentWindow, note = "PoB assumes you use it regularly.",
 		description = "Assumes regular use in combat. "
 			.. (cooldown and string.format("Cooldown about %.2fs.", cooldown)
 				or "Unknown cooldown; please confirm."),
@@ -987,6 +988,61 @@ function M.Facts(context)
 		if skill == context.mainSkill then return context.env end
 		return context.probeSkill(skill) or nil
 	end
+	-- The results of every skill of a minion that deals damage with hits. PoB calculates only
+	-- the one selected in the gem, but the minion uses them all.
+	function facts.MinionSkills(skill)
+		cached.minions = cached.minions or { }
+		if cached.minions[skill] then return cached.minions[skill] end
+		local result, probe = { }, facts.Probe(skill)
+		cached.minions[skill] = result
+		for index, used in ipairs(probe and probe.minion and probe.minion.activeSkillList or { }) do
+			local other = used == probe.minion.mainSkill and probe or used.skillFlags.hit and context.probeSkill(skill, index)
+			if other and M.HasGeneratingHit(other.minion.output) then t_insert(result, { skill = used, output = other.minion.output }) end
+		end
+		return result
+	end
+	-- How often one of these minions hits. A skill with a cooldown is used whenever it is ready,
+	-- and the others share the time that is left. CastRate leaves the cooldown out.
+	function facts.MinionHitRate(skill)
+		local rate, free, sum, count = 0, 1, 0, 0
+		for _, used in ipairs(facts.MinionSkills(skill)) do
+			local hits, out = Policy.RawHitRate(used.output), used.output
+			if (out.Cooldown or 0) > 0 then
+				rate, free = rate + hits, free - hits / m_max(0.01, out.CastRate or out.MainHand and out.MainHand.CastRate or 1)
+			else
+				sum, count = sum + hits, count + 1
+			end
+		end
+		return rate + (count > 0 and m_max(0, free) * sum / count or 0)
+	end
+	-- Your Energy Shield against the enemy's hits, per second. `full` is the share of the time
+	-- in which it is full. Leech ends when it is full and then has to build up again:
+	-- https://poedb.tw/us/Leech
+	function facts.Shield()
+		if cached.shield then return cached.shield end
+		local out, hit = context.env.damageOutput or context.env.player.output, facts.SingleHit()
+		local instant = m_max(0, out.EnergyShieldLeechInstantRate or 0)
+		local steady = m_max(0, out.EnergyShieldRegenRecovery or 0) + m_max(0, out.EnergyShieldOnHitRate or 0) + instant
+		local cap = m_max(0, (out.EnergyShieldLeechRate or 0) - instant)
+		local shield = { amount = out.EnergyShield or 0, loss = hit and hit.esLost * facts.Incoming().damage or 0, gain = steady + cap, full = 0 }
+		cached.shield = shield
+		if shield.loss <= 0 then shield.full = 1
+		elseif shield.loss < shield.gain then
+			local growth = ((out.EnergyShieldLeechInstances or 0) > 0 and out.EnergyShieldLeechInstanceRate or out.LifeLeechInstanceRate or 0)
+				* (out.EnergyShieldRecoveryRateMod or 1) * Policy.HitRate(context, out)
+			local leech, always = cap, context.env.player.modDB:Flag(nil, "CanLeechEnergyShieldOnFullEnergyShield") or cap <= 0 or growth <= 0
+			for _ = 1, always and 1 or 50 do
+				local recovery = steady + leech
+				shield.full = m_max(0, 1 - shield.loss / recovery)
+				if shield.full <= 0 or always then break end
+				-- The time between two moments of full Energy Shield, with one hit in each
+				local busy = shield.loss / recovery / shield.full / facts.Incoming().damage
+				local build = cap / growth
+				leech = (leech + (busy < build and growth * busy / 2 or cap * (1 - build / (2 * busy)))) / 2
+			end
+		end
+		return shield
+	end
 	function facts.Lines()
 		if not cached.lines then
 			cached.lines = { }
@@ -1161,14 +1217,23 @@ function M.Facts(context)
 			review = review, warcry = warcry } else cached.taunt = false end
 		return cached.taunt or nil
 	end
+	-- With your main skill, or a skill that it works together with
 	function facts.Ailment(name)
-		if not facts.MainHit() then return end
-		local out = facts.env.player.output
-		local rate = M.AilmentRate(facts.env, out, Policy.HitRate(context, out), name)
-		if rate > 0 then return { rate = rate, reason = "Your hits apply " .. name .. "." } end
+		local best
+		if facts.MainHit() then
+			local out = facts.env.player.output
+			best = { rate = M.AilmentRate(facts.env, out, Policy.HitRate(context, out), name), reason = "Your hits apply " .. name .. "." }
+		end
+		for _, hitter in ipairs(context.Hitters and context.Hitters() or { }) do
+			local rate = hitter.link and M.AilmentRate(facts.env, hitter.output, hitter.hits, name) or 0
+			if rate > (best and best.rate or 0) then
+				best = { rate = rate, reason = hitter.skill.activeEffect.grantedEffect.name .. " applies " .. name .. ".", skill = hitter.skill, output = hitter.output }
+			end
+		end
+		return best and best.rate > 0 and best or nil
 	end
 	-- Bleeding on yourself from the attacks that hit you: how often, how long and the source
-	-- PoeDb does not say whether a hit that you block counts. This assumes that it does.
+	-- PoeDb does not say whether a hit that you block counts. This assumes that it doesn't.
 	-- https://poedb.tw/us/The_Red_Trail
 	function facts.SelfBleed()
 		if cached.selfBleed ~= nil then return cached.selfBleed or nil end
@@ -1180,7 +1245,7 @@ function M.Facts(context)
 			local percent = tonumber(line.text:match("^([%d%.]+)%% chance to be inflicted with bleeding when hit by an attack$"))
 			if percent then chance = chance + percent; t_insert(sources, line.source) end
 		end
-		local rate = facts.Incoming().attack * m_min(100, chance) / 100 * (1 - m_min(100, out.BleedAvoidChance or 0) / 100)
+		local rate = facts.Incoming().attackDamage * m_min(100, chance) / 100 * (1 - m_min(100, out.BleedAvoidChance or 0) / 100)
 		if rate > 0 then
 			cached.selfBleed = { rate = rate, duration = data.misc.BleedDurationBase * calcLib.mod(db, nil, "SelfBleedDuration", "SelfAilmentDuration"),
 				reason = t_concat(sources, "\n") }
@@ -1191,19 +1256,30 @@ function M.Facts(context)
 		if cached.incoming then return cached.incoming end
 		local env, out = context.env, context.combatEnv.player.output
 		local category = env.configInput.enemyDamageType or "Average"
-		local incoming = { category = category, rate = 0, attack = 0, spellDamage = 0, damage = 0, elemental = { }, critical = 0 }
+		local incoming = { category = category, rate = 0, attack = 0, attackDamage = 0, spellDamage = 0, damage = 0, elemental = { }, critical = 0 }
 		cached.incoming = incoming
 		if category == "DamageOverTime" then return incoming end
-		for _, source in ipairs(Policy.Incoming(context.settings, out, category).categories) do
+		local taken, attacks, spells = Policy.Incoming(context.settings, out, category), 0, 0
+		for _, source in ipairs(taken.categories) do
+			if source.kind == "Melee" or source.kind == "Projectile" then attacks = attacks + source.rate
+			elseif source.kind ~= "Untyped" then spells = spells + source.rate end
+		end
+		for _, source in ipairs(taken.categories) do
 			local kind, rate = source.kind, source.rate
+			local attack = kind == "Melee" or kind == "Projectile"
 			incoming.rate = incoming.rate + rate
-			if kind == "Melee" or kind == "Projectile" then incoming.attack = incoming.attack + rate end
+			if attack then incoming.attack = incoming.attack + rate end
 			local block = source.blockChance
+			-- Your block chance can change after a block, and then these are the averages
+			if context.blocks and kind ~= "Untyped" and rate > 0 then
+				block = 100 * (attack and context.blocks.attackBlockRate / attacks or not attack and context.blocks.spellBlockRate / spells)
+			end
 			local damageRate = rate * ((out.BlockEffect or 100) >= 100 and (1 - m_min(100, block) / 100) or 1)
 			if (kind == "Spell" or kind == "SpellProjectile") and (out.SpellSuppressionEffect or 0) >= 100 then
 				damageRate = damageRate * (1 - m_min(100, out.EffectiveSpellSuppressionChance or 0) / 100)
 			end
 			incoming.damage = incoming.damage + damageRate
+			if attack then incoming.attackDamage = incoming.attackDamage + damageRate end
 			if kind == "Spell" or kind == "SpellProjectile" then incoming.spellDamage = incoming.spellDamage + damageRate end
 		end
 		if (out.totalTakenHit or 0) <= 0 then incoming.damage, incoming.spellDamage = 0, 0 end
@@ -1213,7 +1289,7 @@ function M.Facts(context)
 		incoming.critical = incoming.rate * m_max(0, m_min(100, out.EnemyCritChance or 0)) / 100
 		local mix = category == "Average" and string.format(" with %g%% attacks and %g%% spells", context.settings.incomingAttackShare,
 			100 - context.settings.incomingAttackShare) or ""
-		incoming.reason = string.format(prose.incomingScenario, category, context.settings.incomingHitRate, mix, incoming.rate, incoming.attack,
+		incoming.reason = string.format(prose.incomingScenario, category, formatRound(context.settings.incomingHitRate, 1), mix, incoming.rate, incoming.attack,
 			incoming.spellDamage)
 		return incoming
 	end
@@ -1498,10 +1574,13 @@ define("heraldOfAgonyVirulenceStack", prose.heraldOfAgonyVirulenceStack.conditio
 		if output and Policy.RawHitRate(output) == 0 and (output.PoisonChance or 0) > 0 then unknown = skill end
 	end
 	if herald and not unknown and noApplyingHit(facts, function(out) return (out.PoisonDPS or 0) > 0 and (out.PoisonChance or 0) > 0 end) then
-		return zero(prose.heraldOfAgonyVirulenceStack.zero)
+		local none = zero(prose.heraldOfAgonyVirulenceStack.zero)
+		none.about = { off = "your skills don't Poison the enemy" }
+		return none
 	end
 	local poison, poisoner = herald and facts.Ailment("Poison"), facts.context.mainSkill
-	if herald and not poison and not facts.MainHit() then
+	poisoner = poison and poison.skill or poisoner
+	if herald and not facts.MainHit() then
 		-- The Agony Crawler needs your own poisons, so count your skill that poisons most often
 		for _, skill in ipairs(facts.Active()) do
 			local probe = not skill.minion and skill.skillFlags.hit and not skill.skillTypes[SkillType.Vaal] and facts.Probe(skill)
@@ -1515,7 +1594,8 @@ define("heraldOfAgonyVirulenceStack", prose.heraldOfAgonyVirulenceStack.conditio
 			unknown.activeEffect.grantedEffect.name), about = { ask = "How much Virulence do you see in game?",
 				offMore = "PoB has no source for how often " .. unknown.activeEffect.grantedEffect.name .. " is triggered. Click to enter your own number." } }
 	end
-	if not poison or cap <= 0 then return end
+	if not herald or cap <= 0 then return end
+	if not poison then return { off = "your main skill doesn't Poison the enemy", reason = "Herald of Agony needs Poison from your skills." } end
 	local slower = 1
 	for _, line in ipairs(facts.Lines()) do
 		local percent, direction = line.text:match("^you lose virulence ([%d%.]+)%% (%a+)$")
@@ -1529,6 +1609,7 @@ define("heraldOfAgonyVirulenceStack", prose.heraldOfAgonyVirulenceStack.conditio
 			poisoner.activeEffect.grantedEffect.name, rate, amount, cap),
 			assumption = Policy.Scenario("You keep poisoning enemies.") }
 	end
+	return { off = "you Poison the enemy too rarely", reason = string.format("%s poisons about %.1f times per second.", poisoner.activeEffect.grantedEffect.name, rate) }
 end)
 define("heraldOfTheHivePressure", prose.heraldOfTheHivePressure.condition, prose.heraldOfTheHivePressure.explanation, function(facts)
 	if not facts.Find("HeraldOfTheBreach") then return end
@@ -1639,10 +1720,6 @@ function Text.Change(change, name)
 end
 function Text.Seconds(seconds)
 	return seconds >= 120 and string.format("%.0f min", seconds / 60) or string.format("%.0f s", seconds)
-end
-function Text.FlaskTime(flask, total)
-	if flask.share >= 0.995 then return "Active for the whole fight" end
-	return "Active for about " .. Text.Seconds(flask.time) .. " of this " .. Text.Seconds(total) .. " fight"
 end
 function Text.SlotName(slot)
 	if slot:match("^Jewel") then return "a jewel in your passive tree" end
@@ -1781,6 +1858,9 @@ local percentValues = {
 	manabondMissingUnreservedManaPercentage = true,
 }
 function Text.ValueLabel(var, option, value)
+	-- Without a choice Augyre gives neither Keystone. Every other list uses its default
+	if value == nil and var == "conditionHaveAugyre" then return "None" end
+	if value == nil and option and option.type == "list" then value = option.list[option.defaultIndex or 1].val end
 	if value == nil then return "PoB default" end
 	if type(value) == "boolean" then return value and "On" or "Off" end
 	if option and option.type == "list" then

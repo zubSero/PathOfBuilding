@@ -6,8 +6,11 @@ local m_floor, m_max = math.floor, math.max
 local t_insert = table.insert
 local DetailsList = newClass("ConfigDetailsListControl", "Control", "TooltipHost")
 
-local gold, green, amber, muted = "^xE9C686", "^x87DAC2", "^xEDBE74", "^xB3BABF"
--- Compact rows without a note share two columns.
+local charts = require("Modules.ConfigEffectChart")
+local colours, text = charts.colours, charts.Text
+local gold, green, amber, muted = colours.source, colours.gain, colours.check, colours.label
+-- Compact rows share two columns. A setting with a card has its reason there, so it only
+-- takes one line here.
 local groups = {
 	{ key = "outdated", label = "Out of date", colour = amber },
 	{ key = "edited", label = "Your edits", colour = gold, compact = true, hint = "PoB keeps these when your build changes" },
@@ -16,20 +19,11 @@ local groups = {
 	{ key = "unused", label = "Your build does not use these", colour = muted, compact = true, folded = true },
 	{ key = "same", label = "Not changed by Auto-configure", colour = muted, compact = true, folded = true },
 }
-local headerHeight, compactHeight, rowHeight = 30, 24, 44
+local headerHeight, lineHeight = 30, 24
 
 local function groupOf(row)
 	return row.status == "Outdated" and "outdated" or row.status == "Edited" and "edited"
 		or not row.changed and "same" or row.unused and "unused" or (row.status == "Left out" and row.value ~= "On" or row.status == "Inactive") and "omitted" or "changed"
-end
-
-local function text(x, y, size, label, width, align)
-	if width and DrawStringWidth(size, "VAR", label) > width then
-		local last = DrawStringCursorIndex(size, "VAR", label, m_max(0, width - DrawStringWidth(size, "VAR", "...")), 0)
-		label = label:sub(1, last - 1) .. "..."
-	end
-	SetDrawColor(1, 1, 1)
-	DrawString(x, y, align or "LEFT", size, "VAR", label)
 end
 
 function DetailsList:ConfigDetailsListControl(anchor, rect, rows, addTooltip)
@@ -56,16 +50,12 @@ function DetailsList:Layout()
 			t_insert(self.items, { group = group, count = #rows, x = 0, y = y, width = width, height = headerHeight - 4 })
 			y = y + headerHeight
 			local columns = group.compact and width >= 480 and 2 or 1
-			local height, cell = group.compact and compactHeight or rowHeight, m_floor((width + 16) / columns)
+			local cell = m_floor((width + 16) / columns)
 			for i, row in ipairs(open and rows or { }) do
 				local column = (i - 1) % columns
-				local lines
-				if not group.compact then
-					-- The reason stays readable in full
-					lines = { }
-					for _, line in ipairs(main:WrapString(row.note, 14, cell - 16 - 74)) do t_insert(lines, line) end
-					height = rowHeight + 16 * m_max(0, #lines - 1)
-				end
+				-- WrapString uses the same table every time
+				local lines = not group.compact and not row.card and row.note ~= "" and copyTable(main:WrapString(row.note, 14, cell - 16 - 74)) or { }
+				local height = lineHeight + (#lines > 0 and 16 * #lines + 4 or 0)
 				t_insert(self.items, { row = row, compact = group.compact, lines = lines, x = column * cell, y = y, width = cell - 16, height = height })
 				if column == columns - 1 or i == #rows then y = y + height end
 			end
@@ -102,10 +92,10 @@ local function drawHeader(item, y, hover, unfolded)
 	local left, right = item.x + DrawStringWidth(16, "VAR", label) + 12, item.x + item.width
 	local hint = group.folded and (unfolded and "Hide" or "Show") or group.hint
 	if hint then
-		text(right, y + 4, 14, (group.folded and (hover and "^xFFE1A8" or gold) or muted) .. hint, nil, "RIGHT_X")
+		text(right, y + 4, 14, (group.folded and (hover and colours.hover or gold) or muted) .. hint, "RIGHT_X")
 		right = right - DrawStringWidth(14, "VAR", hint) - 12
 	end
-	SetDrawColor("^x45433B")
+	SetDrawColor(colours.rule)
 	DrawImage(nil, left, y + 12, m_max(0, right - left), 1)
 end
 
@@ -117,13 +107,9 @@ local function drawRow(item, y, hover)
 	end
 	local right = item.x + item.width
 	local value = (row.changed and row.manual and (muted .. row.manual .. "  >  ") or "") .. (row.changed and "^7" or muted) .. row.value
-	text(right, y + 3, 16, value, nil, "RIGHT_X")
-	text(item.x, y + 3, 16, (item.compact and "^xD0D3D5" or "^7") .. row.name, item.width - DrawStringWidth(16, "VAR", value) - 12)
-	if not item.compact then
-		local basis = row.status == "Estimated" and "Estimated" or ""
-		text(right, y + 23, 14, "^xB6C5CE" .. basis, nil, "RIGHT_X")
-		for i, line in ipairs(item.lines) do text(item.x, y + 7 + i * 16, 14, muted .. line) end
-	end
+	text(right, y + 3, 16, value, "RIGHT_X")
+	text(item.x, y + 3, 16, (item.compact and colours.text or "^7") .. row.name, nil, item.width - DrawStringWidth(16, "VAR", value) - 12)
+	for i, line in ipairs(item.lines) do text(item.x, y + 7 + i * 16, 14, muted .. line) end
 end
 
 function DetailsList:Draw(viewPort, noTooltip)

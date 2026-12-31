@@ -510,7 +510,7 @@ describe("TestConfigAuto", function()
 			assert.is_falsy(config.input.buffFortification)
 			local effect = effects().buffFortification
 			assert.is_false(effect.active)
-			assert.is_truthy(StripEscapes(effect.second):find("Leap Slam (gem in your Skills tab) has Fortify Support", 1, true))
+			assert.is_truthy(StripEscapes(effect.second):find("Leap Slam with Fortify Support (gem in your Skills tab)", 1, true))
 			local tooltip = config.setupView.controls.effects.tooltip
 			require("Modules.ConfigEffectTooltip").Fill(tooltip, effect, 380)
 			local lines = { }
@@ -1035,7 +1035,7 @@ describe("TestConfigAuto", function()
 			selectEffect(current.buffOnslaught)
 			assert.are.equal("CONFIG", build.viewMode)
 			local popup = main.popups[1].controls
-			assert.are.equal(build.itemsTab.slots["Ring 1"].selItemId, popup.preview.source.itemId)
+			assert.are.equal(build.itemsTab.slots["Ring 1"].selItemId, popup.preview.sources[1].itemId)
 			assert.is_true(popup.value.state)
 			popup.close:Click()
 			local edited = 2

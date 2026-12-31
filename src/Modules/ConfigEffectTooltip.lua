@@ -7,16 +7,19 @@ local fmt = string.format
 local model = require("Modules.ConfigAutoModel")
 local plainText = model.Text
 local charts = require("Modules.ConfigEffectChart")
-local gold, teal, amber, muted = "^xE9C686", "^x87DAC2", "^xEDBE74", "^xB3BABF"
+local colours = charts.colours
+local gold, amber, muted = colours.source, colours.check, colours.label
+local times = charts.Times
 local function number(n)
 	return tostring(formatRound(n, 2))
 end
 
--- An estimate does not need decimals once it is large.
-local function times(n)
-	return fmt(n < 10 and n % 1 >= 0.05 and "%.1f" or "%.0f", n)
-end
-local function often(events)
+-- How often it happens, in the same form as the number in the popup
+local function often(row)
+	local events, calc = row.events, row.calculation
+	local rate = not (calc and calc.crits) and events.expected / events.seconds or 0
+	if rate >= 1 then return times(rate) == "1" and "once per second" or times(rate) .. " times per second" end
+	if rate > 0 then return "every " .. times(1 / rate) .. "s" end
 	local count = times(events.expected)
 	return fmt("%s %s in %ss", count, count == "1" and "time" or "times", number(events.seconds))
 end
@@ -32,121 +35,37 @@ end
 local behaviour = { conditionStationary = true, conditionMoving = true, conditionFullLife = true, conditionLowLife = true,
 	conditionAtCloseRange = true, minionsConditionFullLife = true, minionsConditionLowLife = true }
 
--- What an estimate relies on, in the words of the rule. The first match wins.
-local assumptions = {
-	{ "([%d.]+) applications/s", "You apply it about %s times per second." }, { "([%d.]+) mana/s spent", "You spend about %s Mana per second." },
-	{ "Calculated spell suppression chance: ([%d.]+)%%", "You suppress %s%% of spells." },
-	{ "so there are corpses", "The monsters you just killed leave corpses." }, { "Assumes regular use", "PoB assumes you use it regularly." },
-	{ "Buildup from your source", "It builds up during the fight." }, { "You keep hitting", "PoB assumes you keep hitting." },
-	{ "Keep channelling", "PoB assumes you keep channelling." }, { "enemy your Brand marks", "PoB assumes you hit the Branded enemy." },
-	{ "You stand still while", "PoB assumes you stand still while you attack." }, { "You fight next to", "PoB assumes you fight next to the enemy." },
-	{ "Hits on normal monsters give", "PoB assumes hits on normal monsters give a lot of it." },
-	{ "Each hit gives at least 1 Fort", "PoB assumes each hit gives at least 1. Very weak hits can give none." },
-	{ "You use your Warcries next", "PoB assumes you use them next to a pack." },
-	{ "You plant your Banner", "PoB assumes you plant it when you have Valour, and fight inside it." }, { "The source keeps applying", "PoB assumes you keep using it." },
-	{ "You cast these spells", "PoB assumes you keep casting." }, { "You use this skill window", "PoB assumes you use it regularly." },
-	{ "Keep using the supported skill", "PoB assumes you keep using it." },
-	{ "save your Life Flask", "Only a Life Flask can raise your Life above half." }, { "You stay on your Consecrated", "It lasts as long as your flask, and PoB assumes you stay on it." },
-	{ "The boss stays on your Consecrated", "It lasts as long as your flask, and PoB assumes the boss stays on it." }, { "The boss stays in your Pride", "PoB assumes the boss stays near you." },
-}
-
--- FALLBACK. Rules that do not pass `about` yet only have sentences. This reads them and
--- returns the same fields. Nothing else in the screen looks at a sentence, so this
--- function can go, with its calls, once every rule passes its own data.
-function M.FromSentences(row)
-	local info, sources = row.info or { }, row.sources or { }
-	local shown = info.reason or row.reason or ""
-	local reason = shown .. "\n" .. (row.reason or "")
-	local about = { evidence = (row.reason or shown):match("^[^\n]*"), flask = reason:match("[Aa]ctive flask: ([^\n]+)") }
-	local function has(text) return reason:find(text, 1, true) end
-
-	-- The source that this answer is about
-	about.minimum = has("generation 0.00/s") and has("Your minimum gives") and true or nil
-	about.source = shown:match("It comes from ([^,\n]+), which you use again")
-	local position
-	for _, source in ipairs(not about.source and sources or { }) do
+-- Finds the source that the scan names in its reason, with the support gem and the chance that go with it.
+local function namedIn(row)
+	local shown = row.info and row.info.reason or row.reason or ""
+	local result, position = { }, nil
+	for _, source in ipairs(row.sources) do
 		local at = not source.idle and not source.minimum and shown:find(source.name, 1, true)
-		if at and (not position or at < position) then about.source, position = source.name, at end
+		if at and (not position or at < position) then result.source, position = source.name, at end
 	end
-	about.chance = reason:match("([%d.]+)%% chance on hit") or reason:match("([%d.]+)%% chance per hit")
-	about.support = function(name)
+	local all = shown .. "\n" .. (row.reason or "")
+	result.chance = all:match("([%d.]+)%% chance on hit") or all:match("([%d.]+)%% chance per hit")
+	function result.support(name)
 		local _, last = shown:find(name .. ", supported by ", 1, true)
 		if last then return shown:sub(last + 1):match("^([^.\n]+)") end
 		_, last = shown:find(name .. " with ", 1, true)
 		return last and shown:sub(last + 1):match("^([^\n]-) Support")
 	end
-
-	-- Why it counts
-	local attack, spell = reason:match("Incoming attack block: ([%d.]+)%%, spell block: ([%d.]+)%%")
-	local lowest = reason:match("Your lowest count stays around (%d+)")
-	local pool = reason:match("leeches ([%a ]+)%.\n") or reason:match("Your ([%a ]+) isn't full while")
-	if attack then about.onMore = fmt("You block %s%% of attacks and %s%% of spells.", attack, spell)
-	elseif lowest then about.onMore = fmt("Your lowest element stays around %s Resonance.", lowest)
-	-- https://poedb.tw/us/Champion
-	elseif has("Your first hit on an enemy is on full Life") then about.onMore = "On that enemy it never wears off."
-	elseif pool then about.onMore = fmt("You leech %s, and your %s isn't full.", pool, pool)
-	elseif not row.events and not (row.calculation and row.calculation.average) then
-		for _, assumption in ipairs(assumptions) do
-			local value = reason:match(assumption[1])
-			if value then about.onMore = fmt(assumption[2], value) break end
-		end
-	end
-	local ally = (row.reason or ""):match("Selected friendly %a+: ([^\n]+)%.")
-	if ally then
-		about.on = "your " .. (reason:match("friendly (%a)") == "s" and "Spectre, " or "Minion, ") .. ally .. ((row.title or ""):find("buffs") and ", gives you its buffs" or ", provides it")
-		about.onMore = nil
-	end
-	local melee, cries = reason:match("([%d.]+) Valour/s from melee, ([%d.]+)/s from Warcries")
-	if row.var == "bannerValour" and cries and tonumber(cries) > tonumber(melee) then about.on = "your Warcries give you Valour" end
-
-	-- Why it does not count
-	about.share = tonumber(reason:match("so about (%d+)%% of the time") or reason:match("Active about ([%d.]+)%% of the time"))
-	about.only = reason:match("Only while you also use ([^.\n]+)%.")
-	local first, resonance = sources[1], reason:match("every hit is mostly (%a+), so")
-	local who, life, what = reason:match("(%a+ ?%a* dies?) in about ([%d.]+)s, before (.-)%.")
-	if row.answer or info.answer then
-		about.off = row.answer or info.answer
-	elseif has("While mapping you rarely mark a pack") then
-		about.off, about.offMore = "you rarely mark a pack in maps", "Turn it on if you mark monsters while mapping."
-	elseif row.hitter and first and (first.trigger or ""):lower():find("%f[%a]hit%f[%A]") and has("These hits are not your own") then
-		about.off, about.offMore = "your " .. row.hitter .. " hit, not you", "This works when you hit yourself. PoB can't confirm that these hits count too."
-	elseif resonance then
-		about.off = "every hit is mostly " .. resonance .. " damage"
-		about.offMore = fmt("A hit gives Resonance of the other elements, so you gain no %s Resonance and your lowest stays at 0.", resonance)
-	elseif has("Autoexertion stops your Warcries") then
-		about.off = "Autoexertion stops your Warcries from giving you Charges"
-		about.offMore = "Warcries that Autoexertion triggers don't give Buffs or Charges. Use the Warcry yourself to get them."
-	elseif who then
-		about.off, about.offMore = who:gsub("^%u", string.lower) .. " before " .. what, fmt("%s in about %ss.", who, life)
-	elseif reason:match("^%s*A hit removes %d+ ES [af]") then
-		about.off, about.offMore = "enemy hits take part of your Energy Shield", row.reason
-	elseif reason:match("^%s*Only true for part of the fight") then
-		about.off, about.offMore = "it is only true for part of the fight", "Turn it on to see your damage at that moment."
-	end
-	local clause = reason:match("PoB can't check \"(.-)\"")
-	if not about.off and clause and (clause:match("^while") or clause:match("^if") or clause:match("^when")) then
-		about.off, about.offMore = "it only works " .. clause, "PoB can't see if that is true. Turn it on if it is."
-	end
-	-- "What gives you this effect?" is not something a player can answer with yes or no
-	local function real(text) return text and text:match("%?$") and #text <= 60 and not text:match("^Wh") and not text:match("^How ") and text end
-	for text in reason:gmatch("[^\n]+") do
-		about.ask = about.ask or real(text) or nil
-	end
-	about.ask = about.ask or real(row.question) or real(info.question) or nil
-	return about
+	return result
 end
 
--- What the rules said about this setting, with a fallback for the ones that only have a sentence.
+-- What the rules said about this setting
 local function aboutOf(row)
 	local given = row.about and next(row.about) and row.about or row.info and row.info.about or { }
-	local about = M.FromSentences(row)
-	if given.off or given.ask or given.only then about.off, about.offMore, about.ask, about.only, about.share = nil end
-	if given.on or given.onMore then about.on, about.onMore = nil end
-	for key, value in pairs(given) do about[key] = value end
+	local about = copyTable(given, true)
+	-- Only a short question that starts with a verb has yes or no as its answer
+	local function real(text) return text and text:match("%?$") and #text <= 60 and not text:match("^Wh") and not text:match("^How ") and text end
+	if not (given.off or given.only) then about.ask = given.ask or real(row.question) or real(row.info and row.info.question) or nil end
+	about.off = given.off or row.answer or row.info and row.info.answer or nil
 	return about
 end
 
--- Why an effect does not count: a clause after "Off because", and a full sentence.
+-- Why an effect does not count: the reason as a clause, and a full sentence.
 local function omission(row, set)
 	local info, calc, events, about = row.info, row.calculation, row.events, row.about
 	-- What you or this setup decided
@@ -159,7 +78,7 @@ local function omission(row, set)
 	if row.var == "conditionKilledRecently" and set.autoActivity == "boss" then
 		return "a boss fight has no kills", "Boss fight assumes no kills. Turn this on if the boss brings other enemies."
 	end
-	if row.changed then return "it was " .. row.changed.before .. " before", "Auto-configure chose its own value. Change it here if yours is right." end
+	if row.changed then return "it was " .. row.changed.before .. " before", "" end
 	if row.options then
 		local names = { }
 		for index = 2, math.min(#row.options, 4) do names[index - 1] = row.options[index].name .. " " .. row.options[index].gain end
@@ -203,7 +122,7 @@ local function omission(row, set)
 		end
 	end
 	if events and events.rare then
-		return fmt("it happens only %s", often(events)), "That is too rare to count."
+		return fmt("it happens only %s", often(row)), "That is too rare to count."
 	end
 	-- Only you can answer these
 	if about.ask then
@@ -222,7 +141,7 @@ local function omission(row, set)
 	if behaviour[row.var] then return "it depends on how you play", "Your build has a bonus that only works while this is true. Turn it on if it is true in your fights." end
 	return row.title:find("Charges$") and "nothing in your build gives you these" or "nothing in your build does this",
 		row.bonus and "Your build has a bonus that only works while this is true. Turn it on if something else makes it true in your fights."
-			or "PoB found nothing in your gear, gems or passives that causes this."
+			or ""
 end
 
 -- What an effect that is left out would add, for a certain amount if it has one.
@@ -245,19 +164,19 @@ function M.Missed(row)
 	return row.gain .. (unit and fmt(" with %g %s", amount, amount == 1 and unit:sub(1, -2) or unit) or fmt(" at %g", amount))
 end
 
--- What a counted setting relies on, in the fewest words that prove it.
+-- What a counted setting relies on, in the fewest words that prove it. The second result
+-- says that a chart or the numbers in the popup show the same.
 local function basis(row)
 	local about, calc = row.about, row.calculation
 	if row.atMinimum then return fmt("You always keep at least %g.", row.minimum) end
 	if about.onMore then return about.onMore end
-	if about.share and about.share < 99.5 then return fmt("It is active about %.0f%% of the time.", about.share) end
-	if row.var == "multiplierRage" and calc and calc.rate and calc.rate > 0 then return fmt("You gain about %s Rage per second.", times(calc.rate)) end
-	if calc and calc.average and calc.rate and calc.rate > 0 then
-		return calc.rate >= 1 and fmt("You gain about %s per second.", times(calc.rate)) or fmt("You gain one about every %ss.", times(1 / calc.rate))
-	end
-	if calc and calc.average then return fmt("You keep about %.1f on average.", calc.average) end
-	if row.events and not row.amountVar and row.events.expected >= 5 then return "It is active almost all the time." end
-	if row.events then return fmt("This happens about %s.", often(row.events)) end
+	if about.share and about.share < 99.5 then return fmt("Active about %.0f%% of the time.", about.share), true end
+	if row.var == "multiplierRage" and calc and calc.rate and calc.rate > 0 then return fmt("You gain about %s Rage per second.", times(calc.rate)), true end
+	local rate = calc and calc.average and (calc.gained or calc.rate) or 0
+	if rate > 0 then return rate >= 1 and fmt("You gain about %s per second.", times(rate)) or fmt("You gain one about every %ss.", times(1 / rate)), true end
+	if calc and calc.average then return fmt("You keep about %.1f on average.", calc.average), true end
+	if row.events and not row.amountVar and row.events.expected >= 5 then return "Active almost all the time." end
+	if row.events then return fmt("This happens about %s.", often(row)), true end
 	return ""
 end
 
@@ -267,6 +186,8 @@ local origins = { conditionBeenHitRecently = "enemies keep hitting you", conditi
 	conditionSuppressedRecently = "you suppress spells often enough", conditionKilledRecently = "you keep killing monsters",
 	multiplierNearbyCorpse = "you keep killing monsters", multiplierNearbyRareOrUniqueEnemies = "the boss is Unique",
 	multiplierNearbyEnemies = "the boss is near you", bannerValour = "your melee hits and kills give you Valour",
+	multiplierKilledRecently = "you keep killing monsters", multiplierManaBurnStacks = "your Tincture adds Mana Burn while you use it",
+	conditionLeeching = "you leech while you attack", conditionChilledEnemyRecently = "your hits Chill the enemy",
 	conditionAtCloseRange = "your main skill is a melee attack", multiplierWarcryPower = "each normal monster in a pack gives 1 Power" }
 
 -- What a source does, as in "Conductivity curses the enemy".
@@ -308,15 +229,12 @@ local function moment(text)
 	return (text:gsub("^%u%l", string.lower))
 end
 
-local nameColour, plainColour = "^xE9C686", "^xC4C9CC"
-local function named(source)
+local function named(source, with)
 	local name = StripEscapes(source.short or source.name):gsub("%s+", " "):gsub("^Spectre:", "your Spectre "):gsub("^Minion:", "your Minion ")
 	if source.custom then name = "a custom modifier" end
-	return nameColour .. name .. plainColour .. (source.place and " (" .. source.place .. ")" or "")
+	return colours.source .. name .. colours.text .. (with or "") .. (source.place and " (" .. source.place .. ")" or "")
 end
 
--- One sentence that ties a source to the effect. `can` describes an effect
--- that is not counted.
 function M.Where(source)
 	local place = source.place or source.location and StripEscapes(source.location):gsub("%s+", " ") or source.target or "Source"
 	local level = source.location and source.location:match("Level %d+")
@@ -326,6 +244,8 @@ end
 -- A skill that makes a question about you relevant, rather than its answer.
 local settingDeeds = { conditionFocused = "%s is cast when you Focus", conditionStationary = "you stand still while you use %s",
 	conditionTotemsNotSummonedInPastTwoSeconds = "you place Totems with %s" }
+-- One sentence that ties a source to the effect. `can` describes an effect
+-- that is not counted.
 local function relation(row, source, can)
 	local who, trigger = named(source), source.trigger
 	local verb, object, always = deed(row)
@@ -369,7 +289,7 @@ local function relation(row, source, can)
 	return who .. " " .. (can and "can " .. verb or third) .. " " .. object .. ((trigger or always) and " " .. (trigger and moment(trigger) or always) or "")
 end
 
--- Two sentences for a card: why the effect counts or not, and how that works.
+-- Two short sentences for a card: why the effect counts or not, and where it comes from.
 -- The third result says which of the two names the source.
 local function sentences(row, omitted)
 	local first = row.sources[1]
@@ -378,50 +298,66 @@ local function sentences(row, omitted)
 			"It was " .. row.changed.before .. " before Auto-configure."
 	end
 	local about = row.about
-	local more = #row.sources > 1 and fmt(" %d other source%s in your build.", #row.sources - 1, #row.sources > 2 and "s" or "") or ""
+	local more = #row.sources > 1 and fmt(" and %d more", #row.sources - 1) or ""
+	local function from(can)
+		-- What it does is only news when that is not simply giving the effect
+		if first.effect or row.bonus or settingDeeds[row.var] then return (relation(row, first, can):gsub("^of ", "Because of ")) .. "." end
+		local support = first.trigger and first.trigger:match("^Supported by (.+)$")
+		return named(first, support and " with " .. support .. " Support") .. more
+	end
 	if row.active then
 		-- A mode or a distance is a choice, not something your build does
 		if row.edited and (row.list or row.scale) then return "You chose " .. row.value .. ".", "" end
 		if row.edited or row.manual and row.configured then
-			return "On because you turned it on.", first and relation(row, first, true):gsub("^of ", "Because of ") .. "." .. more or "PoB found nothing in your build that does this.", first and 2
+			return row.amountVar and row.requested and "You entered this number." or "You turned it on.", first and from(true) or "PoB found nothing in your build that does this.", first and 2
 		end
-		if row.was == "Off" then return "On because " .. (first and relation(row, first) or "PoB assumes it") .. ".", "It was off before Auto-configure.", first and 1 end
+		local how, shown = basis(row)
+		row.measured = shown and how or nil
+		-- "Often enough" says less than how often, if the source says what causes it
+		if first and (first.trigger or first.detail) and how ~= "" and about.on and (about.on:find("often enough$") or about.on:find("keeps? it up$"))
+			and not about.on:find("hits you") and not about.on:find("^you block") and not about.on:find("^you suppress") and not about.on:find("^you use") then
+			return how, from(), 2
+		end
 		if about.on then
-			local how = basis(row)
-			if how == "" and first then return "On because " .. about.on .. ".", relation(row, first):gsub("^of ", "It comes from ") .. "." .. more, 2 end
-			return "On because " .. about.on .. ".", how
+			-- The number itself is already next to the title
+			if how == "" or not about.on:find("^you keep about") then
+				return about.on .. ".", how ~= "" and how or first and from() or "", how == "" and first and 2 or nil
+			end
+			return how, first and from() or "", first and 2
 		end
-		if not first then return "On because " .. (origins[row.var] or "your build provides it") .. ".", basis(row) end
-		local how = row.configured and basis(row) or ""
-		if how == "" and first.condition then how = first.condition == "KilledRecently" and "PoB assumes you keep killing." or "PoB counts that as always true." end
-		if first.trigger == "Your maximum Life is 1" or first.effect then how = "" end
-		return "On because " .. relation(row, first) .. ".", (how .. more):gsub("^ ", ""), 1
+		if not first then
+			local origin = origins[row.var]
+			if not origin and how ~= "" then return how, "" end
+			return (origin or "your build provides it") .. ".", how
+		end
+		if (row.configured or row.atMinimum) and how ~= "" then return how, from(), 2 end
+		return relation(row, first):gsub("^of ", "Because of ") .. ".", first.condition and first.condition ~= "KilledRecently" and first.trigger ~= "Your maximum Life is 1" and not first.effect and "PoB counts that as always true." or how, 1
 	end
-	local why = (row.configured and "Turned on, but " or "Off because ") .. omitted .. (omitted:match("%?$") and "" or ".")
+	local why = (row.configured and "Turned on, but " or "") .. omitted .. (omitted:match("%?$") and "" or ".")
 	if row.options and first then return why, named(first) .. " gives one random " .. row.title:gsub("^Random ", "") .. ".", 2 end
 	if first then
-		local how = relation(row, first, true)
 		-- The first sentence already named it
-		if how:find("can cause it$") and omitted:find(first.name, 1, true) then return why, "" end
-		return why, how .. "." .. more, 2
+		if relation(row, first, true):find("can cause it$") and omitted:find(first.name, 1, true) then return why, "" end
+		return why, from(true), 2
 	end
 	return why, row.manualValue and "It was on before Auto-configure." or row.omission or ""
 end
 
 -- Put the source that the answer is about first, with the support gem that does the work.
 local function nameSource(row)
-	local about, best = row.about, 1
+	local about, named, best = row.about, namedIn(row), 1
 	if row.active and not row.edited and not row.atMinimum then
 		for index, source in ipairs(row.sources) do
-			if not source.idle and (about.minimum and source.minimum or not about.minimum and not source.minimum and source.name == about.source) then best = index break end
+			if not source.idle and (about.minimum and source.minimum or not about.minimum and not source.minimum and source.name == (about.source or named.source)) then best = index break end
 		end
 	end
-	if best > 1 then table.insert(row.sources, 1, table.remove(row.sources, best)) end
+	if best > 1 then
+		for _, list in ipairs({ row.sources, row.targets }) do table.insert(list, 1, table.remove(list, best)) end
+	end
 	local first = row.sources[1]
 	if not first or not first.group then return end
-	first.chance = first.chance or about.chance
-	local gem = not first.trigger and about.support
-	if type(gem) == "function" then gem = gem(first.name) end
+	first.chance = first.chance or named.chance
+	local gem = not first.trigger and named.support(first.name)
 	if gem then first.trigger = "Supported by " .. gem end
 end
 
@@ -436,10 +372,10 @@ local function describeFlasks(row)
 		end
 		table.insert(parts, flask.name .. (flask.share >= 0.995 and " all of it" or " about " .. plainText.Seconds(flask.time)))
 	end
-	row.first = short and "Your stats count these flasks as always active." or "On because your flasks last the whole fight."
+	row.first = short and "Your stats count these flasks as always active." or "Your flasks last the whole fight."
 	row.second = short and fmt("In this %s fight they last: %s.", plainText.Seconds(row.total), table.concat(parts, ", ")) or ""
-	row.linkLine, row.badge = short and 2 or 1, "Estimated"
-	row.brief, row.omission = row.first, "PoB assumes you use each flask as soon as it has enough charges. A boss gives you none for kills."
+	row.linkLine, row.badge = short and 2 or 1, ""
+	row.omission = "PoB assumes you use each flask as soon as it has enough charges. A boss gives you none for kills."
 end
 
 function M.Describe(row, set, summary)
@@ -484,15 +420,16 @@ function M.Describe(row, set, summary)
 		end
 	end
 	row.first, row.second, row.linkLine = sentences(row, omitted)
-	row.second = row.second:gsub("^%l", string.upper):gsub("^(%^x%x%x%x%x%x%x)(%l)", function(colour, letter) return colour .. letter:upper() end)
+	local function sentence(text)
+		return (text:gsub("^%l", string.upper):gsub("^(%^x%x%x%x%x%x%x)(%l)", function(colour, letter) return colour .. letter:upper() end))
+	end
+	row.first, row.second = sentence(row.first), sentence(row.second)
 	-- Settings that are true part of the time add up, so always say how much
 	local share = row.about.share and row.about.share < 99.5 and fmt("%.0f%%", row.about.share)
 	row.timeShare = share and not (row.amountVar and not row.percent) and row.about.share / 100 or nil
-	row.share = share and not (row.first .. row.second):find(share, 1, true) and "About " .. share .. " of the time" or nil
+	row.share = share and not (row.first .. row.second):find(share, 1, true) and share .. " of the time" or nil
 	if row.second == row.omission then row.omission = nil end
-	-- The same reason for a list that already says what is off
-	row.brief = StripEscapes(row.first):gsub("^Off because ", ""):gsub("^%l", string.upper)
-	row.badge = row.overCap and "Above the maximum" or row.edited and "Set by you" or row.estimated and "Estimated" or row.assumed and "Assumed" or row.manual and row.configured and "Set by you" or ""
+	row.badge = row.overCap and "Above the maximum" or (row.edited or row.manual and row.configured) and "Set by you" or ""
 	-- Reserve the warning colour for something the player should check.
 	-- An edit is only information.
 	row.attention = row.noImpact and (row.manual or row.edited) or row.overCap or row.custom or row.unknown
@@ -503,80 +440,17 @@ function M.Brief(entry, option, name, set)
 	local row = { var = entry.var, title = name, sources = { }, reason = not entry.missing and entry.reason or nil, answer = entry.answer,
 		question = entry.question, about = entry.about, amountVar = option and option.type ~= "check" and option.type ~= "list" and entry.var or nil }
 	M.Describe(row, set, { [entry.var] = entry })
-	return row.brief .. (row.second ~= "" and " " .. StripEscapes(row.second) or "")
+	return StripEscapes(row.first) .. (row.second ~= "" and " " .. StripEscapes(row.second) or "")
 end
 
--- The sums behind a value. ConfigEffectChart shows how often it happens and how long it lasts.
-local function explainEstimate(row, line)
-	local calc, events = row.calculation, row.events
-	if not calc then return end
-	if calc.crits and events then
-		line(fmt("%s crits in %gs x %g%% chance = %s times.", number(calc.crits), events.seconds, calc.chance, number(events.expected)))
-	elseif calc.resource then
-		if calc.amount then
-			line(fmt("About %s %s spent in %gs. Needs %g.", number(calc.amount), calc.resource, calc.window, calc.threshold))
-		else
-			line(fmt("Spend %g %s on %s to gain the buff.", calc.threshold, calc.resource, calc.skill))
-		end
-	elseif row.var == "multiplierRage" then
-		if calc.perHit > 0 then
-			line(fmt("%s hits per second count, with at most one gain every %gs.", number(calc.hits), calc.interval))
-		end
-		if calc.regen > 0 then line(fmt("Includes %s Rage/s from regeneration.", number(calc.regen))) end
-		local total = calc.minimum + calc.rate * calc.seconds
-		local start = calc.minimum > 0 and (number(calc.minimum) .. " + ") or ""
-		if calc.fullAfter then
-			line(fmt("Gains %s Rage/s. Full after about %gs of attacking.", number(calc.rate), calc.fullAfter))
-			return
-		elseif calc.average then
-			line(fmt("Gains %s Rage/s. About %s on average while you attack.", number(calc.rate), number(calc.average)))
-			return
-		elseif calc.regen == 0 and calc.perHit > 0 then
-			line(fmt("%s%s Rage x %s gains/s x %gs = %s Rage.", start, number(calc.perHit), number(math.min(calc.hits, 1 / calc.interval)), calc.seconds, number(total)))
-		else
-			line(fmt("%s%s Rage/s x %gs = %s Rage.", start, number(calc.rate), calc.seconds, number(total)))
-		end
-		if row.maximum and total > row.maximum then
-			line(fmt("Capped at %g Rage.", row.maximum))
-		elseif total % 1 ~= 0 and total >= 1 then
-			line(fmt("Rounded down to %g Rage.", math.floor(total + 1e-8)))
-		end
-	elseif calc.retained and not calc.unit then
-		if calc.onBlock and calc.blocks and calc.rate == calc.blocks * calc.onBlock then
-			line(fmt("%s blocks/s x %g%% chance.", number(calc.blocks), calc.onBlock * 100))
-		end
-		if calc.loseAtMax then line("Reaching the maximum removes these charges.") end
-	elseif calc.effect then
-		if calc.damage and calc.threshold then
-			line(fmt("%s damage against an ailment threshold of %s.", formatNumSep(fmt("%.0f", calc.damage)), formatNumSep(fmt("%.0f", calc.threshold))))
-		end
-		local raw = calc.unclamped
-		if row.maximum and raw and raw > row.maximum and calc.effect == row.maximum then
-			line(fmt("%s%% %s effect, capped at %g%%.", number(raw), row.name, calc.effect))
-		elseif raw and raw > calc.effect and number(raw) ~= number(calc.effect) then
-			line(fmt("%s%% %s effect, rounded down to %g%%.", number(raw), row.name, calc.effect))
-		elseif raw and raw < calc.effect then
-			line(fmt("The minimum raises %s to %g%%.", row.name, calc.effect))
-		end
-	end
-end
-
--- The charts of a card, with the amount that a missed gain is for
-function M.Charts(row)
+-- The rows and charts of a card for this width, with the amount that a missed gain is for
+function M.Charts(row, width, edit)
 	row.gainSuffix = row.gain and not row.active and M.Missed(row):sub(#row.gain + 1) or nil
-	local shown = charts.Of(row)
-	for index, text in ipairs(shown.texts) do shown.texts[index] = text .. (row.gainSuffix or "") end
-	return shown
+	return charts.Of(row, width, edit)
 end
 
--- How PoB worked out a value, as far as the charts do not show it
-function M.Explain(row)
-	local lines = { }
-	if not row.edited then explainEstimate(row, function(text) table.insert(lines, text) end) end
-	return lines
-end
-
-local function explainResult(row, line)
+-- What the rows and the sources do not say
+local function notes(row, line, shown)
 	local first = row.sources[1]
 	if row.flasks then
 		line(row.omission)
@@ -587,14 +461,13 @@ local function explainResult(row, line)
 		if row.configExposure and row.baseExposure and row.baseExposure < row.configExposure then
 			line(fmt("The strongest Exposure wins. The configured %g%% does not stack with %g%%.", row.configExposure, row.baseExposure))
 		end
-		line(fmt("PoB applies %g%% to the enemy's %s.", row.exposure, row.name:gsub(" Exposure$", " Resistance")))
+		local name = row.name:gsub(" Exposure$", " Resistance")
+		line(row.resist and fmt("The enemy's %s goes from %.0f%% to %.0f%%.", name, row.resist.before, row.resist.after) or fmt("PoB applies %g%% to the enemy's %s.", row.exposure, name))
 	elseif row.active and first and first.condition == "KilledRecently" and row.killed and not row.amountVar and not row.configured then
-		if row.kills then
-			line(fmt("Mapping assumes %s kills in %gs.", number(row.kills.expected), row.kills.seconds))
-		end
-		line("It is on because You've Killed Recently is on in this setup.")
+		line(row.kills and fmt("Mapping assumes about %s kills in %gs, so You've Killed Recently is on.", times(row.kills.expected), row.kills.seconds)
+			or "You've Killed Recently is on in this setup.")
 		if row.events and row.events.rare then
-			line(fmt("It happens only about %s, so it is not always active.", often(row.events)), amber)
+			line(fmt("It happens only about %s, so it is not always active.", often(row)), amber)
 		end
 	elseif row.active and row.percent and (row.manual or row.edited) and row.requested then
 		line(fmt("The configured effect is %g%%.", row.requested))
@@ -609,7 +482,7 @@ local function explainResult(row, line)
 	elseif row.anyway then
 		line("Your build has this anyway. Without the setting it stays on.", muted)
 	end
-	if row.was and row.amountVar and not row.changed then line(fmt("You had %s before Auto-configure.", row.was)) end
+	if (row.minimum or 0) > 0 and not row.atMinimum and row.minimum ~= row.kept then line(fmt("You always have at least %g.", row.minimum), muted) end
 	if row.custom then
 		line("Check the custom group before comparing builds.", amber)
 	elseif row.active and row.unknown then
@@ -617,9 +490,16 @@ local function explainResult(row, line)
 	elseif row.active and (row.manual or row.edited) and row.amountVar and not row.requested then
 		line(row.percent and "PoB uses the configured default effect." or "With no amount entered, PoB uses the maximum.")
 	end
+	if not row.gain and row.active and row.small then line("Changes your damage and Effective Hit Pool by less than 0.5%.", muted) end
+	if row.overCap then
+		local suffix = row.percent and "%" or ""
+		line(fmt("The configured %g%s exceeds the maximum of %g%s.", row.requested or row.amount, suffix, row.maximum, suffix), amber)
+	end
+	-- https://poedb.tw/us/Recently
+	if row.title:find("Recently", 1, true) then line("Recently means in the past 4 seconds.", muted) end
 	-- The charts and the sources already show the rest of the reason
-	local shown = row.about.on or row.events
-	for text in (row.omission or row.active and row.other and not shown and row.reason or ""):gmatch("[^\n]+") do
+	local known = row.about.on or row.events or shown and shown.monsters
+	for text in (not (shown and shown.monsters) and row.omission or row.active and row.other and not known and row.reason or ""):gmatch("[^\n]+") do
 		line(plainText.Plain((text:gsub("Combat assumption: ", ""))), not row.active and row.configured and amber or nil)
 	end
 end
@@ -647,6 +527,14 @@ function M.DrawIcon(source, x, y, size)
 	return true
 end
 
+-- The line of the item or passive itself, or what the skill does
+function M.Quote(row, source)
+	if source.detail then return "\"" .. StripEscapes(source.detail):gsub("%s+", " ") .. "\"" end
+	local chance, rest = (source.trigger or ""):match("^([%d.<]+%% chance) (.+)$")
+	local verb, object = deed(row)
+	return chance and verb and fmt("%s to %s %s %s", chance, verb, object, moment(rest)) or source.trigger
+end
+
 local function addSource(tooltip, source, width, row)
 	-- Reserve two lines alongside the icon, using the native tooltip's
 	-- measured line bounds for the final position after wrapping.
@@ -666,13 +554,8 @@ local function addSource(tooltip, source, width, row)
 	local first = #tooltip.lines + 1
 	local name = StripEscapes(source.name):gsub("%s+", " ")
 	field(name .. "    " .. muted .. M.Where(source), source.colour or gold)
-	-- Quote the item or passive itself
-	local trigger = source.trigger
-	local chance, rest = (trigger or ""):match("^([%d.<]+%% chance) (.+)$")
-	local verb, object = deed(row)
-	if chance and verb then trigger = fmt("%s to %s %s %s", chance, verb, object, moment(rest)) end
-	local detail = source.detail and "\"" .. StripEscapes(source.detail) .. "\"" or trigger
-	if detail then field(detail, "^xC7D5E4") end
+	local detail = M.Quote(row, source)
+	if detail then field(detail, colours.text) end
 	if icon then
 		local data = tooltip.lines[first]
 		if #tooltip.lines == first then tooltip:AddLine(15, " ") end
@@ -680,6 +563,14 @@ local function addSource(tooltip, source, width, row)
 	end
 end
 
+-- The notes of a card as lines of `width`
+function M.Notes(row, width, shown)
+	local list = { }
+	notes(row, function(text, colour) charts.Lines(list, text, width, colour or colours.text) end, shown)
+	return list
+end
+
+-- The card already has the name, the value and the reason. This shows if they are right.
 function M.Fill(tooltip, row, width, action)
 	if not tooltip:CheckForUpdate(row, width, action or false, row.gain or false) then return end
 	local function line(text, colour)
@@ -691,65 +582,36 @@ function M.Fill(tooltip, row, width, action)
 		line("Applies to all on-kill effects in this setup.", muted)
 		return
 	end
-	local basis = not row.active and "Not counted in your stats" or (row.edited or row.manual and row.configured) and "Set by you" or row.saved and "From your saved setup"
-		or (row.estimated or row.flasks) and "Estimated from your build" or row.assumed and "Assumed, the usual situation" or row.configured and "Set by Auto-configure" or "Known from your build"
-	local title = row.title .. "   " .. (row.active and teal or muted) .. row.value .. "    " .. muted
-	-- The short word is also on the card
-	line(title .. (DrawStringWidth(15, "VAR", title .. basis) > width and (basis:match("^Estimated") or basis:match("^Assumed") or row.saved and "Saved") or basis), gold)
-	-- https://poedb.tw/us/Recently
-	if row.title:find("Recently", 1, true) then line("Recently means in the past 4 seconds.", muted) end
-	-- The card itself says why it counts or not, so the tooltip only adds the pictures
-	local shown = M.Charts(row)
-	for _, text in ipairs(shown.texts) do line(text, row.active and teal or gold) end
-	for index, chart in ipairs(shown) do
-		if index == 1 then tooltip:AddSeparator(7) end
+	-- The card itself already says Off
+	if row.active then line((row.edited or row.manual and row.configured) and "Set by you" or row.saved and "From your saved setup"
+		or (row.estimated or row.flasks) and "Estimated from your build" or row.assumed and "Assumed, the usual situation" or row.configured and "Set by Auto-configure" or "Known from your build", muted) end
+	local shown = M.Charts(row, width)
+	for _, chart in ipairs(shown) do
 		-- Spaces as wide as the text keep room for the chart, which Draw paints over them
 		tooltip:AddLine(chart.height, string.rep(" ", math.floor(width / math.max(1, DrawStringWidth(chart.height, "VAR", " ")))))
 		tooltip.lines[#tooltip.lines].chart = chart
 	end
-	if shown.time and row.active and not row.amountVar then line("PoB counts it all the time.", amber) end
-	if not row.gain and row.active and row.small then
-		line("Changes your damage and Effective Hit Pool by less than 0.5%.", muted)
-	end
-	if row.active and row.percent and row.amount and row.amount == row.maximum then line(fmt("%s is at its maximum of %g%%.", row.name, row.maximum), muted) end
-	if row.overCap then
-		local suffix = row.percent and "%" or ""
-		line(fmt("The configured %g%s exceeds the maximum of %g%s.", row.requested or row.amount, suffix, row.maximum, suffix), amber)
+	for index, part in ipairs(M.Notes(row, width, shown)) do
+		if index == 1 and #shown > 0 then tooltip:AddLine(4, " ") end
+		tooltip:AddLine(14, part.colour .. part.text)
 	end
 	if #row.sources > 0 and not row.flasks or row.limit then
 		tooltip:AddSeparator(7)
-		if row.bonus then line("Gets stronger from this", muted) end
-		for i, source in ipairs(row.sources) do
-			if i > 3 then
-				line(fmt("Click to see all %d sources.", #row.sources), muted)
-				break
-			end
-			if i > 1 then tooltip:AddSeparator(7) end
-			addSource(tooltip, source, width, row)
-		end
-		if row.limit then
-			tooltip:AddSeparator(7)
-			addSource(tooltip, row.limit, width, row)
-		end
-		if row.minimum then line(fmt("This build has a minimum of %g.", row.minimum), muted) end
+		for index = 1, math.min(2, #row.sources) do addSource(tooltip, row.sources[index], width, row) end
+		if row.limit and #row.sources < 2 then addSource(tooltip, row.limit, width, row) end
+		local more = #row.sources + (row.limit and 1 or 0) - 2
+		if more > 0 then line(fmt("Click to see %d more.", more), muted) end
 	end
-	tooltip:AddSeparator(7)
-	explainResult(row, line)
-	if action == "source" or row.targets and #row.targets > 0 and not row.canEdit then
-		line(#row.targets > 1 and "Click to compare sources." or "Click to inspect the source.", gold)
-	elseif row.edited then
-		line((row.estimate and row.estimate .. " " or "") .. "Your edit stays in this setup. Click to restore the estimate.", muted)
-	elseif row.saved and row.active then
-		line("Update setup to check this again for your current build.", muted)
-	elseif row.manual and row.active and row.var == "buffFortification" then
-		line("Check how many stacks you keep in combat.", muted)
-	elseif row.canEdit then
-		line(row.percent and "Click to enter how strong it is in your fights." or row.amountVar and "Click to enter how many you keep in fights." or row.active and "Click to turn this off." or "Click to turn this on.", muted)
+	if row.edited or row.saved and row.active then
+		tooltip:AddSeparator(7)
+		line(row.edited and (row.estimate and row.estimate .. " " or "") .. "Your edit stays in this setup. Click to restore the estimate."
+			or "Update setup to check this again for your current build.", muted)
 	end
 end
 
 function M.Draw(tooltip, row, x, y, vp, action)
 	M.Fill(tooltip, row, math.min(418, vp.width - 26), action)
+	if #tooltip.lines == 0 then return end
 	local width, height = tooltip:GetSize()
 	local right, bottom = vp.x + vp.width, vp.y + vp.height
 	local tx, ty = x + row.width + 6, y
@@ -769,7 +631,6 @@ function M.Draw(tooltip, row, x, y, vp, action)
 			M.DrawIcon(data.source, data.bounds.x, data.bounds.y + 1, 32)
 		elseif data.chart and data.bounds then
 			data.chart.draw(data.bounds.x, data.bounds.y, math.min(data.bounds.width, width - 12))
-			if data.chart.source then M.DrawIcon(data.chart.source, data.bounds.x, data.bounds.y + 1, 32) end
 		end
 	end
 end

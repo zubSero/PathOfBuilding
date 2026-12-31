@@ -374,9 +374,10 @@ local skillQuestions = {
 		local out = probe and probe.player.output or { }
 		local duration = out.Duration or 0
 		if skill.skillFlags.permanentMinion or duration <= 0 then return { off = "it ends a few seconds after you summon them" } end
-		-- At the limit, each new minion replaces your oldest one
+		-- At the limit, each new minion replaces your oldest one, unless the skill refreshes one
 		local rate, limit = context.facts.Use(skill).rate, math.max(1, out[skill.minion.minionData.limit or ""] or 1)
-		local life = rate > 0 and math.min(duration, limit / rate) or duration
+		local refreshes = (skill.activeEffect.grantedEffect.description or ""):find("refresh", 1, true)
+		local life = rate > 0 and not refreshes and math.min(duration, limit / rate) or duration
 		return covers(math.min(10, duration / 10) / life, "you keep summoning new minions", nil, { duration = math.min(10, duration / 10), limit = limit })
 	end },
 	-- They stay close to you and always target the enemies around you. https://poedb.tw/us/Meat_Shield_Support
@@ -466,7 +467,7 @@ capability("sigilOfPowerStages", "assisted", text.sigilOfPowerStages.method)
 capability("conditionSacrificeMinion conditionBleeding conditionPoisoned multiplierPoisonOnSelf", "assisted", "Needs the exact source; confirm use.")
 
 -- Low and full Life of the player. Never both.
-local function playerLife(context)
+function Advanced.Life(context)
 	local env, out, db = context.env, context.env.player.output, context.env.player.modDB
 	local life, lowest = out.Life or 0, out.LowLifePercentage or 50
 	local low = db:GetCondition("LowLife")
@@ -504,8 +505,11 @@ local function playerLife(context)
 	elseif (out.NetLifeRegen or 0) < 0 then
 		context.decline("conditionFullLife", "you lose Life over time")
 	else
-		local hit = context.facts.SingleHit(env)
-		if hit and life - hit.lifeLost >= life * (out.FullLifePercentage or 100) / 100 then
+		local hit, shield = context.facts.SingleHit(env), context.facts.Shield()
+		if hit and hit.esLost > 0 and shield.loss > shield.gain then
+			context.decline("conditionFullLife", string.format("hits empty your Energy Shield in about %.0fs", math.max(1, shield.amount / (shield.loss - shield.gain))),
+				"After that they take part of your Life.")
+		elseif hit and life - hit.lifeLost >= life * (out.FullLifePercentage or 100) / 100 then
 			context.suggest("conditionFullLife", "The enemy hit that PoB calculates with takes no Life.", false, nil, nil, nil,
 				policy.Scenario("Your Energy Shield takes the hits."), nil, nil, { on = "your Energy Shield takes the hits" })
 		else
@@ -589,42 +593,77 @@ function Advanced.Detect(context)
 			return source.activeEffect.grantedEffect.name, assumption, about, interval > 0 and 1 / interval or 0
 		end
 	end
+	-- Your main skill, and the skills it works together with, such as the Cyclone that triggers it
+	local hitters = { }
+	if mainEnabled and skill.skillFlags.hit then hitters[1] = { output = output, hits = rate, own = selfHit, name = name } end
+	for _, hitter in ipairs(context.Hitters and context.Hitters() or { }) do
+		if hitter.link then
+			table.insert(hitters, { output = hitter.output, hits = hitter.hits, own = true, name = hitter.skill.activeEffect.grantedEffect.name, link = true })
+		end
+	end
+	local function strongest(measure)
+		local best
+		for _, hitter in ipairs(hitters) do
+			local result = hitter.hits > 0 and measure(hitter)
+			if result then
+				result.hitter = hitter
+				local always, before = result.assumption.automatic, best and best.assumption.automatic
+				if not best or always and not before or always == before and result.estimate > best.estimate then best = result end
+			end
+		end
+		return best
+	end
 	for _, rule in ipairs(Advanced.ailments) do
 		local ailment = rule.name
 		if not model.AilmentImmune(env, ailment) then
 			local guaranteed = math.max(ownerOutput[ailment .. "IndependentSourceEffect"] or 0, output[ailment .. "IndependentSourceEffect"] or 0)
-			local hitEstimate = output[ailment .. "HitEffectEstimate"] or 0
-			local chance = output[ailment .. "Chance"] or (ailment == "Chill" and hitEstimate > 0 and 100 or 0)
-			local critOnly = (output[ailment .. "EstimateUsesCrit"] or 0) > 0
-			if critOnly then chance = math.min(chance, output.CritChance or 0) end
-			local frequency = chance / 100 * rate
-			-- The hit estimate only counts when the main source actually lands hits;
+			-- The hit estimate only counts when a skill actually lands hits;
 			-- a disabled, non-hitting or idle skill leaves the independent source alone.
-			local estimate = (mainEnabled and skill.skillFlags.hit and frequency > 0) and hitEstimate or 0
-			local magnitude = math.max(guaranteed, estimate)
+			local best = strongest(function(hitter)
+				local out, rate = hitter.output, hitter.hits
+				local estimate = out[ailment .. "HitEffectEstimate"] or 0
+				local chance = out[ailment .. "Chance"] or (ailment == "Chill" and estimate > 0 and 100 or 0)
+				local critOnly = (out[ailment .. "EstimateUsesCrit"] or 0) > 0
+				if critOnly then chance = math.min(chance, out.CritChance or 0) end
+				if estimate <= 0 or chance <= 0 then return end
+				local duration = out[ailment .. "Duration"] or 0
+				local assumption, about = kept(chance / 100 * rate, duration, "your hits keep it up", nil,
+					policy.EveryHit(chance, rate, duration), "your hits apply it often enough")
+				-- The card names the skill
+				if hitter.link then
+					about.source, about.hitter, about.on = hitter.name, hitter.name, nil
+					assumption.hitRate = rate
+				end
+				return { estimate = estimate, frequency = chance / 100 * rate, critOnly = critOnly, assumption = assumption, about = about }
+			end)
+			local estimate = best and best.estimate or 0
+			-- What your build always applies still counts when your hits come too late
+			local usesEstimate = estimate > guaranteed and (guaranteed == 0 or best.assumption.automatic
+				and not (context.mapping and not policy.Enough(context.settings, (policy.MonsterShare(context.pace, best.frequency, best.assumption.hitRate)))))
+			local magnitude = usesEstimate and estimate or guaranteed
 			if magnitude > 0 then
-				local usesEstimate = estimate > guaranteed
 				local assumption, about
-				if usesEstimate then assumption, about = kept(frequency, output[ailment .. "Duration"] or 0, "your hits keep it up", nil,
-					policy.EveryHit(chance, rate, output[ailment .. "Duration"] or 0), "your hits apply it often enough") end
+				if usesEstimate then assumption, about = best.assumption, best.about end
 				local reason = guaranteed > 0 and ("Your build applies " .. ailment .. " of at least " .. guaranteed .. "% to the enemy.") or ""
 				local travelName, travelRate
 				if not usesEstimate then travelName, assumption, about, travelRate = travelSource(ailment, guaranteed) end
 				if travelName then
 					reason = reason .. " It comes from " .. travelName .. ", which you use again before its area is gone."
+					about = about or { }
+					about.source = travelName
 				end
 				local frequent = not assumption or assumption.automatic
 				if usesEstimate then
 					-- The combined estimate uses the best hand. Read its hit and
 					-- threshold together instead of combining the inputs separately.
-					local key = ailment .. "HitEffectEstimate"
+					local key, output, critOnly = ailment .. "HitEffectEstimate", best.hitter.output, best.critOnly
 					local hand = output.MainHand and output.MainHand[key] == estimate and output.MainHand
 						or output.OffHand and output.OffHand[key] == estimate and output.OffHand or output
 					assumption.calculation = {
 						damage = hand[ailment .. "EstimateDamage"], threshold = hand[ailment .. "EstimateThreshold"],
 						unclamped = hand[ailment .. "EstimateBeforeLimits"], effect = estimate, critOnly = critOnly,
 					}
-					reason = reason .. (guaranteed > 0 and "\n" or "") .. "Main damage source: " .. name .. ". PoB estimates " .. estimate .. "% "
+					reason = reason .. (guaranteed > 0 and "\n" or "") .. (best.hitter.link and "Skill: " or "Main damage source: ") .. best.hitter.name .. ". PoB estimates " .. estimate .. "% "
 						.. ailment:lower()
 						.. " from your damage and its threshold."
 						.. (guaranteed > 0 and " This exceeds the independent source." or "")
@@ -643,10 +682,10 @@ function Advanced.Detect(context)
 					emit(rule.magnitude, reason, not frequent, ailment .. " effect: " .. magnitude .. "%", magnitude, { rule.condition }, assumption,
 						nil, nil, about and copyTable(about) or nil)
 				end
-				if rule.recent and selfHit and estimate > 0 and chance > 0 then
-					local assumption = policy.Rate(context.settings, frequency, math.min(seconds, 4))
+				if rule.recent and best and best.hitter.own then
+					local assumption = policy.Rate(context.settings, best.frequency, math.min(seconds, 4))
 					emit(rule.recent, reason .. "\nNeeds an application within 4s.", not assumption.automatic,
-						"Recently applied " .. ailment .. " with your main skill", nil, nil, assumption)
+						"Recently applied " .. ailment .. " with " .. (best.hitter.link and best.hitter.name or "your main skill"), nil, nil, assumption)
 				elseif rule.recent and travelName then
 					local assumption = policy.Rate(context.settings, travelRate, math.min(seconds, 4))
 					emit(rule.recent, reason .. "\nNeeds an application within 4s.", not assumption.automatic,
@@ -663,19 +702,27 @@ function Advanced.Detect(context)
 		conditionEnemyShocked = rate > 0 and output.ShockHitEffectEstimate == 0 and (output.ShockChance or 0) > 0,
 	}
 	for var, verb in pairs({ conditionEnemyFrozen = "Freeze", conditionEnemyShocked = "Shock" }) do
-		if context.tooWeak[var] then
+		if context.tooWeak[var] and not (context.found[var] and context.found[var].selected) then
 			context.decline(var, "your hits are too small to " .. verb .. " this enemy",
 				"How long a Freeze lasts and how strong a Shock is depends on your damage against the enemy's Life.")
 		end
 	end
-	if rate > 0 and (output.FreezeCanApply or 0) > 0 and (output.FreezeChance or 0) > 0
-		and not env.enemy.modDB:Flag(nil, "FreezeImmune", "ElementalAilmentImmune") then
-		local frequency = (output.FreezeChance or 0) / 100 * rate * output.FreezeCanApply
-		local reason = name .. " can freeze for at least 0.3s."
-		local assumption, about = kept(frequency, 0.3, "your hits keep freezing it", nil, policy.EveryHit(output.FreezeChance, rate, 0.3), "your hits Freeze it often enough")
-		emit("conditionEnemyFrozen", reason, not assumption.automatic, "Enemy frozen by your main damage source", nil, nil, assumption, nil, nil, about)
-		if selfHit then
-			local assumption = policy.Rate(context.settings, frequency, math.min(seconds, 4))
+	local freeze = not env.enemy.modDB:Flag(nil, "FreezeImmune", "ElementalAilmentImmune") and strongest(function(hitter)
+		local out, rate = hitter.output, hitter.hits
+		if (out.FreezeCanApply or 0) <= 0 or (out.FreezeChance or 0) <= 0 then return end
+		local frequency = out.FreezeChance / 100 * rate * out.FreezeCanApply
+		local assumption, about = kept(frequency, 0.3, "your hits keep freezing it", nil, policy.EveryHit(out.FreezeChance, rate, 0.3), "your hits Freeze it often enough")
+		if hitter.link then
+			about.source, about.hitter, about.on = hitter.name, hitter.name, nil
+			assumption.hitRate = rate
+		end
+		return { estimate = assumption.uptime, frequency = frequency, assumption = assumption, about = about }
+	end)
+	if freeze then
+		local reason, assumption = freeze.hitter.name .. " can freeze for at least 0.3s.", freeze.assumption
+		emit("conditionEnemyFrozen", reason, not assumption.automatic, "Enemy frozen by your main damage source", nil, nil, assumption, nil, nil, freeze.about)
+		if freeze.hitter.own then
+			local assumption = policy.Rate(context.settings, freeze.frequency, math.min(seconds, 4))
 			emit("conditionFrozenEnemyRecently", reason, not assumption.automatic, "Recently froze an enemy with your main skill", nil, nil, assumption)
 		end
 	end
@@ -711,7 +758,7 @@ function Advanced.Detect(context)
 		context.decline("conditionEnemyPoisoned", off)
 		context.decline("multiplierPoisonOnEnemy", off)
 	end
-	playerLife(context)
+	Advanced.Life(context)
 
 	local enabled, otherMinion = { }, false
 	for _, active in ipairs(env.player.activeSkillList) do
@@ -740,7 +787,7 @@ function Advanced.Detect(context)
 			if sourceName:match("^Cyclone") and not active.skillFlags.totem and not active.skillFlags.trap and not active.skillFlags.mine then
 				if policy.Activity(context, ownerOutput) > 0 then
 					settle(context, "channellingCycloneCheck", "Enabled skill: " .. sourceName .. ".", use.kind ~= "main" and use.kind ~= "linked"
-						and { off = "it only works while you also use " .. sourceName, offMore = "PoB calculates your damage while you use your main skill.", only = sourceName } or { on = use.kind == "main" and "it is your main skill" or "it triggers your main skill", onMore = "PoB assumes you keep channelling." })
+						and { off = "it only works while you also use " .. sourceName, offMore = "PoB calculates your damage while you use your main skill.", only = sourceName } or { on = use.kind == "main" and "it is your main skill" or sourceName .. " triggers your main skill", onMore = "PoB assumes you keep channelling." })
 				end
 			end
 			if sourceName == "Unhinge" then
@@ -822,7 +869,8 @@ function Advanced.Detect(context)
 		end
 		local function stacks(var, name, average, maximum, reason, rate)
 			local amount = math.min(maximum, math.floor(average + 0.5))
-			local assumption = policy.Scenario(context.mapping and "You lose Intensity while travelling between packs." or "You stand still while casting.")
+			local assumption = policy.Scenario(context.mapping and "You lose Intensity while travelling between packs." or "You stand still while casting.",
+				not context.mapping and "PoB assumes you stand still while you attack." or nil)
 			assumption.calculation = { average = average, retained = amount, minimum = 0, rate = rate, unit = name }
 			emit(var, reason .. string.format("\nAbout %.1f on average, maximum %d.", average, maximum), amount < 1,
 				name .. ": " .. math.max(1, amount), math.max(1, amount), nil, assumption, nil, nil,
@@ -1384,10 +1432,13 @@ function Ground.Detect(context)
 	place("conditionOnBrineGround", brine, "you", "you drop it while you attack", "PoB assumes you keep moving.")
 	place("conditionEnemyOnBrineGround", brine, "enemy", "your trail is under the enemy you move over", "PoB assumes the enemy stays on your trail.")
 	if hasMinion then place("minionConditionOnBrineGround", brine, "enemy", "your minions fight on your trail", "PoB assumes they stay on it.") end
-	if ownHit and (out.ChillHitEffectEstimate or 0) > 0 and not model.AilmentImmune(env, "Chill") then
-		local rate = model.AilmentRate(env, out, policy.HitRate(context, out), "Chill")
+	if not model.AilmentImmune(env, "Chill") then
+		local rate, hits, duration = 0, 0, 0
+		for _, hitter in ipairs(context.Hitters and context.Hitters() or { }) do
+			local each = hitter.own and (hitter.output.ChillHitEffectEstimate or 0) > 0 and model.AilmentRate(env, hitter.output, hitter.hits, "Chill") or 0
+			if each > rate then rate, hits, duration = each, hitter.hits, hitter.output.ChillDuration or 0 end
+		end
 		if rate > 0 then
-			local hits, duration = policy.HitRate(context, out), out.ChillDuration or 0
 			local assumption = policy.Refresh(context.settings, rate, duration, policy.FightSeconds(context), policy.EveryHit(100 * rate / hits, hits, duration))
 			local share = 100 * assumption.uptime
 			emit("conditionEnemyChilledByYourHits", "Your own hits Chill the enemy.", not assumption.automatic,
@@ -1606,7 +1657,7 @@ decision("linkedSourceRate", text.linkedSourceRate.condition, "You link the mini
 			local probe = facts.Probe(skill)
 			local actor = probe and probe.minion
 			if actor and not actor.modDB:Flag(nil, "Condition:CannotBeDamaged") and actor.mainSkill.skillFlags.hit then
-				local rate = policy.HitRate(facts.context, actor.output)
+				local rate = facts.MinionHitRate(skill) * policy.Activity(facts.context, actor.output, "hit")
 				if rate > (best or 0) and rate < math.huge then best, name = rate, actor.minionData.name end
 			end
 		end
@@ -2044,7 +2095,7 @@ placement("conditionStationary", "amount", text.conditionStationary.condition, "
 	elseif not stance.stands then
 		return { off = stance.why, offMore = "Turn it on if you stand still during your fights." }
 	end
-	local assumption = policy.Scenario("You stand still while you attack.")
+	local assumption = policy.Scenario("You stand still while you attack.", "PoB assumes you stand still while you attack.")
 	local original = facts.context.originalBuild.configTab
 	local moving = original.input.conditionMoving == true
 	-- Clearing maps means moving between packs, so only a boss window can be continuous.

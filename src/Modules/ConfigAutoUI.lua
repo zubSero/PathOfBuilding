@@ -719,9 +719,9 @@ local function paceChart(config, set, summary, y)
 	local flasks, during = { }, { }
 	for _, row in ipairs(pace.bossTime and config.setupView.controls.effects.list or { }) do
 		if row.flasks then
-			for _, flask in ipairs(row.flasks) do if flask.share < 0.995 then t_insert(flasks, charts.FlaskBar(nil, flask, row.total)) end end
+			for _, flask in ipairs(row.flasks) do if flask.share < 0.995 then t_insert(flasks, charts.FlaskBar(flask, row.total)) end end
 		elseif row.var == "multiplierRage" and row.calculation and row.calculation.curve and row.maximum and not row.edited then
-			t_insert(during, charts.RageLine(row.calculation, row.maximum))
+			t_insert(during, charts.RageLine(row.calculation, row.maximum, true))
 		end
 	end
 	-- On a low screen the flasks are only on their own card
@@ -742,10 +742,10 @@ local function describeRow(config, set, row)
 		if effect.var == row.var or effect.amountVar == row.var then
 			row.name = effect.title
 			if out and not effect.active then
-				row.note = StripEscapes(effect.brief .. " " .. (effect.second or ""))
+				row.note, row.card = StripEscapes(effect.first .. " " .. (effect.second or "")), true
 				return
 			elseif not out and effect.active then
-				row.note = StripEscapes(effect.first)
+				row.note, row.card = StripEscapes(effect.first .. " " .. (effect.second or "")), true
 				return
 			end
 		end
@@ -876,7 +876,7 @@ function M.OpenDetails(config)
 	controls.title.shown = listShown
 	controls.intro = new("LabelControl"):LabelControl(anchor, { 20, 52, 0, 14 }, not summary and colorCodes.WARNING .. "PoB couldn't check your build. Your saved setup is unchanged. Try Update setup."
 		or state.outdated and colorCodes.WARNING .. "Your build changed since this was made. Click Update setup in the Configuration tab. Your edits stay."
-		or #rows > 0 and "^xB3BABFLeft is your own value from before, right is the value used now. Your own setup is kept."
+		or #rows > 0 and "^xB3BABFLeft is your own value from before, right is the value used now. Hover a setting to see why."
 		or "Your build needs no other settings than PoB's own.")
 	controls.list = new("ConfigDetailsListControl"):ConfigDetailsListControl(anchor, { 20, 82, listWidth, 0 }, rows, function(tooltip, row)
 		M.AddWrappedTooltip(tooltip, row.label, 16, 480)
@@ -884,7 +884,9 @@ function M.OpenDetails(config)
 			M.AddWrappedTooltip(tooltip, "Before: " .. row.manual .. "      Now: " .. row.value, 14, 480)
 		end
 		tooltip:AddSeparator(6)
-		M.AddWrappedTooltip(tooltip, plainText.Plain(row.reason), 14, 480)
+		local card = row.card and row.status ~= "Edited" and row.status ~= "Outdated"
+		if card then M.AddWrappedTooltip(tooltip, row.note, 14, 480) end
+		if not card or preferences.ForSetup(config, set).showDetails then M.AddWrappedTooltip(tooltip, plainText.Plain(row.reason), 14, 480) end
 	end)
 	controls.intro.shown = listShown
 	controls.scrollBar = controls.list.scrollBar
@@ -924,6 +926,7 @@ function M.OpenDetails(config)
 				control.y = control.restY + extra
 			end
 			popup.height = lastY + 36 + extra
+			popup.y = math.floor((screenH - popup.height) / 2)
 		end)
 	end
 	controls.retry = new("ButtonControl"):ButtonControl(anchor, { width - 228, lastY, 100, 22 }, "Reset edits", function()
@@ -948,9 +951,6 @@ end
 -- Fight settings: how your fights go, for every estimate at once
 -- ============================================================================
 
--- The few numbers that matter most. The rest is behind Advanced.
-local commonFields = { "mappingPackSize", "mappingMonstersPerHit", "mappingHitRate", "bossHitsPerSecond" }
-
 -- Save for every build, or only for this build when it keeps settings of its own.
 local function saveSettings(config, values)
 	if config.autoSavedSettings then
@@ -971,17 +971,26 @@ function M.OpenSettings(config)
 	local settings, own = preferences.ForSetup(config, set), config.autoSavedSettings ~= nil
 	local controls, anchor, fields = { }, { "TOPLEFT", nil, "TOPLEFT" }, { }
 	local advanced, popup = false, nil
-	local rowHeight, footerY = 25, 300
+	local rowHeight, fieldX, width = 25, 256, 500
 	local function simple() return not advanced end
 	local function expert() return advanced end
 	local function label(key, y, text, shown)
 		controls[key .. "Label"] = new("LabelControl"):LabelControl(anchor, { 16, y + 3, 0, 14 }, "^7" .. text)
 		controls[key .. "Label"].shown = shown
 	end
+	local function heading(y, text, shown, hint)
+		local control = new("Control"):Control(anchor, { 16, y, width - 32, 18 })
+		control.shown = shown
+		function control:Draw()
+			local x, top = self:GetPos()
+			charts.Heading(x, top, self.width, text, hint and hint())
+		end
+		controls[text] = control
+	end
 	local updatePreset
-	local function number(field, y, shown)
-		label(field.key, y, field.label, shown)
-		local edit = new("EditControl"):EditControl(anchor, { 316, y, 72, 20 }, tostring(settings[field.key]), nil, "^%d%.%-", 8, function() updatePreset() end)
+	local function number(field, x, y, shown, name)
+		if name then label(field.key, y, name, shown) end
+		local edit = new("EditControl"):EditControl(anchor, { x, y, 72, 20 }, tostring(settings[field.key]), nil, "^%d%.%-", 8, function() updatePreset() end)
 		edit.tooltipText = (field.help and field.help .. "\n" or "") .. "From " .. field.min .. " to " .. field.max .. "."
 		edit.borderFunc = function()
 			local value = tonumber(edit.buf)
@@ -989,24 +998,29 @@ function M.OpenSettings(config)
 			return 0.5, 0.5, 0.5
 		end
 		edit.shown = shown
-		local unit = new("LabelControl"):LabelControl(anchor, { 396, y + 3, 0, 14 }, "^8" .. field.unit)
+		local unit = new("LabelControl"):LabelControl(anchor, { x + 80, y + 3, 0, 14 }, charts.colours.label .. (field.key == "effectUptime" and "% of the time" or field.unit))
 		unit.shown = shown
 		controls[field.key], controls[field.key .. "Unit"] = edit, unit
 		t_insert(fields, field)
 	end
 	controls.intro = new("LabelControl"):LabelControl(anchor, { 16, 18, 0, 14 },
 		own and "^7How your fights go. PoB uses this for this build only." or "^7How your fights go. PoB uses this for all your builds.")
+	local byKey = { }
+	for _, list in ipairs({ preferences.fields, preferences.modelFields, preferences.modelChoices }) do
+		for _, field in ipairs(list) do byKey[field.key] = field end
+	end
 
-	-- One choice for how careful PoB is, instead of a percentage
-	label("preset", 44, "How sure must PoB be before it counts something?", simple)
-	controls.preset = new("DropDownControl"):DropDownControl(anchor, { 316, 44, 148, 20 }, { }, function(index)
+	-- One choice for how careful PoB is, the number behind it and what that means
+	heading(44, "When does an effect count?", simple)
+	controls.preset = new("DropDownControl"):DropDownControl(anchor, { 16, 68, 224, 20 }, { }, function(index)
 		local preset = preferences.presets[index]
 		for key, value in pairs(preset and preset.values or { }) do controls[key]:SetText(tostring(value)) end
 	end)
 	for _, preset in ipairs(preferences.presets) do t_insert(controls.preset.list, preset.label) end
-	t_insert(controls.preset.list, "My own numbers")
+	t_insert(controls.preset.list, "My own number")
 	controls.preset.shown = simple
 	controls.preset.tooltipText = "Careful counts fewer effects, Optimistic counts more."
+	number(byKey.effectUptime, fieldX, 68, simple)
 	updatePreset = function()
 		controls.preset.selIndex = #controls.preset.list
 		for index, preset in ipairs(preferences.presets) do
@@ -1015,45 +1029,56 @@ function M.OpenSettings(config)
 			if matches then controls.preset.selIndex = index end
 		end
 	end
-	local common = { }
-	for _, field in ipairs(preferences.fields) do common[field.key] = field end
-	for index, key in ipairs(commonFields) do
-		number(common[key], 48 + index * rowHeight, simple)
-		common[key] = nil
-	end
-
-	-- What these numbers mean, drawn while you type
-	controls.picture = new("Control"):Control(anchor, { 16, 184, 448, 78 })
+	controls.picture = new("Control"):Control(anchor, { 16, 100, width - 32, 34 })
 	controls.picture.shown = simple
 	function controls.picture:Draw()
 		local x, y = self:GetPos()
-		charts.Pack(tonumber(controls.mappingPackSize.buf), tonumber(controls.mappingMonstersPerHit.buf), x, y, self.width)
-		charts.Limit(tonumber(controls.effectUptime.buf), x, y + 28, self.width)
+		charts.Limit(tonumber(controls.effectUptime.buf), x, y, self.width)
 	end
+	heading(150, "A pack", simple, function() return charts.Pack(tonumber(controls.mappingPackSize.buf), tonumber(controls.mappingMonstersPerHit.buf)) end)
+	number(byKey.mappingPackSize, fieldX, 174, simple, "Monsters in it")
+	number(byKey.mappingMonstersPerHit, fieldX, 174 + rowHeight, simple, "Monsters each attack hits")
+	heading(236, "Enemy hits at you", simple)
+	number(byKey.mappingHitRate, fieldX, 260, simple, "In a pack")
+	number(byKey.bossHitsPerSecond, fieldX, 260 + rowHeight, simple, "In a boss fight")
+	local footerY = 336
 
+	-- The rest, in the same columns
 	local y = 44
-	local function nextRow()
-		y = y + rowHeight
-		return y - rowHeight
-	end
-	for _, field in ipairs(preferences.fields) do
-		if common[field.key] then number(field, nextRow(), expert) end
-	end
-	for _, field in ipairs(preferences.modelChoices) do
-		local top = nextRow()
-		label(field.key, top, field.label, expert)
-		controls[field.key] = new("DropDownControl"):DropDownControl(anchor, { 236, top, 228, 20 }, field.list)
-		controls[field.key]:SelByValue(settings[field.key], "val")
-		controls[field.key].shown = expert
-	end
-	for _, field in ipairs(preferences.modelFields) do number(field, nextRow(), expert) end
 	local checks = { { key = "assumeSolo", label = "I fight alone, so nobody removes my Hallowing Flames" },
 		{ key = "askAllAssumptions", label = "Leave estimates off until I turn them on" },
 		{ key = "showDetails", label = "Show the full calculation in Setup details" } }
+	local function ownDistances()
+		return advanced and controls.distanceProfile.list[controls.distanceProfile.selIndex].val == "PROFILE"
+	end
+	for _, part in ipairs({
+		{ "Packs and hits", "mappingPackDistance", "incomingAttackShare", "incomingDamageEventRate" },
+		{ "Your skill", "mainSkillActivity", "calculationProfile", "overlapProfile" },
+		{ "Distance to the enemy", "distanceProfile", "meleeDistanceMetres", "projectileDistanceMetres" },
+	}) do
+		heading(y, part[1], expert)
+		y = y + 24
+		for index = 2, #part do
+			local field = byKey[part[index]]
+			if field.list then
+				label(field.key, y, field.label, expert)
+				controls[field.key] = new("DropDownControl"):DropDownControl(anchor, { fieldX, y, 228, 20 }, field.list)
+				controls[field.key]:SelByValue(settings[field.key], "val")
+				controls[field.key].shown = expert
+			else
+				number(field, fieldX, y, field.key:find("DistanceMetres$") and ownDistances or expert, field.label)
+			end
+			y = y + rowHeight
+		end
+		y = y + 8
+	end
+	heading(y, "Other", expert)
+	y = y + 24
 	for _, check in ipairs(checks) do
-		controls[check.key] = new("CheckBoxControl"):CheckBoxControl(anchor, { 16, nextRow(), 16 }, check.label, nil, nil, settings[check.key])
+		controls[check.key] = new("CheckBoxControl"):CheckBoxControl(anchor, { 16, y, 16 }, check.label, nil, nil, settings[check.key])
 		controls[check.key].labelRight = true
 		controls[check.key].shown = expert
+		y = y + 22
 	end
 	updatePreset()
 
@@ -1074,7 +1099,7 @@ function M.OpenSettings(config)
 		return err and colorCodes.WARNING .. err or ""
 	end)
 	controls.more = new("ButtonControl"):ButtonControl(anchor, { 16, 0, 110, 22 }, function() return advanced and "< Back" or "Advanced..." end)
-	controls.save = new("ButtonControl"):ButtonControl(anchor, { 256, 0, 100, 22 }, "Save", function()
+	controls.save = new("ButtonControl"):ButtonControl(anchor, { width - 224, 0, 100, 22 }, "Save", function()
 		local values = read()
 		if not values then return end
 		main:ClosePopup()
@@ -1082,19 +1107,22 @@ function M.OpenSettings(config)
 		if set and M.Active(config) == set then M.Select(config, set.autoActivity, false, true) end
 	end)
 	controls.save.enabled = function() return read() ~= nil end
-	controls.close = new("ButtonControl"):ButtonControl(anchor, { 364, 0, 100, 22 }, "Cancel", function() main:ClosePopup() end)
+	controls.close = new("ButtonControl"):ButtonControl(anchor, { width - 116, 0, 100, 22 }, "Cancel", function() main:ClosePopup() end)
 	local function place()
 		local footer = advanced and y + 30 or footerY
 		controls.help.y = footer - 24
 		for _, name in ipairs({ "more", "save", "close" }) do controls[name].y = footer end
-		if popup then popup.height = footer + 36 end
+		if popup then
+			popup.height = footer + 36
+			popup.y = math.floor((main.screenH - popup.height) / 2)
+		end
 	end
 	controls.more.onClick = function()
 		advanced = not advanced
 		place()
 	end
 	place()
-	popup = main:OpenPopup(480, footerY + 36, "Fight settings", controls, nil, nil, "close")
+	popup = main:OpenPopup(width, footerY + 36, "Fight settings", controls, nil, nil, "close")
 end
 
 return M

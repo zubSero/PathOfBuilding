@@ -6,6 +6,7 @@
 local m_floor, m_max, m_min = math.floor, math.max, math.min
 local effectTooltip = require("Modules.ConfigEffectTooltip")
 local charts = require("Modules.ConfigEffectChart")
+local colours = charts.colours
 local EffectList = newClass("ConfigEffectListControl", "Control", "TooltipHost")
 
 -- Use locally loaded tree art as category symbols. The name underneath
@@ -91,25 +92,25 @@ local function results(row)
 	local lines = { }
 	row.side, row.sideGain = lines, row.gain
 	if row.gain and row.active then
-		table.insert(lines, ((row.gain:match("^%-") or row.gain:match("^no more")) and "^xE08A7A" or "^x87DAC2") .. row.gain)
+		table.insert(lines, ((row.gain:match("^%-") or row.gain:match("^no more")) and colours.loss or colours.gain) .. row.gain)
 	elseif row.gain then
-		table.insert(lines, "^xE9C686" .. row.gain)
-		table.insert(lines, "^xE9C686" .. effectTooltip.Missed(row):sub(#row.gain + 2))
+		table.insert(lines, colours.missed .. row.gain)
+		table.insert(lines, colours.missed .. effectTooltip.Missed(row):sub(#row.gain + 2))
 	elseif row.active and row.small then
-		table.insert(lines, "^xAAAFB3Gain under 0.5%")
+		table.insert(lines, colours.label .. "Gain under 0.5%")
 	elseif row.active and row.unmeasured then
-		table.insert(lines, "^xAAAFB3Gain unknown")
+		table.insert(lines, colours.label .. "Gain unknown")
 	elseif row.active and row.measuring then
-		table.insert(lines, "^xAAAFB3Measuring...")
+		table.insert(lines, colours.label .. "Measuring...")
 	end
-	if row.share then table.insert(lines, "^xEDBE74" .. row.share) end
-	if row.badge ~= "" then table.insert(lines, (row.attention and "^xEDBE74" or "^xB6C5CE") .. row.badge) end
+	if row.share then table.insert(lines, colours.label .. row.share) end
+	if row.badge ~= "" then table.insert(lines, (row.attention and colours.check or colours.label) .. row.badge) end
 	return lines
 end
 
 local lineHeight = 16
 local function drawEffect(tree, x, y, w, h, row, hover, action)
-	local tint = row.active and "^x87DAC2" or "^xA5ABB0"
+	local tint = row.active and "^7" or colours.label
 	SetDrawColor(hover and "^xD7B57A" or row.active and "^x41474A" or "^x36393B")
 	DrawImage(nil, x, y, w, h)
 	SetDrawColor(hover and "^x252526" or row.active and "^x121719" or "^x111213")
@@ -126,7 +127,7 @@ local function drawEffect(tree, x, y, w, h, row, hover, action)
 	for i, line in ipairs(row.lines) do
 		local link = action == "source" and i >= row.linkFrom and i <= row.linkTo
 		local ly = y + 31 + (i - 1) * lineHeight
-		text(left, ly, 14, link and "^xFFE1A8" .. StripEscapes(line) or line, row.textWidth)
+		text(left, ly, 14, link and colours.hover .. StripEscapes(line) or line, row.textWidth)
 		if link then
 			SetDrawColor("^xD7B57A")
 			DrawImage(nil, left, ly + 14, m_min(DrawStringWidth(14, "VAR", line), row.textWidth), 1)
@@ -151,9 +152,9 @@ local function drawEffect(tree, x, y, w, h, row, hover, action)
 	end
 	if bar then
 		-- How much of the time you have it
-		SetDrawColor(charts.grid)
+		SetDrawColor(colours.grid)
 		DrawImage(nil, right - 64, y + 30, 62, 4)
-		SetDrawColor(charts.counts)
+		SetDrawColor(colours.counts)
 		DrawImage(nil, right - 64, y + 30, m_floor(62 * m_min(1, bar)), 4)
 		if row.countsFrom then
 			SetDrawColor("^7")
@@ -166,9 +167,9 @@ local function drawEffect(tree, x, y, w, h, row, hover, action)
 		local size = m_floor(64 / steps)
 		for i = 1, steps do
 			local px = right - (steps - i + 1) * size
-			SetDrawColor(0.23, 0.25, 0.26)
+			SetDrawColor(colours.grid)
 			DrawImage(nil, px, y + 30, size - 2, 4)
-			SetDrawColor(tint)
+			SetDrawColor(row.active and colours.counts or colours.idle)
 			DrawImage(nil, px, y + 30, (size - 2) * m_min(1, m_max(0, row.amount * steps / maximum - i + 1)), 4)
 		end
 	end
@@ -223,10 +224,10 @@ function EffectList:Layout(width, height)
 			local sideWidth = 96
 			for _, line in ipairs(side) do sideWidth = m_max(sideWidth, DrawStringWidth(14, "VAR", line)) end
 			row.textWidth = m_max(120, row.width - 80 - sideWidth - 16)
-			row.lines = wrap(row.first, row.textWidth, "^xC4C9CC")
+			row.lines = wrap(row.first, row.textWidth, colours.text)
 			row.linkFrom, row.linkTo = 1, #row.lines
 			if row.second and row.second ~= "" then
-				for _, line in ipairs(wrap(row.second, row.textWidth, "^xAAAFB3")) do table.insert(row.lines, line) end
+				for _, line in ipairs(wrap(row.second, row.textWidth, colours.label)) do table.insert(row.lines, line) end
 				if row.linkLine == 2 then row.linkFrom, row.linkTo = row.linkTo + 1, #row.lines end
 			end
 			local count = m_max(#row.lines + (row.killToggle and 1 or 0), #side + ((row.meter or row.timeShare) and 0.4 or 0))
@@ -293,16 +294,16 @@ function EffectList:Draw(viewPort, noTooltip)
 		local folded, over = group.kind == "folded", action == "fold" or self.hasFocus and self.selIndex and self.selIndex > self.visible
 		local label = folded and self.foldText or (group.kind == "active" and "Counted in your stats" or "Not counted in your stats") .. "   " .. group.size
 		local w = DrawStringWidth(18, "VAR", label)
-		text(0, group.y - top + 3, 18, (group.kind == "active" and "^x87DAC2" or folded and over and "^7" or "^xB3BABF") .. label, self.contentWidth)
+		text(0, group.y - top + 3, 18, (group.kind == "active" and colours.gain or folded and over and "^7" or colours.label) .. label, self.contentWidth)
 		local right = self.contentWidth
-		local hint = folded and ((over and "^xFFE1A8" or "^xE9C686") .. (self.unfolded and "Hide" or "Show"))
-			or group == self.groups[1] and group.kind == "active" and "Hover a card to see why. Click it to check or change it."
+		local hint = folded and ((over and colours.hover or colours.source) .. (self.unfolded and "Hide" or "Show"))
+			or group == self.groups[1] and group.kind == "active" and "Hover a card to check it. Click it to change it."
 			or group.kind == "off" and "Is one of these active in your fights? Click it to count it."
 		if hint and right > w + DrawStringWidth(14, "VAR", hint) + 32 then
-			DrawString(right, group.y - top + 5, "RIGHT_X", 14, "VAR", "^xB3B3B3" .. hint)
+			DrawString(right, group.y - top + 5, "RIGHT_X", 14, "VAR", colours.label .. hint)
 			right = right - DrawStringWidth(14, "VAR", hint) - 12
 		end
-		SetDrawColor(0.27, 0.26, 0.23)
+		SetDrawColor(colours.rule)
 		DrawImage(nil, w + 12, group.y - top + 13, right - w - 12, 1)
 	end
 	for index = 1, self.visible do

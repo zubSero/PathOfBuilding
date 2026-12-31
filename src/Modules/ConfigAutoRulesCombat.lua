@@ -298,8 +298,13 @@ local function proposeMinionStates(facts)
 		if rate <= 0 then rate = (out.TriggerRate or out.Speed or 0) * policy.Activity(context, out) end
 		perUse = math.max(1, perUse)
 		age = out.Duration or age
-		if rate > 0 and limit then age = math.min(age, limit / (rate * perUse)) end
-		if rate > 0 and age < math.huge then
+		-- Some skills refresh a minion at the limit instead: https://poedb.tw/us/Minion
+		local refreshes = rate > 0 and limit and age * rate * perUse >= limit
+			and (main.activeEffect.grantedEffect.description or ""):find("refresh", 1, true)
+		if refreshes then
+			context.decline("minionsConditionCreatedRecently", "at the limit, " .. name .. " refreshes a minion instead of making a new one")
+		elseif rate > 0 and limit then age = math.min(age, limit / (rate * perUse)) end
+		if rate > 0 and age < math.huge and not refreshes then
 			local reason = string.format("%s: %.2f uses per second, %g minion%s each%s. A minion is replaced after about %.1fs.", name, rate, perUse,
 				perUse == 1 and "" or "s", limit and string.format(", at most %g", limit) or "", age)
 			local share = 100 * math.min(1, policy.recentWindow / age)
@@ -410,9 +415,19 @@ function Events.Detect(context)
 	local tooRare, about = rare(blockRate, 10, context.blocks and context.blocks.longShare)
 	count("BlockedPast10Sec", blockRate,
 		string.format("%g incoming hits/s (%s) give %.3f blocks/s.", context.settings.incomingHitRate, incoming.category, blockRate), tooRare, nil, 10, about)
-	tooRare, about = rare(incoming.suppressionRate, window)
-	count("multiplierHitsSuppressedRecently", incoming.suppressionRate,
-		string.format("%g incoming hits/s (%s) give %.3f suppressions/s.", context.settings.incomingHitRate, incoming.category, incoming.suppressionRate),
+	-- "-2% chance to Suppress Spell Damage per Hit Suppressed Recently": each one makes the next less likely
+	local suppressed, lost = incoming.suppressionRate, 0
+	for _, mod in ipairs(env.player.modDB.mods.SpellSuppressionChance or { }) do
+		if mod[1] and mod[1].var == "HitsSuppressedRecently" and mod.value < 0 then lost = lost - mod.value end
+	end
+	if suppressed > 0 and lost > 0 then
+		local spells = suppressed / combat.EffectiveSpellSuppressionChance * 100
+		local start = (combat.SpellSuppressionChance + (combat.SpellSuppressionChanceOverCap or 0)) / 100
+		suppressed = math.min(spells, spells * start / (1 + window * spells * lost / 100))
+	end
+	tooRare, about = rare(suppressed, window)
+	count("multiplierHitsSuppressedRecently", suppressed,
+		string.format("%g incoming hits/s (%s) give %.3f suppressions/s.", context.settings.incomingHitRate, incoming.category, suppressed),
 		tooRare, nil, nil, about)
 
 	if enabledMain then
@@ -481,7 +496,7 @@ function Events.Detect(context)
 	if #distinctNames > 0 then
 		emit("multiplierNonInstantSpellCastRecently", "Non-instant spells you cast: " .. table.concat(distinctNames, ", ") .. ".", false,
 			"Different non-instant spells recently: " .. #distinctNames, #distinctNames, nil,
-			policy.Scenario("You cast these spells during combat."), nil, nil, { on = "you keep casting " .. table.concat(distinctNames, ", ") })
+			policy.Scenario("You cast these spells during combat.", "PoB assumes you keep casting."), nil, nil, { on = "you keep casting " .. table.concat(distinctNames, ", ") })
 	end
 
 	if ownHit then
@@ -518,7 +533,7 @@ function Events.Detect(context)
 			emit("multiplierAppliedAilmentsRecently",
 				"Elemental ailments you apply often: " .. table.concat(elementalNames, ", ") .. ".", false,
 				"Different elemental ailments recently: " .. elementalCount, elementalCount, nil,
-				policy.Scenario("You keep hitting with your main skill."))
+				policy.Scenario("You keep hitting with your main skill.", "PoB assumes you keep hitting."))
 		end
 		if main.skillFlags.impale then
 			local crit = (output.CritChance or 0) / 100
@@ -591,7 +606,7 @@ function Events.Detect(context)
 			emit("conditionUsed" .. base .. "FlaskRecently",
 				"Active flask: " .. item.name .. " (" .. item.baseName .. ").", false,
 				"Recently used your active " .. base .. " Flask", nil, nil,
-				policy.Scenario("You keep this flask active."), nil, nil, { on = "PoB counts your " .. base .. " Flask as active" })
+				policy.Scenario("You keep this flask active."), nil, nil, { on = "PoB counts your " .. base .. " Flask as active", flask = item.name })
 		end
 	end
 end
@@ -651,7 +666,7 @@ function Mechanics.ChargeGeneration(context)
 	-- Charges outlast one pack, so count your hits over the travel time as well.
 	local hits = context.selfHit and model.SkillEnabled(main) and policy.HitRate(context, out) * context.pace.fighting or 0
 	local ownDamage = model.OwnDamage(main)
-	local onLoss, loseAll = { }, { }
+	local onLoss, loseAll, steady = { }, { }, { }
 	-- Every monster hit can roll the charge, for at most one charge per use.
 	-- PoeDb states this for one source; assume the same for the others.
 	-- https://poedb.tw/us/Power_Charge_On_Critical_Support
@@ -717,6 +732,12 @@ function Mechanics.ChargeGeneration(context)
 					local gained = rate * grant.amount / (grant.all and 1 or #grant.charges)
 					other[kind] = (other[kind] or 0) + gained
 					because(kind, line.source .. "\n" .. line.text, gained)
+					-- The boss also hits you in the phases in which you can't hit it, and time goes on
+					-- A Warcry has its own cooldown, but without an enemy near it gets no Power
+					if grant.event == "beenHit" or grant.event == "suppress" or grant.event:match("^block") or grant.event == "time" and not grant.clause
+						or grant.event == "warcry" and not grant.perPower then
+						steady[kind] = (steady[kind] or 0) + gained
+					end
 				end
 			end
 		end
@@ -797,12 +818,11 @@ function Mechanics.ChargeGeneration(context)
 	end
 	-- "Gain up to your maximum number of" fills you up at once, like a gain that rolls it
 	for name, rate in pairs(filling) do fill[name] = (fill[name] or 0) + rate / math.max(rate, rates[name]) end
-	-- The boss also hits you in the phases in which you can't hit it
-	local blocks, steady = nil, { }
+	local blocks
 	if next(onBlock) then
 		blocks = policy.BlockRate(context, out)
 		for name, chance in pairs(onBlock) do
-			rates[name], steady[name] = rates[name] + blocks * chance, blocks * chance
+			rates[name], steady[name] = rates[name] + blocks * chance, (steady[name] or 0) + blocks * chance
 			if blocks * chance > 0 then because(name, string.format("%.2f blocks/s with %.1f%% chance per block.", blocks, chance * 100), 0) end
 		end
 	end
@@ -878,7 +898,7 @@ function Mechanics.Detect(context)
 		local belowOne
 		amount, review, belowOne = model.Count(amount, review)
 		if belowOne then about = { off = "you keep less than one on average" } end
-		local assumption = policy.Scenario("The source keeps applying during the fight.")
+		local assumption = policy.Scenario("The source keeps applying during the fight.", "PoB assumes you keep using it.")
 		assumption.calculation = calculation
 		emit(var, reason, review, countLabel(context, var, amount), amount, requires, assumption, nil, nil, about)
 	end
@@ -1018,6 +1038,7 @@ function Mechanics.Detect(context)
 				about = { on = amount > minimum and string.format("you keep about %g", amount) or string.format("you always have at least %g", minimum) }
 			end
 			about.data = { rate = rate, duration = duration, limit = cap }
+			about.minimum = minimum > 0 and rate < 0.005 or nil
 			amount = math.max(1, amount)
 			if burst then t_insert(chargeReasons[charge], burst.reason) end
 			local reason = table.concat(chargeReasons[charge], "\n")
@@ -1127,7 +1148,7 @@ function Mechanics.Detect(context)
 				.. string.format("\nGeneration %.2f Rage/s, %s; minimum %g, maximum %g; once per %.2fs on hit.", rageRate, buildUp,
 					rageMinimum, rageCap, rageHitInterval), false, nil, {
 				seconds = seconds, rate = rageRate, minimum = rageMinimum, interval = rageHitInterval,
-				hits = rageHitRate, perHit = ragePerHit, regen = rageRegen, spending = spender and not kept or nil, frequent = not rare,
+				hits = rageHitRate, perHit = ragePerHit, regen = rageRegen, spending = spender and not kept or nil, spends = spender ~= nil, frequent = not rare,
 				fullAfter = fullAfter, average = kept or nil, curve = curve, rise = rise,
 				unit = "Rage", retained = kept and math.floor(kept) or nil,
 			}, { on = string.format("you keep about %d", math.floor(amount + 1e-8)), data = { rate = rageRate, unit = "Rage", limit = rageCap } })
@@ -1143,9 +1164,11 @@ function Mechanics.Detect(context)
 	if ownHit and hits > 0 then
 		local taken = 0
 		for _, kind in ipairs(policy.Incoming(context.settings, out, env.configInput.enemyDamageType).categories) do taken = taken + kind.rate end
+		-- Discharge only does damage, and so only leeches, with the charges of the finished setup
+		local leeches = env.damageOutput or out
 		local shield = out.EnergyShield or 0
 		for _, pool in ipairs({ "Mana", "Life", "EnergyShield" }) do
-			if (out[pool .. "LeechGainRate"] or 0) > 0 then
+			if (leeches[pool .. "LeechGainRate"] or 0) > 0 then
 				local name = pool == "EnergyShield" and "Energy Shield" or pool
 				local spent = (out[pool .. "PerSecondCost"] or 0) > 0
 				-- Hits only reach your Life when one of them breaks your Energy Shield
@@ -1155,9 +1178,10 @@ function Mechanics.Detect(context)
 					spent and "Each use spends " .. name .. ", so it isn't full." or hurt and "Enemies keep hitting you, so your " .. name .. " isn't full."
 					or "Only while your " .. name .. " isn't full."), not assumption.automatic, "Leeching", nil, nil, assumption, nil, nil,
 					not assumption.automatic and { off = hurt and "you aren't hit often enough to keep your " .. name .. " below full"
-						or "hits don't reach your " .. name .. ", so it stays full" } or nil)
+						or "hits don't reach your " .. name .. ", so it stays full" } or { onMore = string.format("You leech %s, and your %s isn't full.", name, name) })
 				if assumption.automatic and pool ~= "Mana" then
-					emit("conditionLeeching" .. pool, "Your " .. name .. " isn't full while you fight.", false, "Leeching " .. name, nil, nil, assumption)
+					emit("conditionLeeching" .. pool, "Your " .. name .. " isn't full while you fight.", false, "Leeching " .. name, nil, nil, assumption, nil, nil,
+						{ onMore = string.format("You leech %s, and your %s isn't full.", name, name) })
 				elseif pool ~= "Mana" then
 					context.decline("conditionLeeching" .. pool, "your " .. name .. " is often full, which ends the Leech")
 				end
@@ -1459,12 +1483,12 @@ function Buildup.Detect(context)
 			t_insert(lines, { text = model.NormalizeLine(text), source = line.source .. "\n" .. text })
 		end
 	end
-	local function number(var, amount, reason, requires, assumption, off)
+	local function number(var, amount, reason, requires, assumption, off, on)
 		if not context.options[var] or amount < 0 then return end
 		amount = math.floor(amount + 1e-8)
 		if amount < 1 and off then context.decline(var, off, nil, reason) return end
 		emit(var, reason, false, countLabel(context, var, amount), amount, requires,
-			assumption or policy.Scenario("Buildup from your source over the fight."), nil, nil, { on = string.format("you keep about %d", amount) })
+			assumption or policy.Scenario("Buildup from your source over the fight."), nil, nil, { on = on or string.format("you keep about %d", amount) })
 	end
 	-- How often per second an enemy hit reaches you, and one that is an attack
 	local taken = context.facts.Incoming()
@@ -1537,8 +1561,7 @@ function Buildup.Detect(context)
 	end
 	if spiritRate > 0 and (out.SpiritChargesMax or 0) > 0 then
 		for _, skill in ipairs(active) do if skill.activeEffect.grantedEffect.id == "SpiritBurst" then spiritConsumer = true end end
-		-- A Savage Hit takes at least 15% of your Life. PoeDb has no page about it, so this
-		-- number is not verified.
+		-- "A Hit that removes at least 15% of Maximum Life is a Savage Hit": https://poedb.tw/us/Recently
 		local hit = spiritLoss and context.facts.SingleHit()
 		local savage = hit and hit.lifeLost >= 0.15 * (out.Life or 0) and taken.damage or 0
 		local amount = growing(spiritRate, out.SpiritChargesMax, savage)
@@ -1631,14 +1654,15 @@ function Buildup.Detect(context)
 		if valourAlways then buildup = 0 end
 		local expected = math.min(maximum, (baseRate + extra) * (valourAlways and planted or buildup))
 		if expected > 0 then
-			local assumption = policy.Scenario("You plant your Banner and fight inside it.")
+			local assumption = policy.Scenario("You plant your Banner and fight inside it.",
+				"PoB assumes you plant it when you have Valour, and fight inside it.")
 			assumption.valourGeneration = { rate = baseRate, maximum = maximum }
 			local perValour = (skillStats(banner)["banner_buff_effect_+%_final_per_resource"] or 0) / 100
 			local average = perValour > 0 and (planted / (planted + buildup) * (1 + perValour * expected) - 1) / perValour or 0
 			emit("bannerPlanted", "Enabled source: " .. bannerName .. ".", false, "Banner planted", nil, nil, assumption)
 			if average >= 1 then number("bannerValour", average, string.format("Banner: %.2f Valour/s from melee, %.2f/s from Warcries; "
 				.. "%.1fs buildup, then %.1fs planted, maximum %g.", baseRate, extra, buildup, planted, maximum)
-				.. (extra > 0 and ("\n" .. table.concat(valourReasons, "\n")) or ""), { "bannerPlanted" }, assumption) end
+				.. (extra > 0 and ("\n" .. table.concat(valourReasons, "\n")) or ""), { "bannerPlanted" }, assumption, nil, extra > baseRate and "your Warcries give you Valour" or nil) end
 		else
 			context.decline("bannerPlanted", "it needs Valour, which only your own melee hits and kills give", nil, "Enabled source: " .. bannerName .. ".")
 		end
@@ -1667,7 +1691,7 @@ function Windows.Detect(context)
 		if only then
 			context.decline(var, "your main skill doesn't do this", "Only while you also use " .. only .. ".", reason, { only = only, value = count })
 		else
-			emit(var, reason, false, countLabel(context, var, count), count, nil, policy.Scenario("You use this skill window during the fight."))
+			emit(var, reason, false, countLabel(context, var, count), count, nil, policy.Scenario("You use this skill window during the fight.", "PoB assumes you use it regularly."))
 		end
 	end
 	local plague, ownPoison = false, false
@@ -1911,15 +1935,20 @@ end)
 define(Resources, "conditionFullEnergyShield", "boolean", "assisted", function(facts)
 	local hit = facts.SingleHit()
 	if surviving(hit) and (hit.before.EnergyShield or 0) > 0 and hit.esLost > 0 then
-		return { off = "enemies keep hitting you", reason = string.format("A hit removes %.0f Energy Shield and leaves %.0f.", hit.esLost, hit.after.EnergyShield) }
+		local shield = facts.Shield()
+		local share, counts = 100 * shield.full, policy.Enough(facts.context.settings, shield.full)
+		local reason = string.format("A hit removes %.0f Energy Shield and leaves %.0f.", hit.esLost, hit.after.EnergyShield)
+		if share < 0.5 then return { off = "enemies keep hitting you", reason = reason } end
+		return { known = counts, value = counts or nil, reason = reason, off = not counts and string.format("it is full only about %.0f%% of the time", share) or nil,
+			assumption = counts and policy.Scenario("You recover it between two hits.") or nil, about = { on = counts and "you recover it before the next hit" or nil, share = share } }
 	end
 end)
 define(Resources, "conditionHaveEnergyShield", "boolean", "assisted", function(facts)
 	local hit, out = facts.SingleHit(), facts.env.player.output
 	local shield = out.EnergyShield or 0
 	if shield <= 0 or hit and not surviving(hit) then return end
-	local loss = hit and hit.esLost * facts.Incoming().damage or 0
-	local gain = math.max(0, out.EnergyShieldRegenRecovery or 0) + math.max(0, out.EnergyShieldLeechGainRate or 0)
+	local balance = facts.Shield()
+	local loss, gain = balance.loss, balance.gain
 	local reason = string.format("Hits take about %.0f Energy Shield per second, and you recover %.0f. You have %.0f.", loss, gain, shield)
 	if hit and hit.after.EnergyShield <= 0 then return { off = "one hit empties your Energy Shield", reason = reason } end
 	if loss <= gain then
@@ -2119,24 +2148,24 @@ define(History, "conditionCritWithHeraldSkillRecently", "event", "assisted", fun
 		end
 	end
 end)
-define(History, "conditionTauntedEnemyRecently", "event", "automatic", function(facts)
-	return facts.Taunt()
-end)
-define(History, "conditionEnemyTaunted", "boolean", "assisted", function(facts)
-	if facts.env.enemy.modDB:GetCondition("Taunted") then return end
-	local source = facts.Taunt()
-	-- A Taunt lasts 3 seconds. Some bosses can't be Taunted, or only once every 8 seconds.
-	-- https://poedb.tw/us/Taunt
-	local use = source and source.warcry and policy.Warcry(source.warcry, 1, 3)
-	if source and not facts.context.mapping then
-		return { off = "some bosses can't be Taunted, or only every 8s", reason = source.reason }
-	elseif use then
-		return { reason = source.reason, known = use.automatic, assumption = use, about = warcryAbout(use) }
-	elseif source then
-		local assumption = policy.Refresh(facts.context.settings, source.rate, 3, facts.seconds)
-		return { reason = source.reason, known = assumption.automatic, assumption = assumption }
-	end
-end)
+-- A Taunt lasts 3 seconds. Some bosses can't be Taunted, or only once every 8 seconds.
+-- https://poedb.tw/us/Taunt
+for _, entry in ipairs({ { "conditionEnemyTaunted", 3 }, { "conditionTauntedEnemyRecently", policy.recentWindow } }) do
+	local var, duration = unpack(entry)
+	define(History, var, "boolean", "assisted", function(facts)
+		if var == "conditionEnemyTaunted" and facts.env.enemy.modDB:GetCondition("Taunted") then return end
+		local source = facts.Taunt()
+		local use = source and source.warcry and policy.Warcry(source.warcry, 1, duration)
+		if source and not facts.context.mapping then
+			return { off = "some bosses can't be Taunted, or only every 8s", reason = source.reason }
+		elseif use then
+			return { reason = source.reason, known = use.automatic, assumption = use, about = warcryAbout(use) }
+		elseif source then
+			local assumption = policy.Refresh(facts.context.settings, source.rate, duration, facts.seconds)
+			return { reason = source.reason, known = assumption.automatic, assumption = assumption }
+		end
+	end)
+end
 define(History, "conditionKilledTauntedEnemyRecently", "event", "automatic", function(facts)
 	local taunt = facts.PersonalKills() and facts.Taunt()
 	if taunt then
@@ -2274,7 +2303,7 @@ for _, ailment in ipairs({
 			or math.max(out[name .. "AvoidChance"] or 0, db:Sum("BASE", nil, "Avoid" .. name, "AvoidAilments", "AvoidElementalAilments")) >= 100 then
 			return
 		end
-		local assumption = policy.Refresh(facts.context.settings, application.rate, out[name .. "Duration"] or 0, facts.seconds)
+		local assumption = policy.Refresh(facts.context.settings, application.rate, (application.output or out)[name .. "Duration"] or 0, facts.seconds)
 		return { reason = source .. "\n" .. application.reason, known = assumption.automatic, assumption = assumption }
 	end)
 end
@@ -2387,7 +2416,7 @@ define(History, "multiplierWarcryPower", "amount", "automatic", function(facts)
 	for _, skill in ipairs(facts.Active()) do
 		if model.Personal(skill) and skill.skillTypes[SkillType.Warcry] then
 			local power = policy.WarcryPower(facts.context, facts.env.player.output)
-			return { amount = power, assumption = policy.Scenario("You use your Warcries next to a pack."),
+			return { amount = power, assumption = policy.Scenario("You use your Warcries next to a pack.", "PoB assumes you use them next to a pack."),
 				reason = string.format("A pack of %g normal monsters has %g Power.", power, power) }
 		end
 	end
@@ -2457,7 +2486,8 @@ for _, entry in ipairs({ { "multiplierChilledByYouSeconds", "Chill", "conditionE
 		if not application then return end
 		local duration = 0.3
 		if name == "Chill" then
-			local list, cfg, enemy = facts.context.mainSkill.skillModList, facts.context.mainSkill.skillCfg, facts.env.enemy.modDB
+			local skill = application.skill or facts.context.mainSkill
+			local list, cfg, enemy = skill.skillModList, skill.skillCfg, facts.env.enemy.modDB
 			local inc = list:Sum("INC", cfg, "EnemyChillDuration", "EnemyAilmentDuration", "EnemyElementalAilmentDuration")
 				+ enemy:Sum("INC", nil, "SelfChillDuration", "SelfAilmentDuration", "SelfElementalAilmentDuration")
 			local more = list:More(cfg, "EnemyChillDuration", "EnemyAilmentDuration", "EnemyElementalAilmentDuration")
@@ -3004,7 +3034,8 @@ local function mixedResonance(facts, skill, out, allowed)
 	local gains = rate * (total - (shares[top] or 0))
 	if gains <= 0 and (shares[top] or 0) > 0 then
 		return { amount = 0, allowZero = true, reason = string.format("%s: every hit is mostly %s, so you gain no %s Resonance.",
-			skill.activeEffect.grantedEffect.name, top, top) }
+			skill.activeEffect.grantedEffect.name, top, top), about = { off = "every hit is mostly " .. top .. " damage",
+			offMore = string.format("A hit gives Resonance of the other elements, so you gain no %s Resonance and your lowest stays at 0.", top) } }
 	end
 	local gaining = 1 - math.exp(-2 * gains)
 	if gains <= 0 or 25 * gaining <= 5 * (1 - gaining) then return end
@@ -3013,7 +3044,8 @@ local function mixedResonance(facts, skill, out, allowed)
 	return {
 		amount = average, cap = 50, allowZero = true, assumption = policy.Scenario("You keep hitting."),
 		reason = string.format("%s: %.0f%% of hits are mostly %s and %.0f%% mostly %s, at %.1f hits per second.\nYour lowest count stays around %d.",
-			skill.activeEffect.grantedEffect.name, 100 * shares[top], top, 100 * shares[second], second, rate, average)
+			skill.activeEffect.grantedEffect.name, 100 * shares[top], top, 100 * shares[second], second, rate, average),
+		about = { onMore = string.format("Your lowest element stays around %d Resonance.", average) }
 	}
 end
 for _, entry in ipairs({ { "configResonanceCount", "SupportTrinity", { Fire = true, Cold = true, Lightning = true } },
@@ -3055,15 +3087,21 @@ for _, entry in ipairs({ { "configResonanceCount", "SupportTrinity", { Fire = tr
 	end)
 end
 
+-- "This Bonfire will deal fire damage over time to surrounding enemies", so its own burn counts too.
+-- PoeDb doesn't say whether each Bonfire counts, so every kind of burn counts once.
+-- https://poedb.tw/us/Witchhunters_Pyre
 define(Stacks, "witchhuntersPyreBurningDebuffs", "amount", "assisted", function(facts)
-	local pyre = false
-	for _, skill in ipairs(facts.Active()) do if skill.activeEffect.grantedEffect.name == "Witchhunter's Pyre" then pyre = true end end
+	local pyre, found = nil, facts.context.found
+	for _, skill in ipairs(facts.Active()) do if skill.activeEffect.grantedEffect.name == "Witchhunter's Pyre" then pyre = skill end end
 	if not pyre then return end
-	local seen, sources, other = { }, { }, nil
-	if facts.Ailment("Ignite") then seen.Ignite = true; t_insert(sources, "your Ignite") end
+	local seen, sources, other = { }, { }, notMain(facts, pyre)
+	if other then return other end
+	local own = facts.Probe(pyre)
+	if own and (own.player.output.FireDot or 0) > 0 then t_insert(sources, "the Bonfire's own fire") end
+	if found.conditionEnemyIgnited and found.conditionEnemyIgnited.selected then t_insert(sources, "Ignite") end
 	local families = {
 		RighteousFire = "Righteous Fire", VaalRighteousFire = "Vaal Righteous Fire", FireTrap = "Fire Trap burning ground", ScorchingRay = "Scorching Ray",
-		SearingBond = "Searing Bond", FireWall = "Fire Wall"
+		SearingBond = "Searing Bond", FlameWall = "Flame Wall"
 	}
 	for _, skill in ipairs(facts.Active()) do
 		local base = skill.activeEffect.grantedEffect.id:gsub("Alt.*$", "")
@@ -3071,15 +3109,19 @@ define(Stacks, "witchhuntersPyreBurningDebuffs", "amount", "assisted", function(
 		if family and not seen[family] then
 			local probe = facts.Probe(skill)
 			if probe and (probe.player.output.FireDot or 0) > 0 then
-				-- Righteous Fire stays on. The others burn only while you use them.
-				if base == "RighteousFire" or not notMain(facts, skill) then seen[family] = true; t_insert(sources, family)
+				-- Righteous Fire stays on, and projectiles that go through Flame Wall apply its burn:
+				-- https://poedb.tw/us/Flame_Wall  The others burn only while you use them.
+				if base == "RighteousFire" or base == "FlameWall" and found.flameWallAddedDamage and found.flameWallAddedDamage.selected
+					or not notMain(facts, skill) then seen[family] = true; t_insert(sources, family)
 				else other = other or notMain(facts, skill) end
 			end
 		end
 	end
 	if #sources > 0 then
 		return {
-			known = true, amount = #sources, reason = "Witchhunter's Pyre burns: " .. table.concat(sources, ", ") .. "."
+			known = true, amount = #sources, reason = "Burns on the enemy: " .. table.concat(sources, ", ") .. ".",
+			assumption = policy.Scenario("The enemy stands near your Bonfires."),
+			about = { on = "these burn the enemy: " .. table.concat(sources, ", "), onMore = "Each kind of burn counts once." }
 		}
 	end
 	return other
