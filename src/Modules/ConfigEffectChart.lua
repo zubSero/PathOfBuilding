@@ -257,15 +257,21 @@ function M.RageLine(calc, cap, plain)
 	end }
 end
 
--- How PoB got to a value: large numbers with a word below, and the sign between them.
--- Without a sign two numbers only stand next to each other.
+-- How often something happens, for the cards and the popup
+function M.Often(rate)
+	if rate < 1 then return "every " .. times(1 / rate) .. "s" end
+	return times(rate) == "1" and "once per second" or times(rate) .. " times per second"
+end
+
+-- How PoB got to a value. Only a real sum gets large numbers, with the sign between them.
+-- Numbers that do not add up to anything say what they mean in a sentence.
 function M.Sum(row)
 	local tiles, notes = { }, { }
 	-- What your build gives by itself, or your minimum, does not follow from these numbers
 	if row.edited or row.atMinimum or row.active and not row.configured then return tiles, notes end
 	local data, calc, events = row.about and row.about.data or { }, row.calculation or { }, row.events
 	local function add(value, label, sign)
-		if value == "1" then label = label:gsub("^(%a+)s per ", "%1 per "):gsub("^times in", "time in") end
+		if value == "1" then label = label:gsub("^(%a+)s per ", "%1 per ") end
 		t_insert(tiles, { value, label, sign })
 	end
 	local function note(...) t_insert(notes, fmt(...)) end
@@ -275,7 +281,7 @@ function M.Sum(row)
 		-- Another skill can give a part of it
 		local whole = math.abs(calc.perHit * gains + calc.regen - calc.rate) <= 0.02 * calc.rate
 		if not whole or calc.perHit == 0 then
-			add(times(calc.rate), "Rage per second")
+			if calc.fullAfter or calc.average then note("You gain about %s Rage per second.", times(calc.rate)) else add(times(calc.rate), "Rage per second") end
 			if calc.regen > 0 and calc.regen < calc.rate then note("%s of that is regenerated.", times(calc.regen)) end
 		elseif calc.perHit > 0 then
 			add(number(calc.perHit), "Rage per hit")
@@ -284,11 +290,11 @@ function M.Sum(row)
 		end
 		if #tiles > 1 and calc.regen > 0 then add(times(calc.regen), "regenerated", "+") end
 		if #tiles > 1 and (calc.fullAfter or calc.average) then add(times(calc.rate), "per second", "=") end
-		if calc.fullAfter then add(fmt("%gs", calc.fullAfter), "until full")
+		if calc.fullAfter then note("Your Rage is full after about %gs.", calc.fullAfter)
 		elseif calc.average then
 			-- Rounded down, as on the card
-			add(calc.average >= 10 and fmt("%d", calc.average + 1e-8) or times(calc.average), "on average")
-			if calc.spends then note("Your build also spends Rage, so you keep less.") end
+			note(calc.spends and "Your build also spends Rage, so you keep about %s on average." or "You keep about %s on average.",
+				calc.average >= 10 and fmt("%d", calc.average + 1e-8) or times(calc.average))
 		else
 			local total = calc.minimum + calc.rate * calc.seconds
 			add(fmt("%gs", calc.seconds), "of attacking", "x")
@@ -303,8 +309,7 @@ function M.Sum(row)
 		add(times(events.expected), "times", "=")
 		rate = 0
 	elseif calc.resource and calc.amount then
-		add(times(calc.amount), fmt("%s spent in %gs", calc.resource, calc.window))
-		add(number(calc.threshold), "needed")
+		note("You spend about %s %s in %gs. The buff needs %s.", times(calc.amount), calc.resource, calc.window, number(calc.threshold))
 		return tiles, notes
 	elseif calc.resource then
 		note("Spend %g %s on %s to gain the buff.", calc.threshold, calc.resource, calc.skill)
@@ -315,8 +320,7 @@ function M.Sum(row)
 		rate = 0
 	elseif calc.effect then
 		if calc.damage and calc.threshold then
-			add(short(calc.damage), "damage in one hit")
-			add(short(calc.threshold), "ailment threshold")
+			note("About %s damage of each hit counts for %s. Compared with the enemy's ailment threshold of %s, that decides how strong it is.", short(calc.damage), (row.name:gsub("^Enemy (%a+)ed$", "%1")), short(calc.threshold))
 		end
 		local raw = calc.unclamped
 		if row.maximum and raw and raw > row.maximum and calc.effect == row.maximum then
@@ -325,23 +329,52 @@ function M.Sum(row)
 			note("The minimum raises %s to %g%%.", row.name, calc.effect)
 		end
 	end
-	if rate > 0 then
-		-- `unit` is what the rate counts, when that is not how often it happens
-		if calc.spent then
-			add(times(calc.gained), "gained per second")
-			add(times(calc.spent), "spent per second")
-		elseif data.unit or rate >= 1 then add(times(rate), (data.unit or "times") .. " per second")
-		-- You can't gain some effects again while you have them
-		elseif data.share and data.duration and math.abs(data.share / 100 - data.duration / (data.duration + 1 / rate)) < 0.02 then
-			add(times(1 / rate) .. "s", "until you gain it again")
-		else add("every " .. times(1 / rate) .. "s", row.amountVar and not row.percent and "one, on average" or "on average") end
+	local count, recently, charges = row.amountVar and not row.percent, row.title:find("Recently", 1, true), row.title:find("Charges$")
+	local said = (row.first or "") .. (row.second or "")
+	-- The sentence of the card can already say how long it lasts
+	local lasts = data.duration and not calc.spent and not said:find("It lasts", 1, true) and formatRound(data.duration, data.duration < 1 and 2 or 1) .. "s"
+	-- What happened in the past 4 seconds adds up to the amount. https://poedb.tw/us/Recently
+	local total = recently and count and row.active and tonumber(row.amount)
+	if total and math.abs(total - rate * 4) > m_max(1, total * 0.1) then total = nil end
+	if data.needs then
+		local every = rate > 0 and data.needs / rate or 0
+		if every > 0 and every < 1 then note("You gain it after you spend %s %s, which takes you less than a second.", number(data.needs), data.unit)
+		else note("You gain it each time you have spent %s %s%s.", number(data.needs), data.unit, every > 0 and fmt(", about every %ss", times(every)) or "") end
+	elseif calc.spent then
+		note("You gain about %s per second and spend about %s.", times(calc.gained), times(calc.spent))
+	elseif rate > 0 and data.unit then
+		note(({ corpses = "You consume about %s corpses per second.", kills = "Monsters die at about %s per second.", hits = "It hits about %s times per second." })[data.unit]
+			or "You spend about %s " .. data.unit .. " per second.", times(rate))
+		if total then note("Over the past 4 seconds that is about %s.", number(total)) end
+		notes.recently = total ~= nil
+	elseif rate > 0 and count and not recently then
+		note(rate >= 1 and "%s about %s per second%s." or "%s one about every %ss%s.", charges and "You gain" or "PoB counts", times(rate >= 1 and rate or 1 / rate),
+			lasts and ", and each lasts " .. lasts or "")
+		lasts = nil
+	elseif rate > 0 and data.once then
+		note("It lasts %s. %s", lasts, rate >= 1 and "You gain it again almost at once after it ends." or fmt("You gain it again about %ss after it ends.", times(1 / rate)))
+		lasts = nil
+	elseif rate > 0 then
+		local often = "This happens about " .. M.Often(rate)
+		if recently then
+			-- The events come at random moments, so an average of one in 4 seconds is not enough
+			local always = row.active and not count and (data.share or 100 * (1 - math.exp(-4 * rate))) >= 95
+			note(always and "%s. Once every 4 seconds is enough." or total and "%s. Each time counts for 4 seconds, so that is about %s." or "%s, and it counts for 4 seconds each time.",
+				often, total and number(total))
+			notes.recently = true
+		elseif lasts then note("%s and lasts %s each time.", often, lasts)
+		else note("%s.", often) end
+		lasts = nil
 	end
-	if data.hits then add(times(data.hits), "hits still count") end
-	if data.duration and not calc.spent then add(number(data.duration) .. "s", row.amountVar and not row.percent and "each lasts" or "it lasts") end
-	if calc.fullAfter then add(fmt("%gs", calc.fullAfter), "of attacking until full") end
-	if calc.average and not calc.shares and not calc.curve then add(fmt("%.1f", calc.average), "on average") end
-	if calc.burst then add(number(calc.burst), "per Warcry") end
-	if data.needs then add(number(data.needs), data.unit .. " needed") end
+	if data.life and row.active then note(data.boss and "The fight takes about %ss." or "Monsters die in about %ss.", times(data.life)) end
+	if data.hits and not said:find("still count", 1, true) then note("About %s of your hits still count at any moment.", times(data.hits)) end
+	if lasts and not recently then
+		note(data.hits and "Each hit counts for %s." or charges and "Each charge lasts %s." or count and "Each lasts %s."
+			or row.var == "conditionConsumedCorpseInPast2Sec" and "It counts for %s each time." or "It lasts %s.", lasts)
+	end
+	if calc.fullAfter then note("It is full after about %gs of attacking.", calc.fullAfter) end
+	if calc.average and not calc.shares and not calc.curve and not said:find("on average", 1, true) then note("You keep about %s on average.", times(calc.average)) end
+	if calc.burst then note("Each Warcry gives %s.", number(calc.burst)) end
 	if calc.loseAtMax then note("Reaching the maximum removes these charges.") end
 	return tiles, notes
 end

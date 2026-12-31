@@ -662,9 +662,10 @@ function M.OpenEffect(config, ui, row, action)
 	local tiles, notes = charts.Sum(row)
 	-- How long monsters live is the whole answer
 	if shown.monsters then tiles, notes = { }, { } end
+	shown.recently = notes.recently
 	-- A chart, the calculation or the source itself says the same below
 	local quoted = row.active and row.linkLine == 1 and #row.targets > 0 and effectTooltip.Quote(row, row.sources[1])
-	if not quoted and row.first ~= row.measured or #shown == 0 and #tiles == 0 then line(StripEscapes(row.first), "^7", 16) end
+	if not quoted and row.first ~= row.measured or #shown + #tiles + #notes == 0 then line(StripEscapes(row.first), "^7", 16) end
 	if row.linkLine ~= 2 and row.second and row.second ~= "" and row.second ~= row.measured then line(StripEscapes(row.second), muted) end
 	if #list > 0 then table.insert(list, charts.Space(4)) end
 	local field = shown.field and #list + shown.field
@@ -684,11 +685,11 @@ function M.OpenEffect(config, ui, row, action)
 	local extra = effectTooltip.Notes(row, inner, shown)
 	if #tiles + #notes + #extra > 0 then
 		table.insert(list, charts.Space(4))
-		if #tiles > 0 then
+		if #tiles + #notes > 0 then
 			table.insert(list, { height = 20, draw = function(x, y, w) charts.Heading(x, y, w, "How PoB counts it") end })
 			charts.Tiles(list, tiles, inner)
 		end
-		for _, text in ipairs(notes) do line(text, muted) end
+		if notes[1] then line(table.concat(notes, " "), colours.text) end
 		for _, item in ipairs(extra) do table.insert(list, item) end
 	end
 	local top = 24

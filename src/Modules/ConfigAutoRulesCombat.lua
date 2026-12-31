@@ -1398,7 +1398,7 @@ function Timeline.Detect(context)
 			-- The modifiers that use it stop at 100 seconds
 			value("enemyMultiplierEnemyPresenceSeconds", rising(1, fight, 100), string.format("The fight takes about %.0fs.", fight), false,
 				policy.Scenario("The enemy stays near you during the fight."), { on = string.format("the fight takes about %.0fs", fight),
-					onMore = "PoB counts the average.", data = { duration = fight } })
+					onMore = "PoB counts the average." })
 		elseif fight then
 			context.decline("enemyMultiplierEnemyPresenceSeconds", string.format("the enemy dies in about %.1fs", fight))
 		end

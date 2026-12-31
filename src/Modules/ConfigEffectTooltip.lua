@@ -18,8 +18,7 @@ end
 local function often(row)
 	local events, calc = row.events, row.calculation
 	local rate = not (calc and calc.crits) and events.expected / events.seconds or 0
-	if rate >= 1 then return times(rate) == "1" and "once per second" or times(rate) .. " times per second" end
-	if rate > 0 then return "every " .. times(1 / rate) .. "s" end
+	if rate > 0 then return charts.Often(rate) end
 	local count = times(events.expected)
 	return fmt("%s %s in %ss", count, count == "1" and "time" or "times", number(events.seconds))
 end
@@ -496,7 +495,7 @@ local function notes(row, line, shown)
 		line(fmt("The configured %g%s exceeds the maximum of %g%s.", row.requested or row.amount, suffix, row.maximum, suffix), amber)
 	end
 	-- https://poedb.tw/us/Recently
-	if row.title:find("Recently", 1, true) then line("Recently means in the past 4 seconds.", muted) end
+	if row.title:find("Recently", 1, true) and not (shown and shown.recently) then line("Recently means in the past 4 seconds.", muted) end
 	-- The charts and the sources already show the rest of the reason
 	local known = row.about.on or row.events or shown and shown.monsters
 	for text in (not (shown and shown.monsters) and row.omission or row.active and row.other and not known and row.reason or ""):gmatch("[^\n]+") do

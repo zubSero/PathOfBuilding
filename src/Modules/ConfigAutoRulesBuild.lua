@@ -276,7 +276,7 @@ local function held(context, skill, delay, on)
 	local boss = context.pace.tier
 	local life = boss and policy.BossTime(context.pace, context.env) or not boss and context.pace.killTime
 	if not life then return { on = on } end
-	local about = covers(1 - delay / life, on, "PoB assumes the enemy stays near you.", { duration = life })
+	local about = covers(1 - delay / life, on, "PoB assumes the enemy stays near you.", { life = life, boss = boss ~= nil })
 	if about.off then
 		about.off = boss and "the boss dies too soon" or "monsters die too soon"
 		about.offMore = string.format("It starts after %g seconds, and %s in about %.1fs.", delay, boss and "the boss dies" or "monsters die", life)

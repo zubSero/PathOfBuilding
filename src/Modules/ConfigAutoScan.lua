@@ -1068,7 +1068,8 @@ local function proposeElusive(ctx)
 	end
 	local duration, effect = elusiveTime(ctx)
 	local share = policy.Share(gains, duration, true)
-	local data = { rate = gains, duration = duration, share = share * 100 }
+	-- You can't gain it again while you have it. https://poedb.tw/us/Elusive
+	local data = { rate = gains, duration = duration, share = share * 100, once = true }
 	local enough = policy.Enough(ctx.settings, share)
 	if enough then
 		local assumption = policy.Scenario("You gain it again soon after it ends.")
