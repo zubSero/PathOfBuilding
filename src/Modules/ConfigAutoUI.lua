@@ -826,9 +826,24 @@ function M.OpenDetails(config)
 	-- Compare the two sets, including settings without an effect card.
 	-- A calculated effect can still be active with its checkbox cleared.
 	for _, row in ipairs(rows) do
-		if optionsByName[row.var] then
+		local option = optionsByName[row.var]
+		if option then
+			-- The build can give an effect that this setup leaves alone. Its card shows what PoB counts.
+			for _, effect in ipairs(row.status == "Left out" and config.setupView.controls.effects.list or { }) do
+				if effect.active and (effect.var == row.var or effect.amountVar == row.var) then
+					row.status, row.reason = "Calculated", "This setup leaves the number to PoB."
+					if option.type == "check" then
+						row.value, row.reason = "On from your build", "PoB already counts this because of your build, even with its box off."
+						-- Without the box you only have your minimum charges
+						if effect.atMinimum then row.value, row.fewer = effect.amount .. " from your build", base.input[row.var] == true end
+					elseif effect.amount and base.input[row.var] ~= nil then
+						row.value = plainText.ValueLabel(row.var, option, effect.amount)
+					end
+					break
+				end
+			end
 			row.manual = scanner.SetupValueLabel(row.var, base.input, base.placeholder)
-			row.changed = row.manual ~= row.value and row.status ~= "Calculated"
+			row.changed = row.manual ~= row.value and (row.status ~= "Calculated" or option.type ~= "check" or row.fewer)
 			-- PoB hides a setting from the form when nothing in the build uses it.
 			local control = config.varControls[row.var]
 			row.unused = row.status == "Left out" and control and control.meetsRequirements and not control.meetsRequirements()
